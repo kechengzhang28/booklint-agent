@@ -1,0 +1,10 @@
+{
+  "slug": "07-limit",
+  "title": "潮位观测簿",
+  "query": "潮位",
+  "hits": 5000,
+  "replacement": null,
+  "selected": [],
+  "missing": false,
+  "template": "记录 {index:04d}　潮位 {level} 厘米。"
+}

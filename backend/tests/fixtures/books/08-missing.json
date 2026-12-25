@@ -1,0 +1,18 @@
+{
+  "slug": "08-missing",
+  "title": "缺页的航海日记",
+  "chapters": [
+    [
+      "第一页写着：顺风，，正午离港。",
+      "下一页记下了抵达的时刻。"
+    ],
+    [
+      "本章在打包时有意移除。"
+    ]
+  ],
+  "query": "，，",
+  "hits": 1,
+  "replacement": null,
+  "selected": [],
+  "missing": true
+}

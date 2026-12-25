@@ -1,0 +1,18 @@
+{
+  "slug": "04-inline",
+  "title": "借风的人",
+  "chapters": [
+    [
+      "风把小店的招牌吹翻了。",
+      "木匠扶正招牌，读道：“今日<em>借风，</em>，明日归还。”",
+      "他想了想，在门边又钉了一只风袋。"
+    ]
+  ],
+  "query": "，，",
+  "hits": 1,
+  "replacement": "，",
+  "selected": [
+    1
+  ],
+  "missing": false
+}
