@@ -154,3 +154,78 @@ def test_playground():
     )
     assert client.post(url + "/edit", content=sample()).status_code == 404
     assert client.post(url + "/inspect", content=b"broken").status_code == 422
+
+
+def test_list_views():
+    import json
+
+    client = TestClient(app)
+
+    def call(**args):
+        return client.post(
+            "/api/dev/tools/list",
+            content=sample(True),
+            headers={"X-Tool-Args": json.dumps(args)},
+        )
+
+    first = call(limit=1).json()["result"]
+    assert first["items"][0]["path"] == "O/a 1.xhtml"
+    assert first["next_offset"] == 1
+    last = call(offset=1).json()["result"]
+    assert last["next_offset"] is None
+    errors = call(view="exceptions").json()["result"]
+    assert errors["items"] == last["items"]
+    assert errors["items"][0]["spine_index"] == 2
+    resources = call(view="resources").json()["result"]
+    assert resources["version"] == first["version"]
+    assert [r["status"] for r in resources["items"]] == ["missing", "present"]
+    assert call(offset=10).json()["result"]["items"] == []
+    for invalid in [
+        {"view": "files"},
+        {"limit": 51},
+        {"offset": -1},
+        {"limit": True},
+        {"path": "other"},
+    ]:
+        assert call(**invalid).status_code == 422
+
+
+def test_read_views():
+    import json
+
+    client = TestClient(app)
+
+    def call(**args):
+        return client.post(
+            "/api/dev/tools/read",
+            content=sample(True),
+            headers={"X-Tool-Args": json.dumps(args)},
+        )
+
+    first = call(spine_index=1, max_chars=2).json()["result"]
+    assert first["items"] == [{"number": 1, "column": 0, "text": "风声"}]
+    rest = call(spine_index=1, **first["next"]).json()["result"]
+    assert [i["text"] for i in rest["items"]] == ["起", "风声起"]
+    assert rest["next"] is None
+    source = call(path=first["path"]).json()["result"]
+    assert source["version"] == first["version"]
+    assert "<em>声</em>" in source["items"][0]["text"]
+    assert (
+        call(path="O/style.css").json()["result"]["items"][0]["text"]
+        == "p{color:green}"
+    )
+    assert (
+        call(spine_index=1, start=2, limit=1).json()["result"]["items"][0]["number"]
+        == 2
+    )
+    for bad in [
+        {},
+        {"spine_index": 2},
+        {"spine_index": 0},
+        {"spine_index": 1, "path": "O/style.css"},
+        {"path": "../app.py"},
+        {"path": "/etc/passwd.xml"},
+        {"spine_index": 1, "column": 99},
+        {"path": "O/style.css", "max_chars": 12001},
+    ]:
+        assert call(**bad).status_code == 422
