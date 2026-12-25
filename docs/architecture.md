@@ -14,6 +14,7 @@ booklint-agent/
 │   │   ├── library.py           # 书库、工作版本和下载路由
 │   │   ├── migrate.py           # 一次性迁移与角色授权
 │   │   ├── epub/                # 安全读取内核
+│   │   │   ├── snapshot.py     # 文件清单、预览和按需打包
 │   │   │   ├── container.py     # 大小/条目限制、open_epub、resolve、parse
 │   │   │   ├── xhtml.py         # 块边界与内联文本 Run 提取
 │   │   │   └── inspector.py     # manifest、资源统计与 spine 解析
@@ -29,6 +30,7 @@ booklint-agent/
 │   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
 │   │   ├── storage/             # 持久化基础层（已实现并单测）
+│   │   │   ├── cas.py           # 每租户独立的 disk-objectstore
 │   │   │   ├── files.py         # 按租户隔离的内容寻址文件存储
 │   │   │   ├── schema.sql       # books / book_versions 表与 RLS 策略
 │   │   │   └── postgres.py      # psycopg 仓储与乐观锁版本更新
@@ -46,10 +48,18 @@ booklint-agent/
 - **阅读与预览**：`app.py` 经 `process()` 在线程池调用 `epub.inspect_book`。
 - **临时上传工具**：`app.py` 校验 `X-Tool-Args` 后经 `tools.run_tool` 分发到 `inspect`、`catalog`、`read`、`search`、`check`。
 - **校验与修订**：`app.py` 调用 `validation.validated`，通过 `BoundedSemaphore(1)` 控制单并发；修订时先运行 `patch.apply_patch`（含全书回读校验），再对比修订前后两次 EPUBCheck 结果。
-- **持久化工作副本**：`BookWorkspace` 组合 `FileStore`、`PostgresBookRepository` 和 `apply_batch`，提供 `import_book`、`load_book`、`list_versions`、`commit_batch`、`restore`。文件成功写入后，事务以当前版本为条件更新指针并登记版本。并发冲突可能留下未引用文件，不会发布部分修改。
+- **持久化工作副本**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`，提供 `import_book`、`load_book`、`list_versions`、`commit_batch`、`restore`。文件成功写入后，事务以当前版本为条件更新指针并登记版本。并发冲突可能留下未引用文件，不会发布部分修改。
 
 ## 当前边界与未接入项
 
 - **按需持久化**。只有书库 API 会保存书籍。工作台显式入库后通过 `BookContext` 调用七个工具，默认临时上传，阅读页仅支持重复中文逗号和句号复核。
 - **正文修订**。批量提交仅处理可定位的 UTF-8 正文。拒绝签名、加密、解析不完整及无法安全映射的跨标签修改。工作版本允许继续编辑，导出修订版时与原书对比 EPUBCheck 诊断。
 - **身份边界**。租户由服务端依赖提供，HTTP 参数和请求头不能切换租户。免登录仅限本机，未接入 Agent 编排或账号体系。
+
+## 文件级工作版本
+
+原书按上传字节保留。每次导入将 ZIP 条目写入租户独立的 disk-objectstore，PostgreSQL 的 book_versions.manifest 使用 JSONB 数组保存路径、对象摘要、未压缩长度和压缩方式，数组顺序保留条目顺序。工作版本与清单内容绑定，恢复只切换当前指针。
+
+工具直接读取快照。修改预览只在内存中叠加变更，回读通过后提交只写入变化对象。数据库事务同时登记新清单并按预期版本推进指针。原书校验使用原始 ZIP，工作版本执行 check 或下载时才打包。资源差异比较直接使用清单中的摘要。
+
+当前仍要求导入时能解析包结构。容错导入、通用源码编辑、对象压实和无引用对象回收是后续工作。

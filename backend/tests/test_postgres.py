@@ -123,3 +123,50 @@ def test_live_postgres_roundtrip():
             )
         conn.rollback()
     assert repo.get_book("tenant-a", "book-1").title == "样书"
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
+)
+def test_upgrade_v1_manifest(tmp_path):
+    from uuid import uuid4
+
+    from test_epub import sample
+
+    from booklint.migrate import migrate_schema
+    from booklint.patch import Patch
+    from booklint.storage import FileStore
+    from booklint.workspace import BookWorkspace
+
+    dsn = os.environ["TEST_DATABASE_URL"]
+    # Temp tables shadow existing tables without requiring CREATE SCHEMA.
+    with psycopg.connect(dsn) as conn:
+        conn.execute("CREATE TEMP TABLE book_versions (version char(64) PRIMARY KEY)")
+        conn.execute("INSERT INTO book_versions VALUES (%s)", (VERSION_A,))
+        conn.execute("CREATE TEMP TABLE booklint_migrations(version int PRIMARY KEY)")
+        conn.execute("INSERT INTO booklint_migrations VALUES (1)")
+        migrate_schema(conn)
+        migrate_schema(conn)
+        assert conn.execute("SELECT manifest FROM book_versions").fetchall() == [
+            (None,)
+        ]
+        assert conn.execute("SELECT count(*) FROM booklint_migrations").fetchone() == (
+            2,
+        )
+        conn.rollback()
+    repo = PostgresBookRepository(dsn)
+    repo.init_schema()
+    store = FileStore(tmp_path)
+    data = sample()
+    tenant = uuid4().hex
+    old = store.put(tenant, data)
+    repo.register_original(tenant, "legacy", "legacy", old)
+    workspace = BookWorkspace(store, repo)
+    patch = Patch(old.version, 1, 1, 2, "起", "落")
+    saved = workspace.commit_patch(tenant, "legacy", old.version, patch)
+    loaded = workspace.load_book(tenant, "legacy")
+    assert loaded.stored.manifest and loaded.version == saved.version_record.version
+    with pytest.raises(BookNotFoundError):
+        repo.get_object("other", "legacy", loaded.version)
+    workspace.restore(tenant, "legacy", loaded.version, old.version)
+    assert workspace.load_book(tenant, "legacy").data == data

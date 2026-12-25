@@ -94,7 +94,7 @@
 
 通过 `POST /api/books` 直接上传 EPUB 字节，Content-Type 使用 `application/epub+zip` 或 `application/octet-stream`，上限 64 MiB。保存返回的 `book_id`、`original_version` 和 `current_version`。相同原书在同一租户下重复导入会返回已有记录。
 
-下表以 `/api/books/{book_id}` 为前缀。版本号为 EPUB 文件的 SHA-256 十六进制摘要。
+下表以 `/api/books/{book_id}` 为前缀。版本号是 64 位十六进制字符串。上传原书和历史整包版本使用文件 SHA-256，新工作版本使用有序文件清单的 SHA-256。提交时使用服务端返回的版本号，不能从下载文件反推版本。下载响应头 `X-Book-Version` 标识书库版本，`X-EPUB-SHA256` 用于核对下载字节。版本列表及 inspect 中的 size_kind 为 archive 时，size_bytes 表示整包字节数，为 uncompressed 时表示书内各文件未压缩字节数之和。
 
 | 请求 | 作用 |
 | --- | --- |

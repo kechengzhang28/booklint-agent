@@ -6,7 +6,8 @@ from zipfile import ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
-from .epub import inspect_book, paragraphs, parse
+from .epub import inspect_book, open_epub, paragraphs, parse
+from .epub.snapshot import Snapshot
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ class PatchConflictError(ValueError):
 
 @dataclass(frozen=True)
 class Revision:
-    data: bytes
+    data: bytes | Snapshot
     paths: list[str]
     changes: list[Patch]
 
@@ -154,7 +155,7 @@ def _edit(
 MAX_BATCH = 100
 
 
-def apply_batch(data: bytes, patches: list[Patch]) -> Revision:
+def apply_batch(data: bytes | Snapshot, patches: list[Patch]) -> Revision:
     """Evaluate disjoint ranges right to left so all offsets refer to the base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
@@ -163,7 +164,7 @@ def apply_batch(data: bytes, patches: list[Patch]) -> Revision:
     roots: dict[str, xml._Element] = {}
     runs_by_path: dict[str, list[list[tuple[xml._Element, str]]]] = {}
     previous = None
-    with ZipFile(BytesIO(data)) as src:
+    with open_epub(data) as src:
         if {"META-INF/signatures.xml", "META-INF/encryption.xml"}.intersection(
             src.namelist()
         ):
@@ -192,7 +193,11 @@ def apply_batch(data: bytes, patches: list[Patch]) -> Revision:
             )
             for path, root in roots.items()
         }
-        result = _rewrite_epub(src, updates)
+        result = (
+            data.revised(updates)
+            if isinstance(data, Snapshot)
+            else _rewrite_epub(src, updates)
+        )
     after = inspect_book(result)
     for old, new in zip(before["chapters"], after["chapters"], strict=True):
         if old["paragraphs"] != new["paragraphs"] or new.get("warning"):

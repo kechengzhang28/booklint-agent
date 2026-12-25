@@ -1,8 +1,7 @@
 """Shared exceptions, limits, and safe source-reading helpers for tools."""
 
-from hashlib import sha256
-
 from ..epub import open_epub
+from ..epub.snapshot import version_of
 
 TEXT_EXTENSIONS = (
     ".xhtml",
@@ -40,4 +39,4 @@ def read_source_lines(data: bytes, path: str) -> tuple[str, list[str]]:
         if z.getinfo(path).file_size > MAX_SOURCE_BYTES:
             raise ToolError("资源超过 8 MiB")
         raw = z.read(path)
-    return sha256(data).hexdigest(), decode_source_lines(raw)
+    return version_of(data), decode_source_lines(raw)

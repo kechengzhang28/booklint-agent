@@ -41,3 +41,5 @@ DROP POLICY IF EXISTS book_versions_tenant_isolation ON book_versions;
 CREATE POLICY book_versions_tenant_isolation ON book_versions
     USING (tenant_id = current_setting('app.tenant_id', true))
     WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+
+ALTER TABLE book_versions ADD COLUMN IF NOT EXISTS manifest JSONB;

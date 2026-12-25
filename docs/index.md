@@ -19,5 +19,5 @@ features:
   - title: 只读诊断工具
     details: 内置 inspect、list、read、search、check 工具注册表与 /dev 交互工作台。
   - title: 版本化工作副本
-    details: 按租户隔离的内容寻址文件存储与 PostgreSQL 最小版本索引（RLS + 乐观锁）。
+    details: 按租户隔离的文件级对象存储与 PostgreSQL 版本清单（RLS + 乐观锁）。
 ---

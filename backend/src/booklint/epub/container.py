@@ -8,6 +8,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
+from .snapshot import Snapshot
+
 LIMIT = 64 * 1024**2
 MAX_ZIP_ENTRIES = 10000
 MAX_UNCOMPRESSED_BYTES = 256 * 1024**2
@@ -47,6 +49,15 @@ def resolve(base, href):
 
 @contextmanager
 def open_epub(data):
+    if isinstance(data, Snapshot):
+        if (
+            len(data.files) > MAX_ZIP_ENTRIES
+            or sum(e.size for e in data.files.values()) > MAX_UNCOMPRESSED_BYTES
+        ):
+            raise ValueError("解压后大小或文件数量超限")
+        with data.open() as archive:
+            yield archive
+        return
     if len(data) > LIMIT:
         raise ValueError("文件超过 64 MiB")
     with ZipFile(BytesIO(data)) as z:

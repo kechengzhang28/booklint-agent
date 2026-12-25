@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from ..epub import inspect_book
+from ..epub.snapshot import Snapshot
 
 
 class InspectArgs(BaseModel):
@@ -24,7 +25,10 @@ def inspect(data: bytes, _args: InspectArgs):
             book[key] = book[key][:256]
     return {
         **book,
-        "size_bytes": len(data),
+        "size_bytes": data.size_bytes if isinstance(data, Snapshot) else len(data),
+        "size_kind": "uncompressed"
+        if isinstance(data, Snapshot) and not data.is_archive
+        else "archive",
         "spine": {
             "total": len(chapters),
             "readable": len(chapters) - len(exceptions),
