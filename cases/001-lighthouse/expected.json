@@ -1,0 +1,130 @@
+{
+  "expected_version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+  "changes": [
+    {
+      "category": "错字",
+      "chapter": 3,
+      "paragraph": 4,
+      "start": 52,
+      "original": "聂子",
+      "replacement": "镊子"
+    },
+    {
+      "category": "重复标点",
+      "chapter": 3,
+      "paragraph": 6,
+      "start": 3,
+      "original": "迎着光举起，，",
+      "replacement": "迎着光举起，"
+    },
+    {
+      "category": "叠字",
+      "chapter": 3,
+      "paragraph": 8,
+      "start": 20,
+      "original": "第六只抽屉屉里的信",
+      "replacement": "第六只抽屉里的信"
+    },
+    {
+      "category": "错字",
+      "chapter": 4,
+      "paragraph": 3,
+      "start": 11,
+      "original": "太杨雨",
+      "replacement": "太阳雨"
+    },
+    {
+      "category": "姓名",
+      "chapter": 4,
+      "paragraph": 20,
+      "start": 0,
+      "original": "陆文帮我",
+      "replacement": "陆闻帮我"
+    },
+    {
+      "category": "助词",
+      "chapter": 4,
+      "paragraph": 20,
+      "start": 34,
+      "original": "我得一字刀",
+      "replacement": "我的一字刀"
+    },
+    {
+      "category": "错字",
+      "chapter": 5,
+      "paragraph": 3,
+      "start": 59,
+      "original": "六角铅比",
+      "replacement": "六角铅笔"
+    },
+    {
+      "category": "跨标签标点",
+      "chapter": 5,
+      "paragraph": 4,
+      "start": 6,
+      "original": "。。",
+      "replacement": "。"
+    },
+    {
+      "category": "叠字",
+      "chapter": 5,
+      "paragraph": 26,
+      "start": 0,
+      "original": "公交车拐了个弯弯",
+      "replacement": "公交车拐了个弯"
+    },
+    {
+      "category": "错字",
+      "chapter": 6,
+      "paragraph": 3,
+      "start": 52,
+      "original": "门外去拨毛豆",
+      "replacement": "门外去剥毛豆"
+    },
+    {
+      "category": "错字",
+      "chapter": 6,
+      "paragraph": 16,
+      "start": 21,
+      "original": "施公照片",
+      "replacement": "施工照片"
+    },
+    {
+      "category": "地名",
+      "chapter": 6,
+      "paragraph": 22,
+      "start": 0,
+      "original": "海雁旅社的老板",
+      "replacement": "海燕旅社的老板"
+    },
+    {
+      "category": "叠字",
+      "chapter": 7,
+      "paragraph": 7,
+      "start": 40,
+      "original": "轻轻轻推给母亲",
+      "replacement": "轻轻推给母亲"
+    },
+    {
+      "category": "姓名",
+      "chapter": 7,
+      "paragraph": 27,
+      "start": 0,
+      "original": "许素芹把磁带",
+      "replacement": "许素琴把磁带"
+    },
+    {
+      "category": "句末标点",
+      "chapter": 7,
+      "paragraph": 33,
+      "start": 9,
+      "original": "袖子还短吗。",
+      "replacement": "袖子还短吗？"
+    }
+  ],
+  "keep": [
+    "沈禾到此一油。",
+    "我骗你的。",
+    "七八五十六，七九六十三。"
+  ]
+}

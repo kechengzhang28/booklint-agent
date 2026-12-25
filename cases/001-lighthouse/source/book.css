@@ -1,0 +1,14 @@
+body { margin: 5%; font-family: serif; line-height: 1.85; }
+p { margin: .45em 0; text-indent: 2em; text-align: justify; }
+h1 { font-size: 1.65em; letter-spacing: .12em; margin: .3em 0 1.6em; }
+.number, .title div { font-family: sans-serif; letter-spacing: .2em; font-size: .85em; }
+.number { margin-top: 12%; border-top: .14em solid #af7937; padding-top: 1.4em; }
+blockquote { margin: 1.4em 5%; padding-left: 1em; border-left: .18em solid #af7937; }
+blockquote p, .title p { text-indent: 0; }
+.title { text-align: center; margin: 12% 4%; }
+.title h1 { font-size: 2.2em; margin: 1.8em 0 1em; }
+.title p { font-size: .85em; margin-top: 1.6em; }
+hr { width: 20%; margin: 2em auto; border: 0; border-top: 1px solid #af7937; }
+.cover { text-align: center; }
+.cover img { width: 100%; max-width: 34em; }
+li { margin-bottom: .8em; }
