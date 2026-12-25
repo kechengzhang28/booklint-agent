@@ -71,3 +71,63 @@ def test_refuse(old):
         apply_patch(data, Patch(inspect_book(data)["version"], 1, 1, 0, old, "云"))
     with pytest.raises(ValueError):
         apply_patch(data, Patch("stale", 1, 1, 0, "风", "云"))
+
+
+def valid_sample():
+    buf = BytesIO()
+    with ZipFile(buf, "w") as z:
+        z.writestr("mimetype", MIME)
+        z.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        )
+        z.writestr(
+            "book.opf",
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:e07b203b-45ee-40fb-b5f4-22496700aaaa</dc:identifier><dc:title>风声</dc:title><dc:language>zh</dc:language><meta property="dcterms:modified">2025-01-01T00:00:00Z</meta></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest><spine><itemref idref="a"/></spine></package>',
+        )
+        z.writestr(
+            "a.xhtml",
+            '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="zh" xml:lang="zh"><head><title>风声</title></head><body><nav epub:type="toc"><ol><li><a href="#one">第一章</a></li></ol></nav><p id="one">风<em>声，</em>，起。</p></body></html>',
+        )
+    return buf.getvalue()
+
+
+def test_cross_node():
+    data = valid_sample()
+    v = inspect_book(data)["version"]
+    out = apply_patch(data, Patch(v, 1, 2, 0, "风声", "雨点"))
+    with ZipFile(BytesIO(out)) as z:
+        assert "雨<em>点，</em>，起。" in z.read("a.xhtml").decode()
+
+
+def test_review(monkeypatch):
+    data = valid_sample()
+    params = {
+        "version": inspect_book(data)["version"],
+        "chapter": 1,
+        "paragraph": 2,
+        "start": 2,
+        "mark": "，",
+    }
+    client = TestClient(app)
+    results = iter(
+        [
+            [],
+            [],
+            [],
+            [{"level": "WARNING", "code": "X", "message": "new", "locations": []}],
+        ]
+    )
+    monkeypatch.setattr("booklint.validation.check", lambda _: next(results))
+    r = client.post("/api/epub/revise", params=params, content=data)
+    assert r.status_code == 200
+    assert inspect_book(r.content)["chapters"][0]["paragraphs"][1] == "风声，起。"
+    assert (
+        client.post("/api/epub/revise", params=params, content=data).status_code == 422
+    )
+    assert (
+        client.post(
+            "/api/epub/revise", params={**params, "mark": "风"}, content=data
+        ).status_code
+        == 422
+    )

@@ -82,3 +82,22 @@ input::file-selector-button {
 input {
 	max-width: 100%;
 }
+.review {
+	padding: 18px;
+	background: #f4f4ed;
+	margin-bottom: 24px;
+}
+.review button {
+	margin: 4px;
+}
+.review blockquote {
+	margin: 16px 0;
+	padding-left: 14px;
+	border-left: 3px solid #166454;
+}
+.review p {
+	margin: 14px 0;
+}
+[role="alert"] {
+	color: #a13621;
+}
