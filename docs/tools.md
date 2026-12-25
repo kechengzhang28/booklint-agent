@@ -1,0 +1,91 @@
+# HTTP 接口与只读工具
+
+所有 EPUB 读取、校验与工具执行接口均通过请求体上传 EPUB 二进制文件。工具执行接口通过请求头 `X-Tool-Args` 传入 JSON 参数（非 ASCII 字符由前端自动做 Unicode 转义）。
+
+## 基础与阅读页接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/health` | 健康检查，返回 `{"service":"booklint-agent","status":"ok"}` |
+| `POST` | `/api/epub/inspect` | 解析 EPUB 并返回版本 SHA-256、元数据与章节纯文本 |
+| `POST` | `/api/epub/validate` | 运行 EPUBCheck，返回前 50 条错误/警告及总数 |
+| `POST` | `/api/epub/revise` | 对单处重复中文逗号（`，`）或句号（`。）`生成修订副本；需通过修订前后两次 EPUBCheck 且无新增警告才允许下载 |
+
+## 开发者工作台与工具注册表
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/dev/tools` | 列出已注册工具的名称、说明和 JSON Schema |
+| `POST` | `/api/dev/tools/{name}` | 执行指定工具，返回 `{result, duration_ms}` |
+
+打开 <http://127.0.0.1:18080/dev> 可交互式调用以下 5 个只读工具。工具耗时仅统计后端函数执行，刷新页面即清空历史记录。
+
+### 1. `inspect`
+
+概览书籍元数据、资源计数、按阅读顺序统计的解析状态、段落数和字符数（Unicode 码点，含空格和标点）。最多返回 5 条异常条目，其余通过 `list` 获取。
+
+```json
+{}
+```
+
+### 2. `list`
+
+分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）或未读取条目（`exceptions`），不返回正文。
+
+```json
+{ "view": "spine", "offset": 0, "limit": 20 }
+```
+
+- `offset` 从 `0` 开始；`limit` 默认 `20`，最大 `50`；`next_offset` 为 `null` 表示末页。
+- `spine_index` 始终从 `1` 开始，筛选异常后不重排。
+- `resources` 视图仅核对书内文件是否存在，不抓取外链，不能替代 EPUBCheck。
+
+### 3. `read`
+
+按 `spine_index` 读取正文段落，或按书内 `path` 读取文本源码（`spine_index` 与 `path` 二选一）。
+
+```json
+{ "spine_index": 1, "start": 2, "limit": 3 }
+```
+
+```json
+{ "path": "META-INF/container.xml", "start": 1, "limit": 10 }
+```
+
+- 源码支持 UTF-8（含 BOM）和带 BOM 的 UTF-16，换行统一为 LF，仅限书内文本扩展名且单文件不超过 `8 MiB`。
+- 默认最多 `10` 段/行、`4000` 字符，上限 `100` 段/行、`12000` 字符。
+- 续读时用返回的 `next.start` 和 `next.column` 覆盖原参数；`column` 为从 `0` 开始的 Unicode 码点偏移。
+
+### 4. `search`
+
+按精确文本（区分大小写、非重叠匹配）搜索正文段落或书内文本源码。每条命中均可用 `read` 复现。
+
+```json
+{ "query": "关键词", "scope": "content", "context_chars": 20, "offset": 0, "limit": 20 }
+```
+
+- `scope: "content"` 可用 `spine_index` 限定章节，命中返回 `spine_index`、`path`、`paragraph`、`start`、`end`、`match`、`context`。
+- `scope: "source"` 可用 `path` 限定文件，命中返回 `path`、`line`、`column`、`end_column`、`match`、`context`。
+- 禁止 `content` 混用 `path` 或 `source` 混用 `spine_index`。
+- 最多收集 `5000` 条命中，超出时 `truncated` 为 `true`；扫描全书时跳过不可读或超限条目并计入 `skipped`。
+
+### 5. `check`
+
+调用 EPUBCheck 执行只读诊断，不触发任何修复。
+
+```json
+{ "severity": "all", "offset": 0, "limit": 20 }
+```
+
+- 支持按 `severity`（`all` / `fatal` / `error` / `warning`）和 `path`（位置路径精确匹配）筛选，按严重性（`FATAL -> ERROR -> WARNING`）→ 位置 → 错误码稳定排序。
+- 返回 `status`（`ok` / `issues_found`）、`summary` 计数、`filtered_total`、`items`、`next_offset` 和 `version`。
+
+## 常见错误状态码
+
+| 状态码 | 含义 |
+| --- | --- |
+| `404` | 调用了未注册的工具名 |
+| `413` | 上传文件超过 `64 MiB` |
+| `422` | 参数不符合 JSON Schema、EPUB 无法解析或安全修改校验失败 |
+| `429` | 已有 EPUBCheck 校验任务正在执行（单并发保护） |
+| `503` | 未配置 `EPUBCHECK_JAR`、Java 调用失败或校验超时（60 秒） |
