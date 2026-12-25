@@ -156,7 +156,18 @@ export function Playground() {
 													null,
 													2,
 												)
-											: "{}",
+											: t.name === "search"
+												? JSON.stringify(
+														{
+															query: "",
+															scope: "content",
+															offset: 0,
+															limit: 20,
+														},
+														null,
+														2,
+													)
+												: "{}",
 								);
 								show(undefined);
 							}}
