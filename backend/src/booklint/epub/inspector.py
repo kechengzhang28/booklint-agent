@@ -1,129 +1,20 @@
-"""Read EPUB containers without extracting or rendering untrusted markup."""
+"""Inspect OPF metadata, manifest resources, and spine chapters."""
 
 import posixpath
-from contextlib import contextmanager
 from hashlib import sha256
-from io import BytesIO
-from urllib.parse import unquote, urlsplit
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
-LIMIT = 64 * 1024**2
-MAX_ZIP_ENTRIES = 10000
-MAX_UNCOMPRESSED_BYTES = 256 * 1024**2
-MAX_XML_BYTES = 8 * 1024**2
-MAX_TOTAL_XML_BYTES = 32 * 1024**2
-MAX_SPINE_ITEMS = 5000
-MAX_PARAGRAPHS = 150000
-MIME = b"application/epub+zip"
-BLOCKS = {
-    "p",
-    "div",
-    "li",
-    "blockquote",
-    "pre",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "td",
-    "th",
-    "figcaption",
-    "dt",
-    "dd",
-    "section",
-    "article",
-    "body",
-}
-
-
-def parse(data):
-    root = xml.fromstring(
-        data, xml.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
-    )
-    if (
-        root.getroottree().docinfo.internalDTD
-        and root.getroottree().docinfo.internalDTD.entities()
-    ):
-        raise ValueError("不支持自定义 XML 实体")
-    return root
-
-
-def resolve(base, href):
-    url = urlsplit(href)
-    path = unquote(url.path, errors="strict")
-    name = posixpath.normpath(posixpath.join(posixpath.dirname(base), path))
-    if (
-        url.scheme
-        or url.netloc
-        or name.startswith(("/", "../"))
-        or "\\" in name
-        or not path
-    ):
-        raise ValueError("无效的资源路径")
-    return name
-
-
-def paragraphs(body, runs=None):
-    # Flush on block boundaries while keeping adjacent inline runs together.
-    parts = []
-
-    def walk(el):
-        tag = xml.QName(el).localname
-        if tag in {"script", "style", "template"}:
-            return
-        boundary = tag in BLOCKS or tag == "br"
-        if boundary and parts:
-            yield parts.copy()
-            parts.clear()
-        if el.text:
-            parts.append((el, "text"))
-        for child in el:
-            if isinstance(child.tag, str):
-                yield from walk(child)
-            if child.tail:
-                parts.append((child, "tail"))
-        if boundary and parts:
-            yield parts.copy()
-            parts.clear()
-
-    lines = []
-    for group in walk(body):
-        text = "".join(getattr(node, attr) for node, attr in group)
-        if text.strip():
-            lines.append(text)
-            if runs is not None:
-                runs.append(group)
-    return lines
-
-
-@contextmanager
-def open_epub(data):
-    if len(data) > LIMIT:
-        raise ValueError("文件超过 64 MiB")
-    with ZipFile(BytesIO(data)) as z:
-        entries = z.infolist()
-        names = set(z.namelist())
-        if (
-            len(entries) > MAX_ZIP_ENTRIES
-            or sum(i.file_size for i in entries) > MAX_UNCOMPRESSED_BYTES
-        ):
-            raise ValueError("解压后大小或文件数量超限")
-        if len(names) != len(entries) or any(
-            i.flag_bits & 1
-            or i.compress_type not in (ZIP_DEFLATED, ZIP_STORED)
-            or i.filename.startswith("/")
-            or ".." in i.filename.split("/")
-            or "\\" in i.filename
-            for i in entries
-        ):
-            raise ValueError("存在重复、加密或不安全的条目")
-        if z.read("mimetype") != MIME:
-            raise ValueError("无效的 EPUB 类型")
-        yield z
+from .container import (
+    MAX_PARAGRAPHS,
+    MAX_SPINE_ITEMS,
+    MAX_TOTAL_XML_BYTES,
+    MAX_XML_BYTES,
+    open_epub,
+    parse,
+    resolve,
+)
+from .xhtml import paragraphs
 
 
 def _build_manifest(package):
