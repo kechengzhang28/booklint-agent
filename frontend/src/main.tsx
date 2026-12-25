@@ -7,6 +7,7 @@ import { Button, ConfigProvider } from "antd";
 import { createRoot } from "react-dom/client";
 import { create } from "zustand";
 import { checkHealth } from "./health";
+import { Playground } from "./Playground";
 import { Reader } from "./Reader";
 import "./style.css";
 
@@ -23,6 +24,7 @@ function App() {
 			<header>
 				BookLint <span>Agent</span>
 			</header>
+			<a href="/dev">开发者工作台 ↗</a>
 			<Reader />
 			<article>
 				<small>01　/　LOCAL SERVICE</small>
@@ -61,7 +63,11 @@ if (root)
 	createRoot(root).render(
 		<ConfigProvider theme={{ token: { colorPrimary: "#166454" } }}>
 			<QueryClientProvider client={client}>
-				<App />
+				{location.pathname.replace(/\/$/, "") === "/dev" ? (
+					<Playground />
+				) : (
+					<App />
+				)}
 			</QueryClientProvider>
 		</ConfigProvider>,
 	);

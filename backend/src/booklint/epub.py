@@ -146,6 +146,7 @@ def inspect_book(data):
             }
             chapters.append(chapter)
             if item.get("media-type") != "application/xhtml+xml":
+                chapter["reason"] = "unsupported_type"
                 chapter["warning"] = "未检查：非 XHTML 资源"
                 continue
             try:
@@ -165,9 +166,30 @@ def inspect_book(data):
                     or chapter["title"]
                 )
             except (KeyError, ValueError, xml.XMLSyntaxError):
+                chapter["reason"] = (
+                    "missing_resource" if path not in names else "unreadable_xhtml"
+                )
                 chapter["warning"] = "读取失败：资源缺失、超限或 XHTML 无效"
         return {
             "version": sha256(data).hexdigest(),
             "title": package.findtext("./{*}metadata/{*}title") or "未命名",
             "chapters": chapters,
+            "language": package.findtext("./{*}metadata/{*}language"),
+            "author": package.findtext("./{*}metadata/{*}creator"),
+            "epub_version": package.get("version"),
+            "opf": opf,
+            "resources": {
+                "total": len(manifest),
+                "xhtml": sum(
+                    i.get("media-type") == "application/xhtml+xml"
+                    for i in manifest.values()
+                ),
+                "css": sum(
+                    i.get("media-type") == "text/css" for i in manifest.values()
+                ),
+                "images": sum(
+                    i.get("media-type", "").startswith("image/")
+                    for i in manifest.values()
+                ),
+            },
         }
