@@ -1,0 +1,254 @@
+"""Explicit Docker E2E suite. Run with uv run --project backend pytest backend/tests/toolchain_e2e.py."""
+
+import json
+import os
+import secrets
+import subprocess
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from uuid import uuid4
+from zipfile import ZipFile
+
+import pytest
+from fixtures.epub_factory import CASES, make_book
+from lxml import etree
+
+ROOT = Path(__file__).resolve().parents[2]
+CASE = ROOT / "cases" / "001-lighthouse"
+
+
+@pytest.fixture(scope="module")
+def api(tmp_path_factory):
+    # Never inherit the developer's project, credentials, host port or data volumes.
+    env_file = tmp_path_factory.mktemp("compose") / "empty.env"
+    env_file.touch()
+    project = "booklint-e2e-" + uuid4().hex[:12]
+
+    def compose(*args, capture=False):
+        return subprocess.run(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                str(env_file),
+                "-f",
+                str(ROOT / "compose.yaml"),
+                "-p",
+                project,
+                *args,
+            ],
+            cwd=ROOT,
+            env=env,
+            check=True,
+            text=True,
+            capture_output=capture,
+            timeout=600,
+        ).stdout
+
+    env = {
+        **os.environ,
+        "BOOKLINT_PORT": "0",
+        "POSTGRES_PASSWORD": secrets.token_hex(24),
+    }
+    try:
+        compose("up", "--build", "-d", "--wait", "--wait-timeout", "120")
+        address = compose("port", "app", "8000", capture=True).strip()
+        assert address.startswith("127.0.0.1:")
+        yield f"http://{address}/api/books"
+    finally:
+        compose("down", "--volumes", "--rmi", "local")
+
+
+def request(url, body=None, *, status=200):
+    raw = isinstance(body, bytes)
+    payload = body if raw or body is None else json.dumps(body).encode()
+    req = Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/epub+zip" if raw else "application/json"},
+    )
+    try:
+        response = urlopen(req, timeout=150)
+    except HTTPError as exc:
+        response = exc
+    with response:
+        assert response.status == status, (url, response.status, response.read(512))
+        if response.headers.get_content_type() == "application/epub+zip":
+            return response.read()
+        return json.load(response)
+
+
+def tool(url, name, **params):
+    return request(f"{url}/tools/{name}", params)["result"]
+
+
+def locate(url, answers):
+    changes = []
+    for expected in answers["changes"]:
+        result = tool(url, "search", query=expected["original"])
+        assert result["version"] == answers["expected_version"]
+        (hit,) = [
+            item
+            for item in result["items"]
+            if (item["spine_index"], item["paragraph"], item["start"])
+            == (expected["chapter"], expected["paragraph"], expected["start"])
+        ]
+        page = tool(
+            url, "read", spine_index=hit["spine_index"], start=hit["paragraph"], limit=1
+        )
+        assert page["version"] == result["version"]
+        assert (
+            page["items"][0]["text"][hit["start"] : hit["end"]] == expected["original"]
+        )
+        changes.append(
+            {key: hit[key] for key in ("spine_index", "paragraph", "start", "original")}
+            | {"replacement": expected["replacement"]}
+        )
+    return dict(expected_version=answers["expected_version"], changes=changes)
+
+
+def assert_diff(url, base, target):
+    for view, count in [("resource", 5), ("paragraph", 14), ("patch", 15), ("all", 19)]:
+        rows = []
+        while True:
+            page = tool(
+                url,
+                "diff",
+                base=base,
+                target=target,
+                view=view,
+                offset=len(rows),
+                limit=10,
+            )
+            assert page["total"] == count
+            rows.extend(page["items"])
+            if page["next_offset"] is None:
+                break
+            assert page["items"] and page["next_offset"] == len(rows) < count
+        assert len(rows) == count
+        assert {row["path"] for row in rows} == {
+            f"EPUB/ch{i}.xhtml" for i in range(1, 6)
+        }
+
+
+def assert_export(data):
+    # The title page and package identify the input edition. Only story chapters should change.
+    with (
+        ZipFile(BytesIO(data)) as output,
+        ZipFile(CASE / "original.epub") as clean,
+        ZipFile(CASE / "input.epub") as source,
+    ):
+        assert output.testzip() is None
+        assert set(output.namelist()) == set(source.namelist())
+        for path in source.namelist():
+            if path.startswith("EPUB/ch"):
+                actual = etree.fromstring(output.read(path))
+                expected = etree.fromstring(clean.read(path))
+                assert etree.tostring(actual, method="c14n") == etree.tostring(
+                    expected, method="c14n"
+                ), path
+            else:
+                assert output.read(path) == source.read(path), path
+
+
+def test_lighthouse(api):
+    source = (CASE / "input.epub").read_bytes()
+    answers = json.loads((CASE / "expected.json").read_text(encoding="utf8"))
+    created = request(api, source)
+    url = api + "/" + created["book_id"]
+    base = created["current_version"]
+    assert base == answers["expected_version"] == sha256(source).hexdigest()
+    assert tool(url, "inspect")["spine"]["readable"] == 8
+    entries = tool(url, "list", view="spine")["items"]
+    assert [x["path"] for x in entries[2:7]] == [
+        f"EPUB/ch{i}.xhtml" for i in range(1, 6)
+    ]
+    assert tool(url, "check")["summary"]["total"] == 0
+    assert tool(url, "search", query="不存在的灯塔编号XYZ")["items"] == []
+    batch = locate(url, answers)
+    preview = tool(url, "edit", **batch)
+    assert len(preview["changes"]) == 15
+    # Declining a preview means never calling the separate commit route.
+    assert tool(url, "diff")["total"] == 0
+    assert len(request(url + "/versions")) == 1
+    overlap = dict(batch, changes=batch["changes"] * 2)
+    request(url + "/patches", overlap, status=409)
+    assert tool(url, "inspect")["version"] == base
+    saved = request(url + "/patches", batch)
+    target = saved["version"]
+    assert target != base and saved["changes"] == preview["changes"]
+    request(url + "/patches", batch, status=409)
+    assert len(request(url + "/versions")) == 2
+    assert_diff(url, base, target)
+    for keep in answers["keep"]:
+        assert tool(url, "search", query=keep)["total"] >= 1
+    assert (
+        tool(url, "read", spine_index=5, start=4, limit=1)["items"][0]["text"]
+        == "我按下播放键。先是一声鹅叫。"
+    )
+    assert tool(url, "check")["summary"]["total"] == 0
+    data = request(url + "/download")
+    assert sha256(data).hexdigest() == target
+    assert_export(data)
+    assert request(url + "/download?version=" + base) == source
+
+
+def test_truncated_search(api):
+    case = next(c for c in CASES if c.slug == "07-limit")
+    url = api + "/" + request(api, make_book(case))["book_id"]
+    page = tool(url, "search", query=case.query, offset=4980)
+    assert page["truncated"] and page["total"] == 5000 and page["next_offset"] is None
+    assert tool(url, "search", query=case.query, spine_index=6)["total"] == 1
+
+
+def test_missing_chapter(api):
+    case = next(c for c in CASES if c.slug == "08-missing")
+    book = request(api, make_book(case))
+    url = api + "/" + book["book_id"]
+    hit = tool(url, "search", query=case.query)["items"][0]
+    change = {
+        key: hit[key] for key in ("spine_index", "paragraph", "start", "original")
+    }
+    request(
+        url + "/patches",
+        dict(
+            expected_version=book["current_version"],
+            changes=[change | {"replacement": "，"}],
+        ),
+        status=422,
+    )
+    assert tool(url, "diff")["total"] == 0
+
+
+def test_export_rejects_broken_link(api):
+    case = next(c for c in CASES if c.slug == "03-comma")
+    buffer = BytesIO()
+    with ZipFile(BytesIO(make_book(case))) as source, ZipFile(buffer, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "EPUB/nav.xhtml":
+                data = data.replace(b'chapter-1.xhtml"', b'chapter-1.xhtml#absent"')
+            target.writestr(entry, data)
+    book = request(api, buffer.getvalue())
+    url = api + "/" + book["book_id"]
+    hit = tool(url, "search", query=case.query)["items"][0]
+    change = {
+        key: hit[key] for key in ("spine_index", "paragraph", "start", "original")
+    }
+    saved = request(
+        url + "/patches",
+        dict(
+            expected_version=book["current_version"],
+            changes=[change | {"replacement": "，"}],
+        ),
+    )
+    assert tool(url, "check")["summary"]["error"] > 0
+    request(url + "/download", status=422)
+    assert tool(url, "inspect")["version"] == saved["version"]
+    assert (
+        request(url + "/download?version=" + book["original_version"])
+        == buffer.getvalue()
+    )
