@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "lxml>=6.2.1",
+    "psycopg[binary]>=3.3.11",
     "uvicorn>=0.34",
 ]
 
