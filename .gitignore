@@ -9,3 +9,5 @@ backend/src/booklint/static/
 .env*
 *.epub
 *.log
+docs/.vitepress/cache/
+docs/.vitepress/dist/
