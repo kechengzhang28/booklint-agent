@@ -42,3 +42,5 @@ jobs:
           uv run ruff format --check
           TEST_DATABASE_URL=postgresql://tester:temporary_test@localhost/postgres uv run pytest -q
           uv run python smoke.py
+      - name: Run lighthouse HTTP toolchain against isolated Compose services
+        run: uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
