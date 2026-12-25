@@ -1,6 +1,7 @@
 """Read EPUB containers without extracting or rendering untrusted markup."""
 
 import posixpath
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 from urllib.parse import unquote, urlsplit
@@ -93,7 +94,8 @@ def paragraphs(body, runs=None):
     return lines
 
 
-def inspect_book(data):
+@contextmanager
+def open_epub(data):
     if len(data) > LIMIT:
         raise ValueError("文件超过 64 MiB")
     with ZipFile(BytesIO(data)) as z:
@@ -112,6 +114,12 @@ def inspect_book(data):
             raise ValueError("存在重复、加密或不安全的条目")
         if z.read("mimetype") != MIME:
             raise ValueError("无效的 EPUB 类型")
+        yield z
+
+
+def inspect_book(data, *, resources_only=False):
+    with open_epub(data) as z:
+        names = set(z.namelist())
         remaining = 32 * 1024**2
 
         def read(path):
@@ -131,6 +139,25 @@ def inspect_book(data):
             if key in manifest:
                 raise ValueError("重复资源 ID")
             manifest[key] = item
+        if resources_only:
+            items = []
+            for key, item in manifest.items():
+                href = item.get("href", "")
+                try:
+                    path = resolve(opf, href)
+                    status = "present" if path in names else "missing"
+                except ValueError:
+                    path = href
+                    status = "external_or_invalid"
+                items.append(
+                    {
+                        "id": key[:256],
+                        "path": path[:512],
+                        "media_type": item.get("media-type", "")[:128],
+                        "status": status,
+                    }
+                )
+            return {"version": sha256(data).hexdigest(), "items": items}
         chapters = []
         count = 0
         refs = package.findall("./{*}spine/{*}itemref")

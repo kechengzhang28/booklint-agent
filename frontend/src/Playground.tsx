@@ -8,6 +8,7 @@ type Run = {
 	id: number;
 	time: string;
 	file: string;
+	selection: number;
 	name: string;
 	args: string;
 	output: string;
@@ -22,6 +23,7 @@ async function catalog(): Promise<Tool[]> {
 }
 export function Playground() {
 	const tools = useQuery({ queryKey: ["tools"], queryFn: catalog, retry: 1 });
+	const [selection, increment] = useState(0);
 	const [file, pick] = useState<File>();
 	const [index, select] = useState(0);
 	const [args, change] = useState("{}");
@@ -29,15 +31,39 @@ export function Playground() {
 	const [active, show] = useState<Run>();
 	const [busy, setBusy] = useState(false);
 	const tool = tools.data?.[index];
-	async function run() {
+	const last =
+		active?.ok &&
+		active.name === "list" &&
+		tool?.name === "list" &&
+		active.args === args &&
+		active.selection === selection
+			? JSON.parse(active.output)
+			: null;
+	const page =
+		active?.ok &&
+		active.name === "read" &&
+		tool?.name === "read" &&
+		active.args === args &&
+		active.selection === selection
+			? JSON.parse(active.output)
+			: null;
+	function prepareRead(target: object) {
+		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
+		if (idx < 0) return;
+		select(idx);
+		change(JSON.stringify({ ...target, start: 1, limit: 10 }, null, 2));
+		show(undefined);
+	}
+	async function run(input = args) {
 		if (!file || !tool || busy) return;
 		const start = performance.now();
 		const record: Run = {
 			id: Date.now(),
 			time: new Date().toLocaleTimeString(),
 			file: file.name,
+			selection,
 			name: tool.name,
-			args,
+			args: input,
 			output: "",
 			elapsed: 0,
 			ok: false,
@@ -45,7 +71,7 @@ export function Playground() {
 		setBusy(true);
 		try {
 			if (file.size > 64 * 1024 ** 2) throw Error("文件超过 64 MiB");
-			const parsed = JSON.parse(args);
+			const parsed = JSON.parse(input);
 			const res = await fetch(`/api/dev/tools/${tool.name}`, {
 				method: "POST",
 				body: file,
@@ -92,6 +118,7 @@ export function Playground() {
 							type="file"
 							accept=".epub"
 							onChange={(e) => {
+								increment((n) => n + 1);
 								pick(e.target.files?.[0]);
 								show(undefined);
 							}}
@@ -116,7 +143,21 @@ export function Playground() {
 							disabled={busy}
 							onClick={() => {
 								select(i);
-								change("{}");
+								change(
+									t.name === "read"
+										? JSON.stringify(
+												{ spine_index: 1, start: 1, limit: 10 },
+												null,
+												2,
+											)
+										: t.name === "list"
+											? JSON.stringify(
+													{ view: "spine", offset: 0, limit: 20 },
+													null,
+													2,
+												)
+											: "{}",
+								);
 								show(undefined);
 							}}
 						>
@@ -136,21 +177,135 @@ export function Playground() {
 						aria-label="JSON 参数"
 						rows={5}
 						value={args}
-						maxLength={512}
+						maxLength={1024}
 						onChange={(e) => change(e.target.value)}
 						disabled={busy}
 					/>
-					<p>inspect 无需参数，使用空对象即可。</p>
+					{tool?.name === "list" ? (
+						<>
+							<div
+								style={{
+									display: "flex",
+									gap: 4,
+									flexWrap: "wrap",
+									marginTop: 10,
+								}}
+							>
+								{[
+									["spine", "阅读顺序"],
+									["resources", "资源清单"],
+									["exceptions", "读取异常"],
+								].map(([view, label]) => (
+									<Button
+										size="small"
+										key={view}
+										disabled={busy}
+										onClick={() =>
+											change(
+												JSON.stringify({ view, offset: 0, limit: 20 }, null, 2),
+											)
+										}
+									>
+										{label}
+									</Button>
+								))}
+							</div>
+							<p>选择预设后运行。offset 从 0 开始，每页 1–50 条。</p>
+						</>
+					) : tool?.name === "read" ? (
+						<>
+							<Button
+								disabled={busy}
+								onClick={() => prepareRead({ spine_index: 1 })}
+							>
+								正文段落
+							</Button>
+							<Button
+								disabled={busy}
+								onClick={() => prepareRead({ path: "META-INF/container.xml" })}
+							>
+								文件源码
+							</Button>
+							<p>
+								spine_index 与 path 二选一。start 为起始段落或行号，从 1 开始。
+							</p>
+						</>
+					) : (
+						<p>inspect 无需参数，使用空对象即可。</p>
+					)}
 					<Button
 						type="primary"
 						size="large"
 						block
 						disabled={!file || !tool}
 						loading={busy}
-						onClick={run}
+						onClick={() => run()}
 					>
 						运行工具
 					</Button>
+					{page?.next && (
+						<Button
+							block
+							disabled={busy}
+							onClick={() => {
+								const input = JSON.stringify(
+									{ ...JSON.parse(args), ...page.next },
+									null,
+									2,
+								);
+								change(input);
+								run(input);
+							}}
+						>
+							继续读取
+						</Button>
+					)}
+					{page?.unit === "paragraph" && (
+						<Button
+							disabled={busy}
+							block
+							onClick={() => prepareRead({ path: page.path })}
+						>
+							切换至本章源码
+						</Button>
+					)}
+					{last && (
+						<div style={{ marginTop: 12 }}>
+							当前共 {last.total} 条　
+							<Button
+								disabled={busy || !last.offset}
+								onClick={() => {
+									const params = JSON.parse(args);
+									const input = JSON.stringify(
+										{
+											...params,
+											offset: Math.max(0, last.offset - (params.limit ?? 20)),
+										},
+										null,
+										2,
+									);
+									change(input);
+									run(input);
+								}}
+							>
+								上一页
+							</Button>
+							<Button
+								disabled={busy || last.next_offset === null}
+								onClick={() => {
+									const input = JSON.stringify(
+										{ ...JSON.parse(args), offset: last.next_offset },
+										null,
+										2,
+									);
+									change(input);
+									run(input);
+								}}
+							>
+								下一页
+							</Button>
+						</div>
+					)}
 				</section>
 				<section className="output">
 					<small>04　/　原始结果</small>
@@ -173,6 +328,44 @@ export function Playground() {
 									<summary>本次参数</summary>
 									<pre>{active.args}</pre>
 								</details>
+								{last && (
+									<details>
+										<summary>选择条目，填入 read 参数</summary>
+										{last.items.map(
+											(item: {
+												spine_index?: number;
+												id?: string;
+												path: string;
+												reason?: string;
+												status?: string;
+											}) => (
+												<div key={item.spine_index ?? item.id}>
+													<p>{item.path}</p>
+													{item.spine_index && !item.reason && (
+														<Button
+															onClick={() =>
+																prepareRead({ spine_index: item.spine_index })
+															}
+														>
+															读正文
+														</Button>
+													)}
+													{item.reason !== "missing_resource" &&
+														(!item.status || item.status === "present") &&
+														/\.(x?html?|xml|opf|css|ncx|svg|txt)$/i.test(
+															item.path,
+														) && (
+															<Button
+																onClick={() => prepareRead({ path: item.path })}
+															>
+																读源码
+															</Button>
+														)}
+												</div>
+											),
+										)}
+									</details>
+								)}
 								<pre>{active.output}</pre>
 							</>
 						) : (

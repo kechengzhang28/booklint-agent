@@ -13,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from booklint.epub import LIMIT, inspect_book
 
 from .patch import Patch
-from .tools import TOOLS, run_tool
+from .tools import TOOLS, ToolError, run_tool
 from .validation import validated
 
 app = FastAPI(title="BookLint Agent")
@@ -54,6 +54,8 @@ async def process(request, operation, *args):
         data.extend(chunk)
     try:
         return await run_in_threadpool(operation, data, *args)
+    except ToolError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:
         if (
             operation is validated
@@ -100,7 +102,9 @@ async def execute(name: str, request: Request):
     try:
         args = model.model_validate_json(request.headers.get("x-tool-args", "{}"))
     except ValidationError as exc:
-        raise HTTPException(422, "参数不符合工具定义，请检查 JSON 字段") from exc
+        error = exc.errors(include_input=False, include_url=False)[0]
+        key = ".".join(map(str, error["loc"]))[:64]
+        raise HTTPException(422, f"参数不符合工具定义 {key} {error['msg']}") from exc
     return await process(request, run_tool, name, args)
 
 
