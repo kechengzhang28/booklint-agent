@@ -167,7 +167,13 @@ export function Playground() {
 														null,
 														2,
 													)
-												: "{}",
+												: t.name === "check"
+													? JSON.stringify(
+															{ severity: "all", offset: 0, limit: 20 },
+															null,
+															2,
+														)
+													: "{}",
 								);
 								show(undefined);
 							}}

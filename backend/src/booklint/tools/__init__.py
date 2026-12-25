@@ -3,6 +3,7 @@
 from time import perf_counter
 
 from .catalog import ListArgs, list_entries
+from .check import CheckArgs, check_epub
 from .common import ToolError
 from .inspect import InspectArgs, inspect
 from .read import ReadArgs, read
@@ -13,6 +14,7 @@ TOOLS = {
     "list": (ListArgs, list_entries),
     "read": (ReadArgs, read),
     "search": (SearchArgs, search),
+    "check": (CheckArgs, check_epub),
 }
 
 

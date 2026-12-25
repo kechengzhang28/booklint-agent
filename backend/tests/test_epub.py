@@ -304,3 +304,66 @@ def test_search_content_and_source():
         {"query": "风", "limit": 51},
     ]:
         assert call_tool("search", **bad).status_code == 422
+
+
+def test_check_tool(monkeypatch):
+    import json
+
+    from fastapi import HTTPException
+
+    client = TestClient(app)
+    book_data = sample()
+    fake_issues = [
+        {
+            "code": "W1",
+            "level": "WARNING",
+            "message": "warn",
+            "locations": [{"path": "O/a 1.xhtml", "line": 3, "column": 1}],
+        },
+        {
+            "code": "F1",
+            "level": "FATAL",
+            "message": "fatal",
+            "locations": [{"path": "O/b.xhtml", "line": 1, "column": 1}],
+        },
+        {
+            "code": "E1",
+            "level": "ERROR",
+            "message": "error",
+            "locations": [{"path": "O/a 1.xhtml", "line": 1, "column": 2}],
+        },
+    ]
+    monkeypatch.setattr("booklint.validation.check", lambda _: fake_issues)
+
+    def call_check(**args):
+        return client.post(
+            "/api/dev/tools/check",
+            content=book_data,
+            headers={"X-Tool-Args": json.dumps(args)},
+        )
+
+    first = call_check(limit=2).json()["result"]
+    assert first["status"] == "issues_found"
+    assert first["summary"] == {"total": 3, "fatal": 1, "error": 1, "warning": 1}
+    assert [i["code"] for i in first["items"]] == ["F1", "E1"]
+    assert first["next_offset"] == 2
+
+    only_a = call_check(path="O/a 1.xhtml").json()["result"]
+    assert [i["code"] for i in only_a["items"]] == ["E1", "W1"]
+    assert only_a["filtered_total"] == 2
+
+    only_warn = call_check(severity="warning").json()["result"]
+    assert [i["code"] for i in only_warn["items"]] == ["W1"]
+
+    for bad in [{"severity": "info"}, {"limit": 51}, {"offset": -1}]:
+        assert call_check(**bad).status_code == 422
+
+    monkeypatch.setattr("booklint.validation.check", lambda _: [])
+    clean = call_check().json()["result"]
+    assert clean["status"] == "ok" and clean["summary"]["total"] == 0
+
+    def fail_unavailable(_):
+        raise HTTPException(503, "未配置 EPUBCheck")
+
+    monkeypatch.setattr("booklint.validation.check", fail_unavailable)
+    assert call_check().status_code == 503
