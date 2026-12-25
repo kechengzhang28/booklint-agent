@@ -52,19 +52,38 @@ def apply_patch(data: bytes, patch: Patch) -> bytes:
         body = root.find("./{*}body")
         runs = []
         paragraphs(body, runs)
+        # Preserve formatting when only a suffix or prefix changes across nodes.
+        replacement = patch.replacement
+        if replacement == patch.original:
+            raise ValueError("修改前后相同")
+        if len(replacement) != len(patch.original):
+            while replacement and start < end and line[start] == replacement[0]:
+                replacement = replacement[1:]
+                start += 1
+            while replacement and start < end and line[end - 1] == replacement[-1]:
+                replacement = replacement[:-1]
+                end -= 1
         offset = 0
+        changes = []
         for node, attr in runs[patch.paragraph - 1]:
             text = getattr(node, attr)
-            if offset <= start and end <= offset + len(text):
-                setattr(
-                    node,
-                    attr,
-                    text[: start - offset] + patch.replacement + text[end - offset :],
+            left, right = max(start, offset), min(end, offset + len(text))
+            if left < right or (start == end and offset < start <= offset + len(text)):
+                changes.append(
+                    (node, attr, text, left - offset, right - offset, left - start)
                 )
-                break
             offset += len(text)
-        else:
+        if not changes or (
+            len(changes) > 1 and replacement and len(replacement) != end - start
+        ):
             raise ValueError("跨标签修改需复核")
+        for node, attr, text, left, right, pos in changes:
+            chunk = (
+                replacement
+                if len(changes) == 1
+                else replacement[pos : pos + right - left]
+            )
+            setattr(node, attr, text[:left] + chunk + text[right:])
         updated = xml.tostring(tree, encoding="UTF-8", xml_declaration=True)
         with ZipFile(output, "w") as dest:
             dest.comment = src.comment
@@ -75,9 +94,7 @@ def apply_patch(data: bytes, patch: Patch) -> bytes:
                         info, updated if info.filename == path else src.read(info)
                     )
     result = output.getvalue()
-    chapter["paragraphs"][patch.paragraph - 1] = (
-        line[:start] + patch.replacement + line[end:]
-    )
+    chapter["paragraphs"][patch.paragraph - 1] = line[:start] + replacement + line[end:]
     after = inspect_book(result)
     for old, new in zip(chapters, after["chapters"], strict=True):
         if old["paragraphs"] != new["paragraphs"] or new.get("warning"):

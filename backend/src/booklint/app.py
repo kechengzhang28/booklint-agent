@@ -10,6 +10,9 @@ from starlette.concurrency import run_in_threadpool
 
 from booklint.epub import LIMIT, inspect_book
 
+from .patch import Patch
+from .validation import validated
+
 app = FastAPI(title="BookLint Agent")
 static = Path(__file__).with_name("static")
 
@@ -21,17 +24,51 @@ def health() -> dict[str, str]:
 
 @app.post("/api/epub/inspect")
 async def inspect(request: Request):
+    return await process(request, inspect_book)
+
+
+@app.post("/api/epub/validate")
+async def validate(request: Request):
+    return await process(request, validated)
+
+
+@app.post("/api/epub/revise")
+async def revise(
+    request: Request, version: str, chapter: int, paragraph: int, start: int, mark: str
+):
+    if mark not in {"，", "。"}:
+        raise HTTPException(422, "仅支持复核重复中文逗号或句号")
+    return await process(
+        request, validated, Patch(version, chapter, paragraph, start, mark * 2, mark)
+    )
+
+
+async def process(request, operation, *args):
     data = bytearray()
     async for chunk in request.stream():
         if len(data) + len(chunk) > LIMIT:
             raise HTTPException(413, "文件超过 64 MiB")
         data.extend(chunk)
     try:
-        return await run_in_threadpool(inspect_book, data)
+        return await run_in_threadpool(operation, data, *args)
+    except ValueError as exc:
+        if (
+            operation is validated
+            and args
+            and str(exc)
+            in {
+                "版本或章节不匹配",
+                "原文不匹配",
+                "不修改签名或加密书籍",
+                "章节缺失、重复引用或未完整解析",
+                "只支持 UTF-8 章节",
+            }
+        ):
+            raise HTTPException(422, str(exc)) from None
+        raise HTTPException(422, "无法解析或安全修改 EPUB") from None
     except (
         BadZipFile,
         KeyError,
-        ValueError,
         XMLSyntaxError,
         OverflowError,
         AttributeError,

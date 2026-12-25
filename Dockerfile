@@ -15,7 +15,14 @@ COPY backend/src/ src/
 COPY --from=ui /build/backend/src/booklint/static/ src/booklint/static/
 RUN uv sync --locked --no-dev --no-editable
 
+FROM python:3.12-slim AS validator
+ADD --checksum=sha256:33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip /tmp/check.zip
+RUN python -m zipfile -e /tmp/check.zip /opt
+
 FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends default-jre-headless && rm -rf /var/lib/apt/lists/*
+COPY --from=validator /opt/epubcheck-5.4.0 /opt/epubcheck
+ENV EPUBCHECK_JAR=/opt/epubcheck/epubcheck.jar
 WORKDIR /app
 RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /app/.venv /app/.venv
