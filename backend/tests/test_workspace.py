@@ -247,3 +247,86 @@ def test_library_http(tmp_path):
     finally:
         app.dependency_overrides.pop(current_tenant, None)
         app.dependency_overrides.pop(workspace, None)
+
+
+def test_version_tools(tmp_path):
+    from fastapi.testclient import TestClient
+    from test_epub import sample
+
+    from booklint.app import app
+    from booklint.library import current_tenant, workspace
+
+    space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
+    app.dependency_overrides[workspace] = lambda: space
+    client = TestClient(app)
+    try:
+        data = sample()
+        book = client.post(
+            "/api/books", content=data, headers={"Content-Type": "application/epub+zip"}
+        ).json()
+        url = "/api/books/" + book["book_id"]
+        tools = url + "/tools/"
+        base = book["current_version"]
+        batch = dict(
+            expected_version=base,
+            changes=[
+                dict(chapter=1, paragraph=2, start=0, original="风", replacement="白云")
+            ],
+        )
+        assert (
+            client.post(tools + "edit", json={**batch, "approved": True}).status_code
+            == 422
+        )
+        assert client.post(tools + "edit", json=batch).json()["result"]["paths"] == [
+            "O/a 1.xhtml"
+        ]
+        assert client.post(tools + "diff", json={}).json()["result"]["total"] == 0
+        version = client.post(url + "/patches", json=batch).json()["version"]
+        assert client.post(tools + "edit", json=batch).status_code == 409
+        page = client.post(tools + "diff", json={"limit": 1}).json()["result"]
+        assert page["next_offset"] == 1 and page["items"][0]["status"] == "modified"
+        item = client.post(tools + "diff", json={"offset": 1}).json()["result"][
+            "items"
+        ][0]
+        assert item["paragraph"] == 2 and item["replacement"] == "白云"
+        reverse = client.post(
+            tools + "diff", json=dict(base=version, target=base)
+        ).json()["result"]
+        assert reverse["items"][1]["replacement"] == "风"
+        assert client.post(tools + "diff", json={"base": "0" * 64}).status_code == 404
+        assert client.post(tools + "diff", json={"limit": 51}).status_code == 422
+        assert (
+            client.post(tools + "inspect", json={}).json()["result"]["version"]
+            == version
+        )
+        app.dependency_overrides[current_tenant] = lambda: "tenant-b"
+        for name, params in [("edit", batch), ("diff", {}), ("inspect", {})]:
+            assert client.post(tools + name, json=params).status_code == 404
+    finally:
+        app.dependency_overrides.pop(current_tenant, None)
+        app.dependency_overrides.pop(workspace, None)
+
+
+def test_long_diff_and_raw_upload(tmp_path):
+    from fastapi.testclient import TestClient
+    from test_epub import sample
+
+    from booklint.app import app
+    from booklint.tools import run_tool
+    from booklint.tools.revisions import BookContext, DiffArgs
+
+    data = sample()
+    assert TestClient(app).post("/api/dev/tools/diff", content=data).status_code == 422
+    space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
+    saved = space.import_book("tenant-a", data)
+    version = saved.current_version
+    space.commit_patch(
+        "tenant-a", saved.book_id, version, Patch(version, 1, 2, 1, "声", "云" * 300)
+    )
+    result = run_tool(
+        BookContext(space, "tenant-a", saved.book_id), "diff", DiffArgs()
+    )["result"]
+    item = result["items"][1]
+    assert item["start"] == 1 and item["original"] == "声"
+    assert item["truncated"] and item["replacement_length"] == 300
+    assert item["replacement"] == "云" * 256

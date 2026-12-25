@@ -152,7 +152,7 @@ def test_playground():
         ).status_code
         == 422
     )
-    assert client.post(url + "/edit", content=sample()).status_code == 404
+    assert client.post(url + "/unknown", content=sample()).status_code == 404
     assert client.post(url + "/inspect", content=b"broken").status_code == 422
 
 

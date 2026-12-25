@@ -3,6 +3,23 @@ import { Button, Input } from "antd";
 import { useState } from "react";
 import "./playground.css";
 
+type Book = {
+	book_id: string;
+	current_version: string;
+	original_version: string;
+};
+function editTemplate(version: string) {
+	return JSON.stringify(
+		{
+			expected_version: version,
+			changes: [
+				{ chapter: 1, paragraph: 1, start: 0, original: "", replacement: "" },
+			],
+		},
+		null,
+		2,
+	);
+}
 type Tool = { name: string; description: string; schema: object };
 type Run = {
 	id: number;
@@ -30,6 +47,9 @@ export function Playground() {
 	const [runs, save] = useState<Run[]>([]);
 	const [active, show] = useState<Run>();
 	const [busy, setBusy] = useState(false);
+	const [book, setBook] = useState<Book>();
+	const [preview, setPreview] = useState<Run>();
+	const [message, setMessage] = useState("");
 	const tool = tools.data?.[index];
 	const last =
 		active?.ok &&
@@ -48,21 +68,61 @@ export function Playground() {
 			? JSON.parse(active.output)
 			: null;
 	function prepareRead(target: object) {
-		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
+		const idx =
+			tools.data?.findIndex((t) =>
+				t.name === "edit"
+					? editTemplate(book?.current_version ?? "")
+					: t.name === "read",
+			) ?? -1;
 		if (idx < 0) return;
 		select(idx);
 		change(JSON.stringify({ ...target, start: 1, limit: 10 }, null, 2));
 		show(undefined);
 	}
-	async function run(input = args) {
+	async function persist() {
+		if (!file || busy) return;
+		setBusy(true);
+		setMessage("");
+		try {
+			if (file.size > 64 * 1024 ** 2) throw Error("文件超过 64 MiB");
+			const res = await fetch("/api/books", {
+				method: "POST",
+				body: file,
+				headers: { "Content-Type": "application/epub+zip" },
+			});
+			const saved = await res.json();
+			if (!res.ok) throw Error(saved.detail || "入库失败");
+			setBook(saved);
+			increment((n) => n + 1);
+			show(undefined);
+			setPreview(undefined);
+			if (tool?.name === "edit") change(editTemplate(saved.current_version));
+		} catch (error) {
+			setMessage(String(error));
+		} finally {
+			setBusy(false);
+		}
+	}
+	async function run(input = args, commit = false) {
 		if (!file || !tool || busy) return;
+		if (
+			commit &&
+			(!book ||
+				tool.name !== "edit" ||
+				!preview ||
+				preview !== active ||
+				preview.args !== input ||
+				preview.selection !== selection)
+		)
+			return;
+		setPreview(undefined);
 		const start = performance.now();
 		const record: Run = {
 			id: Date.now(),
 			time: new Date().toLocaleTimeString(),
 			file: file.name,
 			selection,
-			name: tool.name,
+			name: commit ? "edit · 提交" : tool.name,
 			args: input,
 			output: "",
 			elapsed: 0,
@@ -72,20 +132,39 @@ export function Playground() {
 		try {
 			if (file.size > 64 * 1024 ** 2) throw Error("文件超过 64 MiB");
 			const parsed = JSON.parse(input);
-			const res = await fetch(`/api/dev/tools/${tool.name}`, {
-				method: "POST",
-				body: file,
-				headers: {
-					"X-Tool-Args": JSON.stringify(parsed).replace(
-						/[^ -~]/g,
-						(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-					),
-				},
-			});
+			const res = book
+				? await fetch(
+						`/api/books/${book.book_id}/${commit ? "patches" : `tools/${tool.name}`}`,
+						{
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify(parsed),
+						},
+					)
+				: await fetch(`/api/dev/tools/${tool.name}`, {
+						method: "POST",
+						body: file,
+						headers: {
+							"X-Tool-Args": JSON.stringify(parsed).replace(
+								/[^ -~]/g,
+								(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+							),
+						},
+					});
 			const body = await res.json();
 			record.ok = res.ok;
 			record.duration = body.duration_ms;
-			record.output = JSON.stringify(res.ok ? body.result : body, null, 2);
+			record.output = JSON.stringify(
+				res.ok && !commit ? body.result : body,
+				null,
+				2,
+			);
+			if (res.ok && book && tool.name === "edit") {
+				if (commit) {
+					setBook({ ...book, current_version: body.version });
+					change(editTemplate(body.version));
+				} else setPreview(record);
+			}
 		} catch (err) {
 			record.output =
 				err instanceof SyntaxError
@@ -120,6 +199,10 @@ export function Playground() {
 							onChange={(e) => {
 								increment((n) => n + 1);
 								pick(e.target.files?.[0]);
+								setBook(undefined);
+								setMessage("");
+								setPreview(undefined);
+								change("{}");
 								show(undefined);
 							}}
 						/>
@@ -129,6 +212,22 @@ export function Playground() {
 						<br />
 						{file ? `${(file.size / 1024).toFixed(1)} KiB` : "最大 64 MiB"}
 					</p>
+					{file && (
+						<Button block disabled={busy} onClick={persist}>
+							{book ? "刷新工作版本" : "保存到本地书库"}
+						</Button>
+					)}
+					{message && <p role="alert">{message}</p>}
+					{book ? (
+						<p style={{ overflowWrap: "anywhere" }}>
+							书籍 ID {book.book_id}
+							<br />
+							当前版本 {book.current_version.slice(0, 12)} ·
+							后续工具读取工作副本
+						</p>
+					) : (
+						<p>临时上传不会保存。使用 edit 和 diff 前请先入库。</p>
+					)}
 					<small>02　/　工具</small>
 					{tools.isError && (
 						<Button onClick={() => tools.refetch()}>重新加载</Button>
@@ -143,42 +242,45 @@ export function Playground() {
 							disabled={busy}
 							onClick={() => {
 								select(i);
+								setPreview(undefined);
 								change(
-									t.name === "read"
-										? JSON.stringify(
-												{ spine_index: 1, start: 1, limit: 10 },
-												null,
-												2,
-											)
-										: t.name === "list"
+									t.name === "edit"
+										? editTemplate(book?.current_version ?? "")
+										: t.name === "read"
 											? JSON.stringify(
-													{ view: "spine", offset: 0, limit: 20 },
+													{ spine_index: 1, start: 1, limit: 10 },
 													null,
 													2,
 												)
-											: t.name === "search"
+											: t.name === "list"
 												? JSON.stringify(
-														{
-															query: "",
-															scope: "content",
-															offset: 0,
-															limit: 20,
-														},
+														{ view: "spine", offset: 0, limit: 20 },
 														null,
 														2,
 													)
-												: t.name === "check"
+												: t.name === "search"
 													? JSON.stringify(
-															{ severity: "all", offset: 0, limit: 20 },
+															{
+																query: "",
+																scope: "content",
+																offset: 0,
+																limit: 20,
+															},
 															null,
 															2,
 														)
-													: "{}",
+													: t.name === "check"
+														? JSON.stringify(
+																{ severity: "all", offset: 0, limit: 20 },
+																null,
+																2,
+															)
+														: "{}",
 								);
 								show(undefined);
 							}}
 						>
-							{t.name}　只读
+							{t.name}　{t.name === "edit" ? "预览与提交" : "只读"}
 						</button>
 					))}
 				</section>
@@ -194,8 +296,11 @@ export function Playground() {
 						aria-label="JSON 参数"
 						rows={5}
 						value={args}
-						maxLength={1024}
-						onChange={(e) => change(e.target.value)}
+						maxLength={book ? 1000000 : 1024}
+						onChange={(e) => {
+							change(e.target.value);
+							setPreview(undefined);
+						}}
 						disabled={busy}
 					/>
 					{tool?.name === "list" ? (
@@ -248,18 +353,94 @@ export function Playground() {
 							</p>
 						</>
 					) : (
-						<p>inspect 无需参数，使用空对象即可。</p>
+						<p>
+							{tool?.name === "edit"
+								? "章节与段落从 1 开始，start 从 0 开始。填写原文和替换文本，核对预览后再提交。"
+								: tool?.name === "diff"
+									? "默认比较原书与当前版本。指定 base 和 target 可比较历史版本。"
+									: tool?.name === "inspect"
+										? "inspect 无需参数，使用空对象即可。"
+										: "参数说明见上方 JSON Schema。"}
+						</p>
 					)}
 					<Button
 						type="primary"
 						size="large"
 						block
-						disabled={!file || !tool}
+						disabled={
+							!file || !tool || (!book && ["edit", "diff"].includes(tool.name))
+						}
 						loading={busy}
 						onClick={() => run()}
 					>
-						运行工具
+						{tool?.name === "edit" ? "预览修改" : "运行工具"}
 					</Button>
+					{preview &&
+						active === preview &&
+						tool?.name === "edit" &&
+						preview.args === args && (
+							<Button
+								danger
+								block
+								disabled={busy}
+								onClick={() => run(args, true)}
+							>
+								确认提交到工作副本
+							</Button>
+						)}
+					{active?.ok &&
+						book &&
+						active.selection === selection &&
+						active.name === "edit · 提交" && (
+							<Button
+								block
+								disabled={busy}
+								onClick={() => {
+									select(tools.data?.findIndex((t) => t.name === "diff") ?? 0);
+									change(
+										JSON.stringify(
+											{
+												base: JSON.parse(active.output).base,
+												target: JSON.parse(active.output).version,
+											},
+											null,
+											2,
+										),
+									);
+									show(undefined);
+								}}
+							>
+								填入本次 diff 参数
+							</Button>
+						)}
+					{active?.ok &&
+						active.name === "diff" &&
+						tool?.name === "diff" &&
+						active.selection === selection &&
+						active.args === args &&
+						JSON.parse(active.output).next_offset != null && (
+							<Button
+								block
+								disabled={busy}
+								onClick={() => {
+									const result = JSON.parse(active.output);
+									const input = JSON.stringify(
+										{
+											...JSON.parse(args),
+											base: result.base,
+											target: result.target,
+											offset: result.next_offset,
+										},
+										null,
+										2,
+									);
+									change(input);
+									run(input);
+								}}
+							>
+								下一页差异
+							</Button>
+						)}
 					{page?.next && (
 						<Button
 							block
@@ -386,7 +567,10 @@ export function Playground() {
 								<pre>{active.output}</pre>
 							</>
 						) : (
-							<p>选择一本书并运行工具，在这里检查返回值。</p>
+							<p>
+								选择一本书并{tool?.name === "edit" ? "预览修改" : "运行工具"}
+								，在这里检查返回值。
+							</p>
 						)}
 					</div>
 				</section>
