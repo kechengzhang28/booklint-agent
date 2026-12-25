@@ -6,14 +6,14 @@ body {
 }
 main {
 	width: min(90%, 600px);
-	margin: 12vh auto;
+	margin: 5vh auto;
 }
 header {
 	font:
 		bold 29px Georgia,
 		serif;
 }
-span {
+header span {
 	font-weight: 400;
 	font-style: italic;
 }
@@ -55,4 +55,30 @@ i {
 }
 pre {
 	white-space: pre-wrap;
+}
+.reader {
+	background: white;
+	padding: 28px;
+	margin: 20px 0;
+	border: 1px solid #d8dfda;
+	overflow-wrap: anywhere;
+}
+.line {
+	display: grid;
+	grid-template-columns: 60px 1fr;
+	padding: 12px 0;
+	border-bottom: 1px solid #eee;
+	line-height: 1.9;
+	white-space: pre-wrap;
+}
+input::file-selector-button {
+	color: white;
+	background: #166454;
+	border: none;
+	padding: 10px 16px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+input {
+	max-width: 100%;
 }

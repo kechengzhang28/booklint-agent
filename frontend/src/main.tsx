@@ -7,6 +7,7 @@ import { Button, ConfigProvider } from "antd";
 import { createRoot } from "react-dom/client";
 import { create } from "zustand";
 import { checkHealth } from "./health";
+import { Reader } from "./Reader";
 import "./style.css";
 
 const client = new QueryClient();
@@ -22,6 +23,7 @@ function App() {
 			<header>
 				BookLint <span>Agent</span>
 			</header>
+			<Reader />
 			<article>
 				<small>01　/　LOCAL SERVICE</small>
 				<h1>本地服务</h1>
@@ -50,7 +52,7 @@ function App() {
 					</pre>
 				)}
 			</article>
-			<footer>开发预览版　/　EPUB 导入与校对尚未开放</footer>
+			<footer>开发预览版　/　只读预览 · 尚未启用自动校对</footer>
 		</main>
 	);
 }
