@@ -1,4 +1,4 @@
-"""Read-only tool registry. Callers supply the book separately from model arguments."""
+"""Book tool registry. Callers supply the book separately from model arguments."""
 
 from time import perf_counter
 
@@ -7,6 +7,7 @@ from .check import CheckArgs, check_epub
 from .common import ToolError
 from .inspect import InspectArgs, inspect
 from .read import ReadArgs, read
+from .revisions import Batch, BookContext, DiffArgs, diff, edit
 from .search import SearchArgs, search
 
 TOOLS = {
@@ -14,6 +15,8 @@ TOOLS = {
     "list": (ListArgs, list_entries),
     "read": (ReadArgs, read),
     "search": (SearchArgs, search),
+    "edit": (Batch, edit),
+    "diff": (DiffArgs, diff),
     "check": (CheckArgs, check_epub),
 }
 
@@ -21,6 +24,11 @@ TOOLS = {
 def run_tool(data, name, args):
     _, fn = TOOLS[name]
     start = perf_counter()
+    if name in {"edit", "diff"}:
+        if not isinstance(data, BookContext):
+            raise ToolError("请先入库，再使用书库工具接口")
+    elif isinstance(data, BookContext):
+        data = data.load().data
     result = fn(data, args)
     return {"result": result, "duration_ms": round((perf_counter() - start) * 1000, 2)}
 

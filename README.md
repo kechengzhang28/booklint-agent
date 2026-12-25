@@ -5,11 +5,11 @@
 当前已支持：
 - 单本 EPUB 只读预览、按阅读顺序切换章节与全文精确搜索
 - EPUBCheck 前后校验、单处重复中文标点审核与修订版导出
-- 开发者工作台（`/dev`）及 5 个只读工具：`inspect`、`list`、`read`、`search`、`check`
+- 开发者工作台（`/dev`）及 7 个工具：`inspect`、`list`、`read`、`search`、`check`、`edit`、`diff`
 - 按租户隔离的内容寻址文件存储（`storage/files.py`）、PostgreSQL 最小版本索引与 RLS（`storage/postgres.py`）和工作副本服务（`workspace.py`）
 - 持久化书库 API（`/api/books`）、批量补丁预览与提交、版本恢复和下载
 
-阅读页与工作台仍临时处理上传文件。尚未接入自动校对 Agent、模型调用或登录体系。
+阅读页临时处理文件，工作台可显式入库并预览、提交和比较工作版本。尚未接入自动校对 Agent、模型调用或登录体系。
 
 ## 快速启动
 
@@ -23,7 +23,7 @@ docker compose up -d --build --wait
 ## 文档索引
 
 - [部署与开发启动](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
-- [HTTP 接口与只读工具](docs/tools.md) — API 路由、5 个工具的参数说明与错误码
+- [HTTP 接口与工具](docs/tools.md) — API 路由、7 个工具的参数说明与错误码
 - [后端与项目架构](docs/architecture.md) — 模块职责、调用关系与当前边界
 - [贡献指南](CONTRIBUTING.md) — 提交前检查与开发规范
 - [AGENTS.md](AGENTS.md) — 仓库编码约定与自动化检查清单

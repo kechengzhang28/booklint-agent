@@ -9,11 +9,11 @@ from zipfile import BadZipFile
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from lxml.etree import XMLSyntaxError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .epub import LIMIT, inspect_book
-from .patch import MAX_BATCH, Patch, PatchConflictError, apply_batch
+from .patch import PatchConflictError
 from .storage import (
     DEFAULT_TENANT_ID,
     BookNotFoundError,
@@ -22,6 +22,8 @@ from .storage import (
     StorageError,
     VersionConflictError,
 )
+from .tools import TOOLS, ToolError, run_tool
+from .tools.revisions import Batch, BookContext, Version, edit
 from .validation import validated
 from .workspace import BookWorkspace
 
@@ -61,28 +63,6 @@ def workspace() -> BookWorkspace:
 
 Tenant = Annotated[str, Depends(current_tenant)]
 Space = Annotated[BookWorkspace, Depends(workspace)]
-Version = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
-
-
-class Edit(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    chapter: int = Field(ge=1)
-    paragraph: int = Field(ge=1)
-    start: int = Field(ge=0)
-    original: str = Field(min_length=1, max_length=4096)
-    replacement: str = Field(max_length=4096)
-
-
-class Batch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    expected_version: Version
-    changes: list[Edit] = Field(min_length=1, max_length=MAX_BATCH)
-
-    def patches(self):
-        return [
-            Patch(version=self.expected_version, **edit.model_dump())
-            for edit in self.changes
-        ]
 
 
 class Restore(BaseModel):
@@ -94,6 +74,8 @@ class Restore(BaseModel):
 def guarded(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
+    except ToolError as exc:
+        raise HTTPException(422, str(exc)) from exc
     except BookNotFoundError as exc:
         raise HTTPException(404, "书籍或版本不存在") from exc
     except (PatchConflictError, VersionConflictError) as exc:
@@ -154,24 +136,26 @@ def history(book_id: str, tenant: Tenant, space: Space):
 
 @router.post("/{book_id}/preview")
 def preview(book_id: str, batch: Batch, tenant: Tenant, space: Space):
-    current = guarded(space.load_book, tenant, book_id)
-    if current.version != batch.expected_version:
-        raise HTTPException(409, "书籍版本已变化")
-    result = guarded(apply_batch, current.data, batch.patches())
-    return dict(base=current.version, paths=result.paths, changes=result.changes)
+    return guarded(edit, BookContext(space, tenant, book_id), batch)
 
 
 @router.post("/{book_id}/patches")
 def commit(book_id: str, batch: Batch, tenant: Tenant, space: Space):
-    saved, result = guarded(
-        space.commit_batch, tenant, book_id, batch.expected_version, batch.patches()
-    )
-    return dict(
-        base=saved.previous_version,
-        version=saved.version_record.version,
-        paths=result.paths,
-        changes=result.changes,
-    )
+    return guarded(edit, BookContext(space, tenant, book_id), batch, approved=True)
+
+
+@router.post("/{book_id}/tools/{name}")
+def execute_saved(book_id: str, name: str, params: dict, tenant: Tenant, space: Space):
+    if name not in TOOLS:
+        raise HTTPException(404, "未注册的工具")
+    model, _ = TOOLS[name]
+    try:
+        args = model.model_validate(params)
+    except ValidationError as exc:
+        error = exc.errors(include_input=False, include_url=False)[0]
+        key = ".".join(map(str, error["loc"]))[:64]
+        raise HTTPException(422, f"参数不符合工具定义 {key} {error['msg']}") from exc
+    return guarded(run_tool, BookContext(space, tenant, book_id), name, args)
 
 
 @router.post("/{book_id}/restore")
