@@ -229,3 +229,78 @@ def test_read_views():
         {"path": "O/style.css", "max_chars": 12001},
     ]:
         assert call(**bad).status_code == 422
+
+
+def test_search_content_and_source():
+    import json
+
+    client = TestClient(app)
+    book_data = sample(True)
+
+    def call_tool(name, **args):
+        return client.post(
+            f"/api/dev/tools/{name}",
+            content=book_data,
+            headers={"X-Tool-Args": json.dumps(args)},
+        )
+
+    first = call_tool("search", query="风声", limit=1).json()["result"]
+    assert first["total"] == 2
+    assert first["skipped"] == 1
+    assert first["truncated"] is False
+    assert first["next_offset"] == 1
+    hit = first["items"][0]
+    assert hit == {
+        "spine_index": 1,
+        "path": "O/a 1.xhtml",
+        "paragraph": 1,
+        "start": 0,
+        "end": 2,
+        "match": "风声",
+        "context": "风声起",
+    }
+
+    # Verify content hit is reproducible with read.
+    reproduced = call_tool(
+        "read",
+        spine_index=hit["spine_index"],
+        start=hit["paragraph"],
+        column=hit["start"],
+        max_chars=len(hit["match"]),
+        limit=1,
+    ).json()["result"]
+    assert reproduced["items"][0]["text"] == hit["match"]
+
+    second = call_tool("search", query="风声", offset=1, limit=1).json()["result"]
+    assert second["next_offset"] is None
+    assert second["items"][0]["paragraph"] == 2
+
+    # Source search finds markup and CSS, and reproduces via read.
+    source_hit = call_tool("search", query="color:green", scope="source").json()[
+        "result"
+    ]
+    assert source_hit["total"] == 1
+    assert source_hit["items"][0]["path"] == "O/style.css"
+    reproduced_src = call_tool(
+        "read",
+        path=source_hit["items"][0]["path"],
+        start=source_hit["items"][0]["line"],
+        column=source_hit["items"][0]["column"],
+        max_chars=len("color:green"),
+        limit=1,
+    ).json()["result"]
+    assert reproduced_src["items"][0]["text"] == "color:green"
+
+    # Empty result and invalid parameter combinations.
+    empty = call_tool("search", query="不存在").json()["result"]
+    assert empty["total"] == 0 and empty["items"] == [] and empty["next_offset"] is None
+    for bad in [
+        {"query": ""},
+        {"query": "风", "scope": "content", "path": "O/style.css"},
+        {"query": "风", "scope": "source", "spine_index": 1},
+        {"query": "风", "spine_index": 2},
+        {"query": "风", "spine_index": 99},
+        {"query": "风", "scope": "source", "path": "../app.py"},
+        {"query": "风", "limit": 51},
+    ]:
+        assert call_tool("search", **bad).status_code == 422
