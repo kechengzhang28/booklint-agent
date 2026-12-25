@@ -1,6 +1,6 @@
+import zlib
 from pathlib import Path
 from zipfile import BadZipFile
-from zlib import error as ZlibError
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
@@ -79,7 +79,7 @@ async def process(request, operation, *args):
         AttributeError,
         RuntimeError,
         EOFError,
-        ZlibError,
+        zlib.error,
     ):
         raise HTTPException(
             422, "无法解析 EPUB，请检查文件结构、加密状态和大小限制。"
