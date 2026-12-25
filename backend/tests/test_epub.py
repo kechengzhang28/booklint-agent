@@ -367,3 +367,25 @@ def test_check_tool(monkeypatch):
 
     monkeypatch.setattr("booklint.validation.check", fail_unavailable)
     assert call_check().status_code == 503
+
+
+def test_batch_rejects_incomplete_chapter():
+    data = sample(True)
+    with pytest.raises(ValueError, match="未完整解析"):
+        apply_patch(data, Patch(inspect_book(data)["version"], 1, 1, 2, "起", "落"))
+
+
+def test_mixed_cross_node_batch():
+    from booklint.patch import apply_batch
+
+    data = valid_sample()
+    version = inspect_book(data)["version"]
+    changes = [
+        Patch(version, 1, 2, 0, "风声", "雨点"),
+        Patch(version, 1, 2, 2, "，，", "，"),
+    ]
+    result = apply_batch(data, changes)
+    assert inspect_book(result.data)["chapters"][0]["paragraphs"][1] == "雨点，起。"
+    assert result.paths == ["a.xhtml"]
+    with pytest.raises(ValueError):
+        apply_batch(data, [Patch("stale", 1, 2, 0, "风声", "雨点"), changes[1]])

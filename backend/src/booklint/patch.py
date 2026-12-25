@@ -1,4 +1,4 @@
-"""Apply one pre-approved patch to an in-memory copy. No filesystem writes."""
+"""Apply pre-approved patches to an in-memory copy. No filesystem writes."""
 
 from dataclasses import dataclass
 from io import BytesIO
@@ -72,7 +72,7 @@ def _collect_changes(
     return changes
 
 
-def _rewrite_epub(src: ZipFile, target_path: str, updated_xml: bytes) -> bytes:
+def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
     output = BytesIO()
     with ZipFile(output, "w") as dest:
         dest.comment = src.comment
@@ -80,14 +80,15 @@ def _rewrite_epub(src: ZipFile, target_path: str, updated_xml: bytes) -> bytes:
         for info in src.infolist():
             if info.filename != "mimetype":
                 content = (
-                    updated_xml if info.filename == target_path else src.read(info)
+                    updates[info.filename]
+                    if info.filename in updates
+                    else src.read(info)
                 )
                 dest.writestr(info, content)
     return output.getvalue()
 
 
-def _validate_target(data: bytes, patch: Patch) -> tuple[list[dict], dict, str, int]:
-    before = inspect_book(data)
+def _validate_target(before: dict, patch: Patch) -> tuple[list[dict], dict, str, int]:
     chapters = before["chapters"]
     if before["version"] != patch.version or not 1 <= patch.chapter <= len(chapters):
         raise ValueError("版本或章节不匹配")
@@ -109,49 +110,95 @@ def _validate_target(data: bytes, patch: Patch) -> tuple[list[dict], dict, str, 
     return chapters, chapter, line, end
 
 
-def apply_patch(data: bytes, patch: Patch) -> bytes:
-    """Chapter and paragraph are 1-based. Start is a zero-based Unicode offset."""
-    chapters, chapter, line, end = _validate_target(data, patch)
-    path = chapter["path"]
+class PatchConflictError(ValueError):
+    """An edit intersects another range on the same base."""
+
+
+@dataclass(frozen=True)
+class Revision:
+    data: bytes
+    paths: list[str]
+    changes: list[Patch]
+
+
+def _edit(
+    runs: list[list[tuple[xml._Element, str]]],
+    chapter: dict,
+    patch: Patch,
+    line: str,
+    end: int,
+):
     start = patch.start
     replacement = patch.replacement
     if len(replacement) != len(patch.original):
         start, end, replacement = _trim_matching_edges(line, start, end, replacement)
+    changes = _collect_changes(runs[patch.paragraph - 1], start, end, replacement)
+    for change in changes:
+        chunk = (
+            replacement
+            if len(changes) == 1
+            else replacement[
+                change.replacement_offset : change.replacement_offset
+                + change.right
+                - change.left
+            ]
+        )
+        setattr(
+            change.node,
+            change.attr,
+            change.text[: change.left] + chunk + change.text[change.right :],
+        )
+    chapter["paragraphs"][patch.paragraph - 1] = line[:start] + replacement + line[end:]
 
+
+MAX_BATCH = 100
+
+
+def apply_batch(data: bytes, patches: list[Patch]) -> Revision:
+    """Evaluate disjoint ranges right to left so all offsets refer to the base."""
+    if not 1 <= len(patches) <= MAX_BATCH:
+        raise ValueError("补丁数量超限")
+    before = inspect_book(data)
+    ordered = sorted(patches, key=lambda p: (p.chapter, p.paragraph, p.start))
+    roots: dict[str, xml._Element] = {}
+    runs_by_path: dict[str, list[list[tuple[xml._Element, str]]]] = {}
+    previous = None
     with ZipFile(BytesIO(data)) as src:
-        if (
-            "META-INF/signatures.xml" in src.namelist()
-            or "META-INF/encryption.xml" in src.namelist()
+        if {"META-INF/signatures.xml", "META-INF/encryption.xml"}.intersection(
+            src.namelist()
         ):
             raise ValueError("不修改签名或加密书籍")
-        root = parse(src.read(path))
-        tree = root.getroottree()
-        if tree.docinfo.encoding.upper() != "UTF-8":
-            raise ValueError("只支持 UTF-8 章节")
-        runs: list[list[tuple[xml._Element, str]]] = []
-        paragraphs(root.find("./{*}body"), runs)
-        changes = _collect_changes(runs[patch.paragraph - 1], start, end, replacement)
-        for change in changes:
-            chunk = (
-                replacement
-                if len(changes) == 1
-                else replacement[
-                    change.replacement_offset : change.replacement_offset
-                    + change.right
-                    - change.left
-                ]
+        for patch in reversed(ordered):
+            if (
+                previous
+                and (patch.chapter, patch.paragraph)
+                == (previous.chapter, previous.paragraph)
+                and patch.start + len(patch.original) > previous.start
+            ):
+                raise PatchConflictError("补丁范围重叠")
+            previous = patch
+            _, chapter, line, end = _validate_target(before, patch)
+            path = chapter["path"]
+            if path not in roots:
+                roots[path] = parse(src.read(path))
+                if roots[path].getroottree().docinfo.encoding.upper() != "UTF-8":
+                    raise ValueError("只支持 UTF-8 章节")
+                runs_by_path[path] = []
+                paragraphs(roots[path].find("./{*}body"), runs_by_path[path])
+            _edit(runs_by_path[path], chapter, patch, line, end)
+        updates = {
+            path: xml.tostring(
+                root.getroottree(), encoding="UTF-8", xml_declaration=True
             )
-            setattr(
-                change.node,
-                change.attr,
-                change.text[: change.left] + chunk + change.text[change.right :],
-            )
-        updated = xml.tostring(tree, encoding="UTF-8", xml_declaration=True)
-        result = _rewrite_epub(src, path, updated)
-
-    chapter["paragraphs"][patch.paragraph - 1] = line[:start] + replacement + line[end:]
+            for path, root in roots.items()
+        }
+        result = _rewrite_epub(src, updates)
     after = inspect_book(result)
-    for old, new in zip(chapters, after["chapters"], strict=True):
+    for old, new in zip(before["chapters"], after["chapters"], strict=True):
         if old["paragraphs"] != new["paragraphs"] or new.get("warning"):
             raise ValueError("回读差异超出授权范围")
-    return result
+    return Revision(result, sorted(updates), ordered)
+
+
+def apply_patch(data: bytes, patch: Patch) -> bytes:
+    return apply_batch(data, [patch]).data

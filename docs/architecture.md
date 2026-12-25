@@ -11,6 +11,8 @@ booklint-agent/
 │   ├── smoke.py                 # 冒烟测试（首页、JS 资源、健康检查）
 │   ├── src/booklint/
 │   │   ├── app.py               # FastAPI 路由、流式收包（64 MiB）与异常映射
+│   │   ├── library.py           # 书库、工作版本和下载路由
+│   │   ├── migrate.py           # 一次性迁移与角色授权
 │   │   ├── epub/                # 安全读取内核
 │   │   │   ├── container.py     # 大小/条目限制、open_epub、resolve、parse
 │   │   │   ├── xhtml.py         # 块边界与内联文本 Run 提取
@@ -23,7 +25,7 @@ booklint-agent/
 │   │   │   ├── read.py          # read 工具
 │   │   │   ├── search.py        # search 工具
 │   │   │   └── check.py         # check 工具（EPUBCheck 只读诊断）
-│   │   ├── patch.py             # 内存单补丁引擎与全书回读校验
+│   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
 │   │   ├── storage/             # 持久化基础层（已实现并单测）
 │   │   │   ├── files.py         # 按租户隔离的内容寻址文件存储
@@ -43,10 +45,10 @@ booklint-agent/
 - **阅读与预览**：`app.py` 经 `process()` 在线程池调用 `epub.inspect_book`。
 - **只读工具**：`app.py` 校验 `X-Tool-Args` 后经 `tools.run_tool` 分发到 `inspect`、`catalog`、`read`、`search`、`check`。
 - **校验与修订**：`app.py` 调用 `validation.validated`，通过 `BoundedSemaphore(1)` 控制单并发；修订时先运行 `patch.apply_patch`（含全书回读校验），再对比修订前后两次 EPUBCheck 结果。
-- **持久化工作副本**：`BookWorkspace` 组合 `FileStore`、`PostgresBookRepository` 和 `apply_patch`，提供 `import_book`、`load_book`、`list_versions`、`commit_patch`。
+- **持久化工作副本**：`BookWorkspace` 组合 `FileStore`、`PostgresBookRepository` 和 `apply_batch`，提供 `import_book`、`load_book`、`list_versions`、`commit_batch`、`restore`。文件成功写入后，事务以当前版本为条件更新指针并登记版本。并发冲突可能留下未引用文件，不会发布部分修改。
 
 ## 当前边界与未接入项
 
-- **HTTP 接口仍为无状态**：`storage/` 和 `workspace.py` 已完成实现与单元测试，但尚未接入 `app.py` 路由或受限数据库业务角色；当前上传的 EPUB 均在内存中处理，服务端不保存。
-- **修订能力受限**：`patch.apply_patch` 支持单文本节点及可定位的跨标签修改，但 HTTP 接口 `/api/epub/revise` 仅开放重复中文逗号/句号的合并规则。
-- **暂无 Agent 编排与登录**：尚未接入 LLM 模型调用或账号体系，免登录实例仅限本机使用。
+- **按需持久化**。只有书库 API 会保存书籍。阅读页与工作台仍采用临时上传，阅读页仅支持重复中文逗号和句号复核。
+- **正文修订**。批量提交仅处理可定位的 UTF-8 正文。拒绝签名、加密、解析不完整及无法安全映射的跨标签修改。工作版本允许继续编辑，导出修订版时与原书对比 EPUBCheck 诊断。
+- **身份边界**。租户由服务端依赖提供，HTTP 参数和请求头不能切换租户。免登录仅限本机，未接入 Agent 编排或账号体系。

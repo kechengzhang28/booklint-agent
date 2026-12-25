@@ -1,0 +1,45 @@
+"""One-shot Compose bootstrap. Only this container receives admin credentials."""
+
+from pathlib import Path
+from secrets import token_hex
+
+import psycopg
+from psycopg import sql
+
+from .storage.postgres import load_schema_sql
+
+
+def migrate():
+    secret = Path("/data/.booklint-db")
+    if not secret.exists():
+        with secret.open("x") as stream:
+            secret.chmod(0o600)
+            stream.write(token_hex(32))
+    with psycopg.connect(host="db", dbname="booklint", user="postgres") as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(728819)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS booklint_migrations (version int PRIMARY KEY)"
+        )
+        if not conn.execute(
+            "SELECT 1 FROM booklint_migrations WHERE version=1"
+        ).fetchone():
+            conn.execute(load_schema_sql())
+            conn.execute("INSERT INTO booklint_migrations VALUES (1)")
+        if not conn.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname='booklint_app'"
+        ).fetchone():
+            conn.execute("CREATE ROLE booklint_app LOGIN")
+        conn.execute(
+            sql.SQL(
+                "ALTER ROLE booklint_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
+            ).format(sql.Literal(secret.read_text()))
+        )
+        conn.execute("GRANT USAGE ON SCHEMA public TO booklint_app")
+        conn.execute("GRANT SELECT,INSERT ON books,book_versions TO booklint_app")
+        conn.execute(
+            "GRANT UPDATE(current_version,updated_at) ON books TO booklint_app"
+        )
+
+
+if __name__ == "__main__":
+    migrate()

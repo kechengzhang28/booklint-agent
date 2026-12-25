@@ -74,3 +74,11 @@ Vite 开发服务器会将 `/api` 请求代理到本机 `8000` 端口。
 - 单个 XML 文档上限 `8 MiB`，单本解析总预算 `32 MiB`
 - 最多 `5000` 个阅读条目（spine）、`150000` 段正文
 - 暂不支持加密书籍、签名修改或自定义 XML 实体
+
+## 持久化工作区
+
+Compose 等待 db 健康后执行一次性 migrate 服务，再启动 app。已有部署保留两个数据卷，执行 `docker compose up -d --build --wait`。迁移成功退出是正常状态。迁移事务通过 booklint_migrations 记录版本，重复部署跳过已经执行的版本。
+
+管理员密码只传递给 db 和 migrate。应用读取 `/data/.booklint-db` 中自动生成的受限角色密码。请将书库卷和数据库卷一并保护和备份。不要将书库卷作为静态目录公开。源码模式未配置 BOOKLINT_ROOT 时，书库请求返回 503，原有临时接口仍可用。完整持久化流程请用 Compose 验证。
+
+运行 PostgreSQL 集成测试时，将 TEST_DATABASE_URL 指向专用临时数据库。测试角色应拥有 public 模式的 CREATE 权限，且无超级用户和 BYPASSRLS 权限。测试会创建表及策略，不要使用业务数据库。

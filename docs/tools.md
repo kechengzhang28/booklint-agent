@@ -89,3 +89,31 @@
 | `422` | 参数不符合 JSON Schema、EPUB 无法解析或安全修改校验失败 |
 | `429` | 已有 EPUBCheck 校验任务正在执行（单并发保护） |
 | `503` | 未配置 `EPUBCHECK_JAR`、Java 调用失败或校验超时（60 秒） |
+
+## 持久化书库 API
+
+通过 `POST /api/books` 直接上传 EPUB 字节，Content-Type 使用 `application/epub+zip` 或 `application/octet-stream`，上限 64 MiB。保存返回的 `book_id`、`original_version` 和 `current_version`。相同原书在同一租户下重复导入会返回已有记录。
+
+下表以 `/api/books/{book_id}` 为前缀。版本号为 EPUB 文件的 SHA-256 十六进制摘要。
+
+| 请求 | 作用 |
+| --- | --- |
+| GET 基础路径 | 查看章节及正文，可用 version 参数读取历史版本 |
+| GET /versions | 查看内容版本、父版本、种类与字节数 |
+| POST /preview | 返回基线、受影响的资源路径与每处修改，不保存 |
+| POST /patches | 确认后提交整批，额外返回新版本号 |
+| POST /restore | 传入 expected_version 与目标 version，切换当前指针，保留已有版本 |
+| GET /download | 可用 version 指定版本。原书原样返回，修订版必须通过 EPUBCheck 导出检查 |
+
+预览和提交使用相同 JSON。将示例版本替换成当前版本，并根据实际段落填写原文。章节和段落从 1 开始，start 从 0 开始，按 Unicode 码点计数。每批 1 至 100 处，每处原文和替换文本最多各 4096 个码点。原文不能为空。
+
+```json
+{
+  "expected_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "changes": [
+    {"chapter": 1, "paragraph": 2, "start": 2, "original": "，，", "replacement": "，"}
+  ]
+}
+```
+
+同一批坐标均相对原始版本。按位置逆序应用，重新读取全书并核对正文。不可见的书籍或版本返回 404，版本过期或区间重叠返回 409，原文不符或无法安全修改返回 422。失败后先重新读取版本，避免盲目重试。版本列表按内容去重，恢复操作不会额外生成审计记录。

@@ -10,13 +10,15 @@ from lxml.etree import XMLSyntaxError
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from booklint.epub import LIMIT, inspect_book
+from booklint.epub import inspect_book
 
+from .library import router, upload
 from .patch import Patch
 from .tools import TOOLS, ToolError, run_tool
 from .validation import validated
 
 app = FastAPI(title="BookLint Agent")
+app.include_router(router)
 static = Path(__file__).with_name("static")
 
 
@@ -47,11 +49,7 @@ async def revise(
 
 
 async def process(request, operation, *args):
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > LIMIT:
-            raise HTTPException(413, "文件超过 64 MiB")
-        data.extend(chunk)
+    data = await upload(request)
     try:
         return await run_in_threadpool(operation, data, *args)
     except ToolError as exc:
