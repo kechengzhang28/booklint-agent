@@ -4,13 +4,16 @@ from zlib import error as ZlibError
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from lxml.etree import XMLSyntaxError
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from booklint.epub import LIMIT, inspect_book
 
 from .patch import Patch
+from .tools import TOOLS, run_tool
 from .validation import validated
 
 app = FastAPI(title="BookLint Agent")
@@ -81,7 +84,32 @@ async def process(request, operation, *args):
         ) from None
 
 
+@app.get("/api/dev/tools")
+def catalog():
+    return [
+        {"name": name, "description": fn.__doc__, "schema": model.model_json_schema()}
+        for name, (model, fn) in TOOLS.items()
+    ]
+
+
+@app.post("/api/dev/tools/{name}")
+async def execute(name: str, request: Request):
+    if name not in TOOLS:
+        raise HTTPException(404, "未注册的工具")
+    model, _ = TOOLS[name]
+    try:
+        args = model.model_validate_json(request.headers.get("x-tool-args", "{}"))
+    except ValidationError as exc:
+        raise HTTPException(422, "参数不符合工具定义，请检查 JSON 字段") from exc
+    return await process(request, run_tool, name, args)
+
+
 if static.is_dir():
+
+    @app.get("/dev", include_in_schema=False)
+    def playground():
+        return FileResponse(static / "index.html")
+
     app.mount("/", StaticFiles(directory=static, html=True))
 
 

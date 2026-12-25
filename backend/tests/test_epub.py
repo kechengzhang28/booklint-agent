@@ -131,3 +131,26 @@ def test_review(monkeypatch):
         ).status_code
         == 422
     )
+
+
+def test_playground():
+    client = TestClient(app)
+    url = "/api/dev/tools"
+    assert client.get(url).json()[0]["schema"]["additionalProperties"] is False
+    r = client.post(url + "/inspect", content=sample(True))
+    assert r.status_code == 200
+    result = r.json()["result"]
+    assert result["spine"] == {"total": 2, "readable": 1, "failed": 1, "skipped": 0}
+    assert result["exceptions"][0]["spine_index"] == 2
+    assert result["paragraphs"] == 2 and result["characters"] == 6
+    assert "chapters" not in result
+    assert (
+        client.post(
+            url + "/inspect",
+            content=sample(),
+            headers={"X-Tool-Args": '{"path":"test"}'},
+        ).status_code
+        == 422
+    )
+    assert client.post(url + "/edit", content=sample()).status_code == 404
+    assert client.post(url + "/inspect", content=b"broken").status_code == 422
