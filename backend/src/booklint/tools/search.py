@@ -96,6 +96,7 @@ def _search_content(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int
                         "paragraph": paragraph_num,
                         "start": start,
                         "end": end,
+                        "original": args.query,
                         "match": args.query,
                         "context": context,
                     }

@@ -102,3 +102,29 @@
 		flex-wrap: wrap;
 	}
 }
+
+.lab .views {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.lab .revision {
+	border-top: 1px solid #d7e4df;
+	padding: 12px 0;
+	overflow-wrap: anywhere;
+}
+.lab .revision del,
+.lab .revision ins {
+	display: block;
+	padding: 6px 10px;
+	white-space: pre-wrap;
+	text-decoration: none;
+}
+.lab .revision del {
+	color: #932e37;
+	background: #fff0ef;
+}
+.lab .revision ins {
+	color: #14513b;
+	background: #e6f6ef;
+}

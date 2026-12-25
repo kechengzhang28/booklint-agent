@@ -64,7 +64,7 @@
 { "query": "关键词", "scope": "content", "context_chars": 20, "offset": 0, "limit": 20 }
 ```
 
-- `scope: "content"` 可用 `spine_index` 限定章节，命中返回 `spine_index`、`path`、`paragraph`、`start`、`end`、`match`、`context`。
+- `scope: "content"` 可用 `spine_index` 限定章节，命中返回 `spine_index`、`path`、`paragraph`、`start`、`end`、`original`、`context`。保留旧字段 `match`。
 - `scope: "source"` 可用 `path` 限定文件，命中返回 `path`、`line`、`column`、`end_column`、`match`、`context`。
 - 禁止 `content` 混用 `path` 或 `source` 混用 `spine_index`。
 - 最多收集 `5000` 条命中，超出时 `truncated` 为 `true`；扫描全书时跳过不可读或超限条目并计入 `skipped`。
@@ -111,7 +111,7 @@
 {
   "expected_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "changes": [
-    {"chapter": 1, "paragraph": 2, "start": 2, "original": "，，", "replacement": "，"}
+    {"spine_index": 1, "paragraph": 2, "start": 2, "original": "，，", "replacement": "，"}
   ]
 }
 ```
@@ -124,10 +124,19 @@
 
 ### edit
 
-使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。工具当前只替换正文，不改链接目标或任意源码。
+从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。工具当前只替换正文，不改链接目标或任意源码。
 
 ### diff
 
 传入 `{}` 对比原书和当前工作版，或传入 base、target 两个版本摘要。offset 默认 0，limit 默认 20，范围 1 至 50。点「填入本次 diff 参数」可比较刚提交前后的版本。分页时沿用响应中的 base、target 和 next_offset，以免其他提交改变比较范围。
 
-按路径比较解压后的资源内容，再逐段比较正文。items 先列资源变化，再列变化段落。total 为两类记录总数。每个变化段落去除共同前后缀后返回一个区间，同段多处修改之间可能包含未改动文字。原文与替换文本各最多展示 256 个码点，truncated 为真时可结合长度字段和 read 查看当前正文。不可见版本返回 404。
+用 view 选择比较粒度，切换时将 offset 重置为 0。total 和 next_offset 均针对当前视图。
+
+| view | 内容 |
+| --- | --- |
+| all（默认） | 资源变化和段落变化，保持旧版行为 |
+| resource | 按路径比较解压后的资源内容 |
+| paragraph | 每个变化段落合并展示，去掉共同前后缀 |
+| patch | 按文本对齐结果拆分同一段内的变化，start 与 target_start 分别对应两个版本的码点偏移 |
+
+逐处视图根据两个版本重新计算，连续修改可能合并，重复文字的位置可能有多种等价解释。原始授权范围请查提交时的 changes。共同前后缀以外的两个片段长度乘积超过 100 万时合并显示并标记 coarse。每侧最多展示 256 个码点，truncated 表示有截断。不可见版本返回 404。

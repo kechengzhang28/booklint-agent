@@ -13,13 +13,35 @@ function editTemplate(version: string) {
 		{
 			expected_version: version,
 			changes: [
-				{ chapter: 1, paragraph: 1, start: 0, original: "", replacement: "" },
+				{
+					spine_index: 1,
+					paragraph: 1,
+					start: 0,
+					original: "",
+					replacement: "",
+				},
 			],
 		},
 		null,
 		2,
 	);
 }
+type Hit = {
+	spine_index: number;
+	paragraph: number;
+	start: number;
+	original: string;
+	context: string;
+};
+type Difference = Hit & {
+	path: string;
+	kind: string;
+	status: string;
+	replacement: string;
+	truncated: boolean;
+	coarse: boolean;
+	target_start?: number;
+};
 type Tool = { name: string; description: string; schema: object };
 type Run = {
 	id: number;
@@ -51,6 +73,14 @@ export function Playground() {
 	const [preview, setPreview] = useState<Run>();
 	const [message, setMessage] = useState("");
 	const tool = tools.data?.[index];
+	const current =
+		active?.ok &&
+		active.selection === selection &&
+		active.args === args &&
+		active.name === tool?.name
+			? JSON.parse(active.output)
+			: null;
+	const comparison = tool?.name === "diff" ? current : null;
 	const last =
 		active?.ok &&
 		active.name === "list" &&
@@ -400,6 +430,7 @@ export function Playground() {
 									change(
 										JSON.stringify(
 											{
+												view: "patch",
 												base: JSON.parse(active.output).base,
 												target: JSON.parse(active.output).version,
 											},
@@ -564,7 +595,125 @@ export function Playground() {
 										)}
 									</details>
 								)}
-								<pre>{active.output}</pre>
+								{book &&
+									current?.scope === "content" &&
+									tool?.name === "search" &&
+									current.items.map((hit: Hit) => (
+										<div
+											className="revision"
+											key={`${hit.spine_index}-${hit.paragraph}-${hit.start}`}
+										>
+											<b>
+												阅读序号 {hit.spine_index} · 段落 {hit.paragraph} · 位置{" "}
+												{hit.start}
+											</b>
+											<p>{hit.context}</p>
+											<Button
+												disabled={busy}
+												onClick={() => {
+													const { spine_index, paragraph, start, original } =
+														hit;
+													select(
+														tools.data?.findIndex((t) => t.name === "edit") ??
+															0,
+													);
+													change(
+														JSON.stringify(
+															{
+																expected_version: current.version,
+																changes: [
+																	{
+																		spine_index,
+																		paragraph,
+																		start,
+																		original,
+																		replacement: original,
+																	},
+																],
+															},
+															null,
+															2,
+														),
+													);
+													show(undefined);
+													setPreview(undefined);
+												}}
+											>
+												带入 edit
+											</Button>
+										</div>
+									))}
+								{comparison && (
+									<>
+										<div className="views">
+											{Object.entries({
+												all: "汇总",
+												resource: "资源",
+												paragraph: "段落",
+												patch: "逐处",
+											}).map(([view, label]) => (
+												<Button
+													key={view}
+													disabled={busy}
+													aria-pressed={comparison.view === view}
+													onClick={() => {
+														const input = JSON.stringify(
+															{
+																...JSON.parse(args),
+																base: comparison.base,
+																target: comparison.target,
+																view,
+																offset: 0,
+															},
+															null,
+															2,
+														);
+														change(input);
+														run(input);
+													}}
+												>
+													{label}
+												</Button>
+											))}
+										</div>
+										<p>
+											共 {comparison.total} 条 · {comparison.base.slice(0, 8)} →{" "}
+											{comparison.target.slice(0, 8)}
+										</p>
+										{comparison.items.map((item: Difference) => (
+											<div
+												className="revision"
+												key={`${item.path}-${item.paragraph}-${item.start}`}
+											>
+												<b>{item.path}</b>
+												{item.kind === "resource" ? (
+													<p>{item.status}</p>
+												) : (
+													<>
+														<p>
+															阅读序号 {item.spine_index} · 段落{" "}
+															{item.paragraph} · 位置 {item.start}
+															{item.target_start != null &&
+																` → ${item.target_start}`}
+														</p>
+														<del>− {item.original || "（空）"}</del>
+														<ins>＋ {item.replacement || "（空）"}</ins>
+														{item.coarse && <p>长文本已合并展示</p>}
+														{item.truncated && <p>文本已截断，详见 read</p>}
+													</>
+												)}
+											</div>
+										))}
+									</>
+								)}
+								{comparison || (book && current?.scope === "content") ? (
+									<details>
+										<summary>原始 JSON</summary>
+										<pre>{active.output}</pre>
+									</details>
+								) : (
+									<pre>{active.output}</pre>
+								)}
 							</>
 						) : (
 							<p>

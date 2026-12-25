@@ -257,6 +257,7 @@ def test_search_content_and_source():
         "start": 0,
         "end": 2,
         "match": "风声",
+        "original": "风声",
         "context": "风声起",
     }
 
