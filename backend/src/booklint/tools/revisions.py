@@ -1,11 +1,12 @@
 """Version-bound tools. The caller owns both book selection and write permission."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
 from hashlib import sha256
 from itertools import zip_longest
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book, open_epub
 from ..patch import MAX_BATCH, Patch, apply_batch
@@ -29,10 +30,16 @@ Version = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 class Edit(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    chapter: int = Field(ge=1)
+    spine_index: int = Field(
+        ge=1, validation_alias=AliasChoices("spine_index", "chapter")
+    )
     paragraph: int = Field(ge=1)
     start: int = Field(ge=0)
-    original: str = Field(min_length=1, max_length=4096)
+    original: str = Field(
+        min_length=1,
+        max_length=4096,
+        validation_alias=AliasChoices("original", "match"),
+    )
     replacement: str = Field(max_length=4096)
 
 
@@ -43,7 +50,11 @@ class Batch(BaseModel):
 
     def patches(self):
         return [
-            Patch(version=self.expected_version, **edit.model_dump())
+            Patch(
+                version=self.expected_version,
+                chapter=edit.spine_index,
+                **edit.model_dump(exclude={"spine_index"}),
+            )
             for edit in self.changes
         ]
 
@@ -58,17 +69,22 @@ def edit(book: BookContext, args: Batch, *, approved: bool = False):
             base=saved.previous_version,
             version=saved.version_record.version,
             paths=result.paths,
-            changes=result.changes,
+            changes=[dict(asdict(p), spine_index=p.chapter) for p in result.changes],
         )
     current = book.load()
     if current.version != args.expected_version:
         raise VersionConflictError("书籍版本已变化")
     result = apply_batch(current.data, args.patches())
-    return dict(base=current.version, paths=result.paths, changes=result.changes)
+    return dict(
+        base=current.version,
+        paths=result.paths,
+        changes=[dict(asdict(p), spine_index=p.chapter) for p in result.changes],
+    )
 
 
 class DiffArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    view: Literal["all", "resource", "paragraph", "patch"] = "all"
     base: Version | None = None
     target: Version | None = None
     offset: int = Field(default=0, ge=0)
@@ -82,7 +98,7 @@ def _resources(data: bytes):
         }
 
 
-def _excerpt(before: str, after: str):
+def _bounds(before: str, after: str):
     start = 0
     while start < min(len(before), len(after)) and before[start] == after[start]:
         start += 1
@@ -92,8 +108,10 @@ def _excerpt(before: str, after: str):
         and before[-1 - end] == after[-1 - end]
     ):
         end += 1
-    old = before[start : len(before) - end]
-    new = after[start : len(after) - end]
+    return start, before[start : len(before) - end], after[start : len(after) - end]
+
+
+def _excerpt(start: int, old: str, new: str):
     return dict(
         start=start,
         original=old[:256],
@@ -104,7 +122,7 @@ def _excerpt(before: str, after: str):
     )
 
 
-def _differences(left: bytes, right: bytes):
+def _resource_changes(left: bytes, right: bytes):
     old = _resources(left)
     new = _resources(right)
     for path in sorted(old.keys() | new.keys()):
@@ -117,6 +135,39 @@ def _differences(left: bytes, right: bytes):
                 else "modified"
             )
             yield dict(kind="resource", path=path, status=status)
+
+
+# Bound repeated-character matching after trimming common edges.
+MAX_MATCH_PRODUCT = 1_000_000
+
+
+def _spans(before: str, after: str, view: str):
+    start, old, new = _bounds(before, after)
+    if view != "patch":
+        yield _excerpt(start, old, new)
+        return
+    if not old or not new or len(old) * len(new) > MAX_MATCH_PRODUCT:
+        yield dict(
+            **_excerpt(start, old, new), target_start=start, coarse=bool(old and new)
+        )
+        return
+    matcher = SequenceMatcher(None, old, new, autojunk=False)
+    for op, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if op != "equal":
+            yield dict(
+                **_excerpt(
+                    start + old_start, old[old_start:old_end], new[new_start:new_end]
+                ),
+                target_start=start + new_start,
+                coarse=False,
+            )
+
+
+def _differences(left: bytes, right: bytes, view: str):
+    if view in {"all", "resource"}:
+        yield from _resource_changes(left, right)
+    if view == "resource":
+        return
     first = inspect_book(left)["chapters"]
     second = inspect_book(right)["chapters"]
     for chapter, (a, c) in enumerate(zip(first, second, strict=True), 1):
@@ -126,13 +177,15 @@ def _differences(left: bytes, right: bytes):
             zip_longest(a["paragraphs"], c["paragraphs"], fillvalue=""), 1
         ):
             if before != after:
-                yield dict(
-                    kind="paragraph",
-                    path=a["path"],
-                    chapter=chapter,
-                    paragraph=paragraph,
-                    **_excerpt(before, after),
-                )
+                for span in _spans(before, after, view):
+                    yield dict(
+                        kind="patch" if view == "patch" else "paragraph",
+                        path=a["path"],
+                        spine_index=chapter,
+                        chapter=chapter,
+                        paragraph=paragraph,
+                        **span,
+                    )
 
 
 def diff(book: BookContext, args: DiffArgs):
@@ -142,7 +195,7 @@ def diff(book: BookContext, args: DiffArgs):
     items = []
     total = 0
     if base.version != target.version:
-        for item in _differences(base.data, target.data):
+        for item in _differences(base.data, target.data, args.view):
             if args.offset <= total < args.offset + args.limit:
                 items.append(item)
             total += 1
@@ -150,6 +203,7 @@ def diff(book: BookContext, args: DiffArgs):
     return dict(
         base=base.version,
         target=target.version,
+        view=args.view,
         offset=args.offset,
         total=total,
         items=items,

@@ -330,3 +330,56 @@ def test_long_diff_and_raw_upload(tmp_path):
     assert item["start"] == 1 and item["original"] == "声"
     assert item["truncated"] and item["replacement_length"] == 300
     assert item["replacement"] == "云" * 256
+
+
+def test_search_to_edit_and_diff_views(tmp_path):
+    from test_epub import sample
+
+    from booklint.tools import TOOLS, run_tool
+    from booklint.tools.revisions import BookContext, edit
+
+    space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
+    book = space.import_book("tenant-a", sample())
+    context = BookContext(space, "tenant-a", book.book_id)
+
+    def call(name, **args):
+        return run_tool(context, name, TOOLS[name][0].model_validate(args))["result"]
+
+    changes = []
+    for query, replacement in [("风", "白云"), ("起", "落")]:
+        hit = call("search", query=query)["items"][1]
+        changes.append(
+            {key: hit[key] for key in ("spine_index", "paragraph", "start", "original")}
+            | {"replacement": replacement}
+        )
+    args = dict(expected_version=book.current_version, changes=changes)
+    assert call("edit", **args)["changes"][0]["spine_index"] == 1
+    edit(context, TOOLS["edit"][0].model_validate(args), approved=True)
+    assert call("diff", view="resource")["total"] == 1
+    assert call("diff", view="paragraph")["total"] == 1
+    page = call("diff", view="patch", limit=1)
+    assert page["total"] == 2 and page["next_offset"] == 1
+    second = call("diff", view="patch", offset=1)["items"][0]
+    assert (
+        second["start"],
+        second["target_start"],
+        second["original"],
+        second["replacement"],
+    ) == (2, 3, "起", "落")
+    assert (
+        call("diff", view="patch", base=page["target"], target=page["base"])["items"][
+            1
+        ]["start"]
+        == 3
+    )
+
+
+def test_patch_diff_bounds():
+    from booklint.tools.revisions import _spans
+
+    (insert,) = _spans("风声", "风雨声", "patch")
+    assert insert["original"] == "" and insert["replacement"] == "雨"
+    (delete,) = _spans("风雨声", "风声", "patch")
+    assert delete["start"] == 1 and delete["replacement"] == ""
+    (long,) = _spans("甲" * 1001, "乙" * 1001, "patch")
+    assert long["coarse"] and long["truncated"]
