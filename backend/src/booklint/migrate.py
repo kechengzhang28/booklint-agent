@@ -9,6 +9,21 @@ from psycopg import sql
 from .storage.postgres import load_schema_sql
 
 
+def migrate_schema(conn: psycopg.Connection):
+    conn.execute("SELECT pg_advisory_xact_lock(728819)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS booklint_migrations (version int PRIMARY KEY)"
+    )
+    if not conn.execute("SELECT 1 FROM booklint_migrations WHERE version=1").fetchone():
+        conn.execute(load_schema_sql())
+        conn.execute("INSERT INTO booklint_migrations VALUES (1)")
+    if not conn.execute("SELECT 1 FROM booklint_migrations WHERE version=2").fetchone():
+        conn.execute(
+            "ALTER TABLE book_versions ADD COLUMN IF NOT EXISTS manifest JSONB"
+        )
+        conn.execute("INSERT INTO booklint_migrations VALUES (2)")
+
+
 def migrate():
     secret = Path("/data/.booklint-db")
     if not secret.exists():
@@ -16,15 +31,7 @@ def migrate():
             secret.chmod(0o600)
             stream.write(token_hex(32))
     with psycopg.connect(host="db", dbname="booklint", user="postgres") as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(728819)")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS booklint_migrations (version int PRIMARY KEY)"
-        )
-        if not conn.execute(
-            "SELECT 1 FROM booklint_migrations WHERE version=1"
-        ).fetchone():
-            conn.execute(load_schema_sql())
-            conn.execute("INSERT INTO booklint_migrations VALUES (1)")
+        migrate_schema(conn)
         if not conn.execute(
             "SELECT 1 FROM pg_roles WHERE rolname='booklint_app'"
         ).fetchone():

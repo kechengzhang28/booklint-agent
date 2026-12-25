@@ -6,7 +6,7 @@
 - 单本 EPUB 只读预览、按阅读顺序切换章节与全文精确搜索
 - EPUBCheck 前后校验、单处重复中文标点审核与修订版导出
 - 开发者工作台（`/dev`）及 7 个工具：`inspect`、`list`、`read`、`search`、`check`、`edit`、`diff`
-- 按租户隔离的内容寻址文件存储（`storage/files.py`）、PostgreSQL 最小版本索引与 RLS（`storage/postgres.py`）和工作副本服务（`workspace.py`）
+- 按租户隔离的 disk-objectstore 文件级工作空间、PostgreSQL 版本清单与 RLS（`storage/postgres.py`）和工作副本服务（`workspace.py`）
 - 持久化书库 API（`/api/books`）、批量补丁预览与提交、版本恢复和下载
 
 阅读页临时处理文件，工作台可显式入库并预览、提交和比较工作版本。尚未接入自动校对 Agent、模型调用或登录体系。

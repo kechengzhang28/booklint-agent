@@ -1,19 +1,22 @@
 """Coordinates tenant-scoped file storage, version metadata, and patch writes."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import uuid4
 
 from .epub import inspect_book
+from .epub.snapshot import Snapshot, encode
 from .patch import Patch, Revision, apply_batch
 from .storage import (
     BookNotFoundError,
     BookRecord,
     BookVersionRecord,
     FileStore,
+    StorageError,
     StoredObject,
     VersionConflictError,
 )
+from .storage.cas import ObjectStore
 from .storage.postgres import VersionKind
 
 
@@ -29,6 +32,10 @@ class BookRepository(Protocol):
     ) -> BookRecord: ...
 
     def get_book(self, tenant_id: str, book_id: str) -> BookRecord: ...
+
+    def get_object(
+        self, tenant_id: str, book_id: str, version: str
+    ) -> StoredObject: ...
 
     def list_versions(
         self, tenant_id: str, book_id: str
@@ -48,7 +55,8 @@ class BookRepository(Protocol):
 class LoadedBook:
     record: BookRecord
     version: str
-    data: bytes
+    data: bytes | Snapshot
+    stored: StoredObject
 
 
 @dataclass(frozen=True)
@@ -77,6 +85,8 @@ class BookWorkspace:
         resolved_title = (title or metadata["title"] or "未命名")[:256]
         resolved_id = book_id or uuid4().hex
         stored = self.store.put(tenant_id, data)
+        tree = ObjectStore(self.store.root, tenant_id).ingest(data, stored.version)
+        stored = replace(stored, manifest=encode(tree.files))
         return self.repository.register_original(
             tenant_id=tenant_id,
             book_id=resolved_id,
@@ -92,15 +102,22 @@ class BookWorkspace:
     ) -> LoadedBook:
         record = self.repository.get_book(tenant_id, book_id)
         target_version = version or record.current_version
-        if version is not None and version != record.current_version:
-            known_versions = {
-                item.version
-                for item in self.repository.list_versions(tenant_id, book_id)
-            }
-            if version not in known_versions:
-                raise BookNotFoundError("未找到指定书籍版本")
-        data = self.store.get(tenant_id, target_version)
-        return LoadedBook(record=record, version=target_version, data=data)
+        stored = self.repository.get_object(tenant_id, book_id, target_version)
+        if stored.object_key.startswith("cas:") and not stored.manifest:
+            raise StorageError("缺少工作版本清单")
+        if stored.manifest is not None:
+            data = ObjectStore(self.store.root, tenant_id).load(stored)
+        else:
+            # Legacy v1 records retain the exact archive and its digest.
+            data = self.store.get(tenant_id, target_version)
+        return LoadedBook(record, target_version, data, stored)
+
+    def download_bytes(self, tenant_id: str, target: LoadedBook) -> bytes:
+        if target.record.tenant_id != tenant_id:
+            raise BookNotFoundError("书籍不存在")
+        if target.version == target.record.original_version:
+            return self.store.get(tenant_id, target.version)
+        return target.data.pack() if isinstance(target.data, Snapshot) else target.data
 
     def list_versions(self, tenant_id: str, book_id: str) -> list[BookVersionRecord]:
         # Verify ownership so unauthorized callers get BookNotFoundError, not [].
@@ -124,8 +141,12 @@ class BookWorkspace:
             p.version != expected_version for p in patches
         ):
             raise VersionConflictError("书籍版本已变化，请重新读取后再提交修改")
-        revision = apply_batch(current.data, patches)
-        stored = self.store.put(tenant_id, revision.data)
+        objects = ObjectStore(self.store.root, tenant_id)
+        source = current.data
+        if isinstance(source, bytes):
+            source = objects.ingest(source, current.version)
+        revision = apply_batch(source, patches)
+        stored = objects.persist(revision.data)
         version = self.repository.record_working_version(
             tenant_id=tenant_id,
             book_id=book_id,
@@ -141,7 +162,13 @@ class BookWorkspace:
         target = self.load_book(tenant_id, book_id, version)
         if target.record.current_version != expected_version:
             raise VersionConflictError("书籍版本已变化")
-        stored = self.store.put(tenant_id, target.data)
+        if target.version == target.record.original_version:
+            self.store.get(tenant_id, target.version)
+        if isinstance(target.data, Snapshot):
+            with target.data.open() as archive:
+                for path in archive.namelist():
+                    archive.read(path)
+        stored = target.stored
         self.repository.record_working_version(
             tenant_id=tenant_id,
             book_id=book_id,

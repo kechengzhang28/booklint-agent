@@ -7,11 +7,10 @@ import subprocess
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 from uuid import uuid4
 from zipfile import ZipFile
 
+import httpx2
 import pytest
 from fixtures.epub_factory import CASES, make_book
 from lxml import etree
@@ -62,23 +61,31 @@ def api(tmp_path_factory):
         compose("down", "--volumes", "--rmi", "local")
 
 
-def request(url, body=None, *, status=200):
+def request(url, body=None, *, status=200, book_version=None):
     raw = isinstance(body, bytes)
     payload = body if raw or body is None else json.dumps(body).encode()
-    req = Request(
+    # Read the complete response before closing the connection. urllib sends
+    # Connection: close, which can reset large transfers across Docker Desktop.
+    response = httpx2.request(
+        "GET" if body is None else "POST",
         url,
-        data=payload,
+        content=payload,
         headers={"Content-Type": "application/epub+zip" if raw else "application/json"},
+        timeout=150,
+        trust_env=False,
     )
-    try:
-        response = urlopen(req, timeout=150)
-    except HTTPError as exc:
-        response = exc
-    with response:
-        assert response.status == status, (url, response.status, response.read(512))
-        if response.headers.get_content_type() == "application/epub+zip":
-            return response.read()
-        return json.load(response)
+    assert response.status_code == status, (
+        url,
+        response.status_code,
+        response.content[:512],
+    )
+    if response.headers.get("content-type", "").startswith("application/epub+zip"):
+        data = response.content
+        if book_version:
+            assert response.headers["X-Book-Version"] == book_version
+            assert response.headers["X-EPUB-SHA256"] == sha256(data).hexdigest()
+        return data
+    return response.json()
 
 
 def tool(url, name, **params):
@@ -190,10 +197,18 @@ def test_lighthouse(api):
         == "我按下播放键。先是一声鹅叫。"
     )
     assert tool(url, "check")["summary"]["total"] == 0
-    data = request(url + "/download")
-    assert sha256(data).hexdigest() == target
+    data = request(url + "/download", book_version=target)
     assert_export(data)
     assert request(url + "/download?version=" + base) == source
+    assert (
+        request(url + "/restore", dict(expected_version=target, version=base))[
+            "version"
+        ]
+        == base
+    )
+    assert request(url + "/download", book_version=base) == source
+    assert request(url + "/download?version=" + target, book_version=target) == data
+    assert len(request(url + "/versions")) == 2
 
 
 def test_truncated_search(api):

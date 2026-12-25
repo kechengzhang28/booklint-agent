@@ -82,3 +82,9 @@ Compose 等待 db 健康后执行一次性 migrate 服务，再启动 app。已�
 管理员密码只传递给 db 和 migrate。应用读取 `/data/.booklint-db` 中自动生成的受限角色密码。请将书库卷和数据库卷一并保护和备份。不要将书库卷作为静态目录公开。源码模式未配置 BOOKLINT_ROOT 时，书库请求返回 503，原有临时接口仍可用。完整持久化流程请用 Compose 验证。
 
 运行 PostgreSQL 集成测试时，将 TEST_DATABASE_URL 指向专用临时数据库。测试角色应拥有 public 模式的 CREATE 权限，且无超级用户和 BYPASSRLS 权限。测试会创建表及策略，不要使用业务数据库。
+
+### 版本清单升级
+
+升级前请暂停写入并配套备份 PostgreSQL 和完整的 /data 卷。Compose 迁移 v2 为 book_versions 添加可空 manifest 列。旧版整包仍可读取、下载和恢复，首次提交修改时创建文件级新版本。旧快照不会被批量转换或删除。新版本发布后，旧程序无法读取这些清单，回退时应恢复配套备份。
+
+每个租户的 /data/tenants/{tenant}/cas 目录包含对象及 disk-objectstore 内部索引。请完整备份该目录，避免手工删除所谓重复文件。应用当前不自动清理未引用对象。

@@ -1,11 +1,11 @@
 """Read-only search tool: exact matches in content paragraphs or source files."""
 
-from hashlib import sha256
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..epub import inspect_book, open_epub
+from ..epub.snapshot import version_of
 from .common import MAX_SOURCE_BYTES, TEXT_EXTENSIONS, ToolError, decode_source_lines
 
 MAX_SEARCH_HITS = 5000
@@ -105,7 +105,7 @@ def _search_content(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int
 
 
 def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int, bool]:
-    version = sha256(data).hexdigest()
+    version = version_of(data)
     hits: list[dict] = []
     skipped = 0
     with open_epub(data) as z:

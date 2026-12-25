@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book, open_epub
+from ..epub.snapshot import Snapshot
 from ..patch import MAX_BATCH, Patch, apply_batch
 from ..storage import VersionConflictError
 from ..workspace import BookWorkspace
@@ -92,6 +93,8 @@ class DiffArgs(BaseModel):
 
 
 def _resources(data: bytes):
+    if isinstance(data, Snapshot):
+        return {name: bytes.fromhex(item.digest) for name, item in data.files.items()}
     with open_epub(data) as archive:
         return {
             name: sha256(archive.read(name)).digest() for name in archive.namelist()

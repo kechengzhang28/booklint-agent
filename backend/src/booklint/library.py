@@ -2,6 +2,7 @@
 
 import os
 import zlib
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 from zipfile import BadZipFile
@@ -129,6 +130,7 @@ def history(book_id: str, tenant: Tenant, space: Space):
             parent_version=v.parent_version,
             kind=v.kind,
             size_bytes=v.size_bytes,
+            size_kind="uncompressed" if v.object_key.startswith("cas:") else "archive",
         )
         for v in guarded(space.list_versions, tenant, book_id)
     ]
@@ -172,14 +174,20 @@ def download(
     book_id: str, tenant: Tenant, space: Space, version: Version | None = None
 ):
     target = guarded(space.load_book, tenant, book_id, version)
+    data = guarded(space.download_bytes, tenant, target)
     if target.version == target.record.original_version:
         return Response(
-            target.data,
+            data,
             media_type="application/epub+zip",
             headers={
                 "Content-Disposition": "attachment; filename=original.epub",
                 "Cache-Control": "no-store",
+                "X-Book-Version": target.version,
+                "X-EPUB-SHA256": target.version,
             },
         )
-    original = guarded(space.load_book, tenant, book_id, target.record.original_version)
-    return guarded(validated, original.data, working_copy=target.data)
+    original = guarded(space.store.get, tenant, target.record.original_version)
+    response = guarded(validated, original, working_copy=data)
+    response.headers["X-Book-Version"] = target.version
+    response.headers["X-EPUB-SHA256"] = sha256(data).hexdigest()
+    return response

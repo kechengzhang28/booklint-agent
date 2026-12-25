@@ -28,7 +28,12 @@ def run_tool(data, name, args):
         if not isinstance(data, BookContext):
             raise ToolError("请先入库，再使用书库工具接口")
     elif isinstance(data, BookContext):
-        data = data.load().data
+        current = data.load()
+        # Diagnose the uploaded container itself, including its exact ZIP layout.
+        if name == "check" and current.version == current.record.original_version:
+            data = data.space.download_bytes(data.tenant, current)
+        else:
+            data = current.data
     result = fn(data, args)
     return {"result": result, "duration_ms": round((perf_counter() - start) * 1000, 2)}
 

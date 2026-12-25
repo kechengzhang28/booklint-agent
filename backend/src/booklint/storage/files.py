@@ -29,6 +29,7 @@ class StoredObject:
     version: str
     size_bytes: int
     object_key: str
+    manifest: list[list] | None = None
 
 
 def _validate_tenant_id(tenant_id: str) -> None:

@@ -1,6 +1,5 @@
 """Read-only check tool: adapt EPUBCheck diagnostics with filtering and pagination."""
 
-from hashlib import sha256
 from typing import Literal
 
 from fastapi import HTTPException
@@ -8,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import validation
 from ..epub import inspect_book
+from ..epub.snapshot import packed, version_of
 
 SEVERITY_ORDER = {"FATAL": 0, "ERROR": 1, "WARNING": 2}
 
@@ -54,7 +54,7 @@ def check_epub(data: bytes, args: CheckArgs):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:
         inspect_book(data)
-        issues = validation.check(data)
+        issues = validation.check(packed(data))
     finally:
         validation.slots.release()
 
@@ -70,7 +70,7 @@ def check_epub(data: bytes, args: CheckArgs):
     )
     end = args.offset + args.limit
     return {
-        "version": sha256(data).hexdigest(),
+        "version": version_of(data),
         "status": "issues_found" if issues else "ok",
         "summary": summary,
         "severity": args.severity,

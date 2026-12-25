@@ -1,10 +1,10 @@
 """Inspect OPF metadata, manifest resources, and spine chapters."""
 
 import posixpath
-from hashlib import sha256
 
 from lxml import etree as xml
 
+from ..epub.snapshot import version_of
 from .container import (
     MAX_PARAGRAPHS,
     MAX_SPINE_ITEMS,
@@ -121,7 +121,7 @@ def inspect_book(data, *, resources_only=False):
         opf = container.find(".//{*}rootfile").attrib["full-path"]
         package = read_xml(opf)
         manifest = _build_manifest(package)
-        version = sha256(data).hexdigest()
+        version = version_of(data)
 
         if resources_only:
             return {

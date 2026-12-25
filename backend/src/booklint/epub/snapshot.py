@@ -1,0 +1,101 @@
+"""Immutable ZIP members plus an uncommitted overlay; never extract paths to disk."""
+
+import json
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
+
+
+@dataclass(frozen=True)
+class Member:
+    digest: str
+    size: int
+    compression: int
+
+
+type Manifest = dict[str, Member]
+type Reader = Callable[[str], bytes]
+
+
+def encode(files: Manifest) -> list[list]:
+    # A JSON array retains the ZIP order even after a JSONB round trip.
+    return [[name, e.digest, e.size, e.compression] for name, e in files.items()]
+
+
+def identity(files: Manifest) -> str:
+    return sha256(json.dumps(encode(files), separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Archive:
+    snapshot: "Snapshot"
+    fetch: Reader
+
+    def namelist(self):
+        return list(self.snapshot.files)
+
+    def getinfo(self, path):
+        item = self.snapshot.files[path]
+        info = ZipInfo(path)
+        info.file_size = item.size
+        info.compress_type = item.compression
+        return info
+
+    def read(self, path):
+        if path in self.snapshot.pending:
+            return self.snapshot.pending[path]
+        return self.fetch(self.snapshot.files[path].digest)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    version: str
+    files: Manifest
+    reader: Callable[[], AbstractContextManager[Reader]]
+    pending: dict[str, bytes]
+    size_bytes: int
+    is_archive: bool = False
+
+    @contextmanager
+    def open(self):
+        with self.reader() as fetch:
+            yield Archive(self, fetch)
+
+    def revised(self, updates: dict[str, bytes]):
+        files = self.files.copy()
+        for path, data in updates.items():
+            files[path] = Member(
+                sha256(data).hexdigest(), len(data), files[path].compression
+            )
+        return Snapshot(
+            identity(files),
+            files,
+            self.reader,
+            self.pending | updates,
+            sum(m.size for m in files.values()),
+        )
+
+    def pack(self) -> bytes:
+        output = BytesIO()
+        with self.open() as source, ZipFile(output, "w") as dest:
+            for path in ["mimetype", *(p for p in self.files if p != "mimetype")]:
+                info = source.getinfo(path)
+                if path == "mimetype":
+                    info.compress_type = ZIP_STORED
+                dest.writestr(info, source.read(path))
+        from .container import LIMIT
+
+        if output.tell() > LIMIT:
+            raise ValueError("生成的 EPUB 超过 64 MiB")
+        return output.getvalue()
+
+
+def version_of(data: bytes | Snapshot) -> str:
+    return data.version if isinstance(data, Snapshot) else sha256(data).hexdigest()
+
+
+def packed(data: bytes | Snapshot) -> bytes:
+    return data.pack() if isinstance(data, Snapshot) else data

@@ -8,6 +8,7 @@ from typing import Literal
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from .files import StorageError, StoredObject, _validate_tenant_id, _validate_version
 
@@ -134,9 +135,9 @@ class PostgresBookRepository:
                 """
                 INSERT INTO book_versions (
                     tenant_id, book_id, version, parent_version,
-                    kind, object_key, size_bytes
+                    kind, object_key, size_bytes, manifest
                 )
-                VALUES (%s, %s, %s, NULL, 'original', %s, %s)
+                VALUES (%s, %s, %s, NULL, 'original', %s, %s, %s)
                 ON CONFLICT (tenant_id, book_id, version) DO NOTHING
                 """,
                 (
@@ -145,6 +146,7 @@ class PostgresBookRepository:
                     stored.version,
                     stored.object_key,
                     stored.size_bytes,
+                    Jsonb(stored.manifest) if stored.manifest is not None else None,
                 ),
             )
             return book
@@ -163,6 +165,24 @@ class PostgresBookRepository:
             if row is None:
                 raise BookNotFoundError("未找到指定书籍")
             return _row_to_book(row)
+
+    def get_object(self, tenant_id: str, book_id: str, version: str) -> StoredObject:
+        with self._tenant_cursor(tenant_id) as cur:
+            cur.execute(
+                """SELECT object_key,size_bytes,manifest FROM book_versions
+            WHERE tenant_id=%s AND book_id=%s AND version=%s""",
+                (tenant_id, book_id, version),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise BookNotFoundError("未找到指定书籍版本")
+            return StoredObject(
+                tenant_id,
+                version,
+                row["size_bytes"],
+                row["object_key"],
+                row["manifest"],
+            )
 
     def list_versions(self, tenant_id: str, book_id: str) -> list[BookVersionRecord]:
         with self._tenant_cursor(tenant_id) as cur:
@@ -216,9 +236,9 @@ class PostgresBookRepository:
                 """
                 INSERT INTO book_versions (
                     tenant_id, book_id, version, parent_version,
-                    kind, object_key, size_bytes
+                    kind, object_key, size_bytes, manifest
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (tenant_id, book_id, version) DO NOTHING
                 """,
                 (
@@ -229,6 +249,7 @@ class PostgresBookRepository:
                     kind,
                     stored.object_key,
                     stored.size_bytes,
+                    Jsonb(stored.manifest) if stored.manifest is not None else None,
                 ),
             )
             return BookVersionRecord(

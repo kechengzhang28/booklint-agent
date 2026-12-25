@@ -16,6 +16,7 @@ from booklint.workspace import BookWorkspace
 
 class _MemoryRepository:
     def __init__(self) -> None:
+        self.objects = {}
         self.books: dict[tuple[str, str], BookRecord] = {}
         self.versions: dict[tuple[str, str], list[BookVersionRecord]] = {}
 
@@ -39,6 +40,7 @@ class _MemoryRepository:
             original_version=stored.version,
             current_version=stored.version,
         )
+        self.objects[tenant_id, book_id, stored.version] = stored
         self.books[(tenant_id, book_id)] = record
         self.versions[(tenant_id, book_id)] = [
             BookVersionRecord(
@@ -52,6 +54,12 @@ class _MemoryRepository:
             )
         ]
         return record
+
+    def get_object(self, tenant_id, book_id, version):
+        try:
+            return self.objects[tenant_id, book_id, version]
+        except KeyError as exc:
+            raise BookNotFoundError("未找到版本") from exc
 
     def get_book(self, tenant_id: str, book_id: str) -> BookRecord:
         record = self.books.get((tenant_id, book_id))
@@ -80,6 +88,7 @@ class _MemoryRepository:
             original_version=record.original_version,
             current_version=stored.version,
         )
+        self.objects[tenant_id, book_id, stored.version] = stored
         self.books[(tenant_id, book_id)] = updated
         version_record = BookVersionRecord(
             tenant_id=tenant_id,
@@ -383,3 +392,95 @@ def test_patch_diff_bounds():
     assert delete["start"] == 1 and delete["replacement"] == ""
     (long,) = _spans("甲" * 1001, "乙" * 1001, "patch")
     assert long["coarse"] and long["truncated"]
+
+
+def test_cas_overlay_reuses_members_and_survives_reopen(tmp_path, monkeypatch):
+    from disk_objectstore import Container
+
+    from booklint.epub.snapshot import Snapshot
+    from booklint.tools.revisions import Batch, BookContext, edit
+
+    repo = _MemoryRepository()
+    space = BookWorkspace(FileStore(tmp_path), repo)
+    book = space.import_book("a", sample())
+    container = Container(tmp_path / "tenants" / "a" / "cas")
+    try:
+        keys = set(container.list_all_objects())
+        args = Batch(
+            expected_version=book.current_version,
+            changes=[
+                dict(
+                    spine_index=1, paragraph=2, start=2, original="起", replacement="落"
+                )
+            ],
+        )
+        ctx = BookContext(space, "a", book.book_id)
+        with monkeypatch.context() as changes:
+
+            def forbidden(*args):
+                raise AssertionError("preview/commit must not pack")
+
+            changes.setattr(Snapshot, "pack", forbidden)
+            edit(ctx, args)
+            assert set(container.list_all_objects()) == keys
+            result = edit(ctx, args, approved=True)
+        assert len(set(container.list_all_objects()) - keys) == 1
+        assert not space.store.exists("a", result["version"])
+        fresh = BookWorkspace(FileStore(tmp_path), repo)
+        current = fresh.load_book("a", book.book_id)
+        assert isinstance(current.data, Snapshot)
+        assert current.data.pending == {}
+        assert inspect_book(current.data)["version"] == result["version"]
+        assert (
+            inspect_book(fresh.download_bytes("a", current))["chapters"][0][
+                "paragraphs"
+            ][1]
+            == "风声落"
+        )
+        assert not (tmp_path / "tenants" / "b" / "cas").exists()
+        with pytest.raises(BookNotFoundError):
+            fresh.load_book("b", book.book_id, result["version"])
+        fresh.restore("a", book.book_id, result["version"], book.original_version)
+        assert fresh.load_book("a", book.book_id).version == book.original_version
+        assert (
+            fresh.load_book("a", book.book_id, result["version"]).version
+            == result["version"]
+        )
+    finally:
+        container.close()
+
+
+def test_legacy_snapshot_upgrades_on_commit(tmp_path):
+    repo = _MemoryRepository()
+    store = FileStore(tmp_path)
+    data = sample()
+    legacy = store.put("a", data)
+    book = repo.register_original("a", "book", "legacy", legacy)
+    space = BookWorkspace(store, repo)
+    assert space.load_book("a", "book").data == data
+    assert not (tmp_path / "tenants" / "a" / "cas").exists()
+    space.commit_patch(
+        "a", "book", book.original_version, Patch(legacy.version, 1, 1, 2, "起", "落")
+    )
+    assert space.load_book("a", "book").stored.manifest
+    assert space.load_book("a", "book", legacy.version).data == data
+
+
+def test_cas_missing_object_fails_closed(tmp_path):
+    from disk_objectstore import Container
+
+    from booklint.storage import StorageError
+
+    space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
+    book = space.import_book("a", sample())
+    loaded = space.load_book("a", book.book_id)
+    container = Container(tmp_path / "tenants" / "a" / "cas")
+    try:
+        container.delete_objects([loaded.data.files["O/b.xhtml"].digest])
+    finally:
+        container.close()
+    with pytest.raises(StorageError):
+        loaded.data.pack()
+    assert space.download_bytes("a", loaded) == space.store.get(
+        "a", book.original_version
+    )
