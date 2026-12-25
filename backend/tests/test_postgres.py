@@ -1,6 +1,7 @@
 import os
 from contextlib import contextmanager
 
+import psycopg
 import pytest
 
 from booklint.storage import (
@@ -92,3 +93,33 @@ def test_live_postgres_roundtrip():
     assert book.current_version == VERSION_A
     with pytest.raises(BookNotFoundError):
         repo.get_book("tenant-b", "book-1")
+
+    with psycopg.connect(repo.database_url) as conn:
+        role = conn.execute(
+            "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user"
+        ).fetchone()
+        assert role == (False, False), "Use an isolated non-superuser test role"
+        conn.execute("SET LOCAL app.tenant_id='tenant-b'")
+        assert (
+            conn.execute("SELECT 1 FROM books WHERE tenant_id='tenant-a'").fetchone()
+            is None
+        )
+        assert (
+            conn.execute(
+                "SELECT 1 FROM book_versions WHERE tenant_id='tenant-a'"
+            ).fetchone()
+            is None
+        )
+        assert (
+            conn.execute(
+                "UPDATE books SET title='denied' WHERE tenant_id='tenant-a'"
+            ).rowcount
+            == 0
+        )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                "INSERT INTO books SELECT 'tenant-a','denied','test',%s,%s",
+                (VERSION_B, VERSION_B),
+            )
+        conn.rollback()
+    assert repo.get_book("tenant-a", "book-1").title == "样书"

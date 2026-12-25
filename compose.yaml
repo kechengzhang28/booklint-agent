@@ -1,5 +1,17 @@
 services:
+  migrate:
+    build: .
+    command: ["python", "-m", "booklint.migrate"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - books:/data
+    depends_on:
+      db:
+        condition: service_healthy
   app:
+    environment:
+      BOOKLINT_ROOT: /data
     build: .
     ports:
       - "127.0.0.1:${BOOKLINT_PORT:-18080}:8000"
@@ -8,6 +20,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 15s

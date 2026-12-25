@@ -7,8 +7,9 @@
 - EPUBCheck 前后校验、单处重复中文标点审核与修订版导出
 - 开发者工作台（`/dev`）及 5 个只读工具：`inspect`、`list`、`read`、`search`、`check`
 - 按租户隔离的内容寻址文件存储（`storage/files.py`）、PostgreSQL 最小版本索引与 RLS（`storage/postgres.py`）和工作副本服务（`workspace.py`）
+- 持久化书库 API（`/api/books`）、批量补丁预览与提交、版本恢复和下载
 
-尚未接入自动校对 Agent、模型调用、登录体系或持久化 HTTP 工作区路由。
+阅读页与工作台仍临时处理上传文件。尚未接入自动校对 Agent、模型调用或登录体系。
 
 ## 快速启动
 

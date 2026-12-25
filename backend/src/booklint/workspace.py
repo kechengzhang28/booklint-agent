@@ -5,7 +5,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from .epub import inspect_book
-from .patch import Patch, apply_patch
+from .patch import Patch, Revision, apply_batch
 from .storage import (
     BookNotFoundError,
     BookRecord,
@@ -114,24 +114,38 @@ class BookWorkspace:
         expected_version: str,
         patch: Patch,
     ) -> CommittedVersion:
-        record = self.repository.get_book(tenant_id, book_id)
-        if record.current_version != expected_version:
-            raise VersionConflictError("书籍版本已变化，请重新读取后再提交修改")
-        if patch.version != expected_version:
-            raise VersionConflictError("补丁版本与预期版本不一致")
+        return self.commit_batch(tenant_id, book_id, expected_version, [patch])[0]
 
-        current_data = self.store.get(tenant_id, expected_version)
-        revised_data = apply_patch(current_data, patch)
-        stored = self.store.put(tenant_id, revised_data)
-        version_record = self.repository.record_working_version(
+    def commit_batch(
+        self, tenant_id: str, book_id: str, expected_version: str, patches: list[Patch]
+    ) -> tuple[CommittedVersion, Revision]:
+        current = self.load_book(tenant_id, book_id)
+        if current.version != expected_version or any(
+            p.version != expected_version for p in patches
+        ):
+            raise VersionConflictError("书籍版本已变化，请重新读取后再提交修改")
+        revision = apply_batch(current.data, patches)
+        stored = self.store.put(tenant_id, revision.data)
+        version = self.repository.record_working_version(
             tenant_id=tenant_id,
             book_id=book_id,
             expected_version=expected_version,
             stored=stored,
             kind="working",
         )
-        return CommittedVersion(
+        return CommittedVersion(book_id, expected_version, version), revision
+
+    def restore(
+        self, tenant_id: str, book_id: str, expected_version: str, version: str
+    ) -> str:
+        target = self.load_book(tenant_id, book_id, version)
+        if target.record.current_version != expected_version:
+            raise VersionConflictError("书籍版本已变化")
+        stored = self.store.put(tenant_id, target.data)
+        self.repository.record_working_version(
+            tenant_id=tenant_id,
             book_id=book_id,
-            previous_version=expected_version,
-            version_record=version_record,
+            expected_version=expected_version,
+            stored=stored,
         )
+        return target.version
