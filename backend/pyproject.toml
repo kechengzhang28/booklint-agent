@@ -24,4 +24,5 @@ dev = [
     "pytest",
     "ruff",
     "httpx2>=2.18.2",
+    "lxml-stubs>=0.5.1",
 ]
