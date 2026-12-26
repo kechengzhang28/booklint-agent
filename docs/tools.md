@@ -234,3 +234,24 @@
 | patch | 按文本对齐结果拆分同一段内的变化，start 与 target_start 分别对应两个版本的码点偏移 |
 
 逐处视图根据两个版本重新计算，连续修改可能合并，重复文字的位置可能有多种等价解释。原始授权范围请查提交时的 changes。共同前后缀以外的两个片段长度乘积超过 100 万时合并显示并标记 coarse。每侧最多展示 256 个码点，truncated 表示有截断。不可见版本返回 404。
+
+## 多种错误同时出现时的回归测试
+
+样本由 `backend/tests/fixtures/mixed_damage.py` 在内存中从《灯塔来信》`original.epub` 生成，仓库里的书籍不变。测试使用预先给定的正确值，验证工具能否定位和应用修复。它不评估模型能否独立推断修复方案。
+
+| 入口 | 覆盖范围 |
+| --- | --- |
+| `uv run --project backend --locked pytest -q backend/tests/test_mixed_damage.py` | 10 种错误的 45 种两两组合，以及 10 种同时出现。按同一基线搜索、批量修复，再逐文件比较原始内容。无需 Docker。 |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k mixed` | 通过 Docker、PostgreSQL 和实际 EPUBCheck 验证两种五错误组合。包含预览、拒绝无效提交、历史版本和导出。 |
+
+### 容器错误掩盖导航和样式问题
+
+1. 缺失 mimetype 时，inspect 先报告该阶段。用 container 列表和源码搜索继续检查包路径和阅读顺序。仅补 mimetype 或再修正 OPF 路径都无法恢复阅读顺序，两个不完整批次均不得发布版本。
+2. 同批补回 mimetype、修正 container.xml 和 spine 的 idref 后，inspect 返回 ready。此时导航仍有无效锚点，CSS 行高缺少冒号，导出应被拒绝。
+3. 用 navigation_issues 和 check 复查，修复锚点与 CSS 后再导出。
+
+### 部分章节不可读与排版问题并存
+
+1. OPF 第二章路径错误，第四章 XHTML 闭合标签损坏。inspect 返回 partial，需区分资源缺失与解析失败。目录另有失效文件链接，第一章的样式表链接也已失效。
+2. 故意传入错误列号，验证四处修改均未写入。修正定位后提交，EPUBCheck 已经零报错，正文首行仍缩进 20em。
+3. 根据本案例的样书基线恢复到 2em。两组用例都校验文件列表、未压缩内容、mimetype 打包方式以及版本恢复后的下载结果。
