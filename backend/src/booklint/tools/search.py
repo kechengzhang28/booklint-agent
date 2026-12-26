@@ -128,7 +128,7 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
             ]
 
         for path in target_paths:
-            if z.getinfo(path).file_size > MAX_SOURCE_BYTES:
+            if len(path) > 512 or z.getinfo(path).file_size > MAX_SOURCE_BYTES:
                 skipped += 1
                 continue
             try:
@@ -146,7 +146,7 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
                         return version, hits, skipped, True
                     hits.append(
                         {
-                            "path": path[:512],
+                            "path": path,
                             "line": line_num,
                             "column": start,
                             "end_column": end,

@@ -109,3 +109,98 @@ def test_reject_unsafe_or_unrelated_zip(client, tmp_path, name):
     assert client.post("/api/books", content=data, headers=HEADERS).status_code == 422
     assert client.post("/api/dev/tools/inspect", content=data).status_code == 422
     assert not list(tmp_path.iterdir())
+
+
+def import_sample(client, data):
+    book = client.post("/api/books", content=data, headers=HEADERS).json()
+    return "/api/books/" + book["book_id"], book["current_version"]
+
+
+def test_source_batch(client):
+    css = "\ufeff/*样*/\r\np{color:green}\r/*😀绿*/"
+    data = rewrite({"O/style.css": css.encode()})
+    url, version = import_sample(client, data)
+    changes = []
+    for query, replacement in [
+        ("绿", "红"),
+        ("green", "red"),
+        ("尾声", "新尾声"),
+        ("样", "测试"),
+    ]:
+        result = client.post(
+            url + "/tools/search",
+            json=dict(
+                scope="source",
+                query=query,
+                path="O/b.xhtml" if query == "尾声" else "O/style.css",
+            ),
+        ).json()["result"]
+        hit = result["items"][0]
+        changes.append(
+            {k: hit[k] for k in ("path", "line", "column", "match")}
+            | dict(replacement=replacement)
+        )
+    batch = dict(expected_version=version, changes=changes)
+    preview = client.post(url + "/preview", json=batch).json()
+    assert preview["paths"] == ["O/b.xhtml", "O/style.css"]
+    assert len(client.get(url + "/versions").json()) == 1
+    saved = client.post(url + "/patches", json=batch).json()
+    assert saved["changes"] == preview["changes"]
+    assert client.post(url + "/patches", json=batch).status_code == 409
+    assert client.get(url).json()["chapters"][1]["paragraphs"] == ["新尾声"]
+    assert (
+        client.post(url + "/tools/read", json={"path": "O/style.css"}).status_code
+        == 200
+    )
+    assert client.get(url + "/download?version=" + version).content == data
+
+
+def test_preserve_source_bytes():
+    from booklint.epub.snapshot import version_of
+    from booklint.patch import SourcePatch, apply_batch
+
+    raw = "\ufeff/*😀*/\r\np{color:green}\r"
+    data = rewrite({"O/style.css": raw.encode()})
+    patch = SourcePatch(version_of(data), "O/style.css", 2, 8, "green", "red")
+    with ZipFile(BytesIO(apply_batch(data, [patch]).data)) as z:
+        assert z.read(patch.path) == raw.replace("green", "red").encode()
+
+
+def test_invalid_source_batch_is_atomic(client):
+    data = sample()
+    url, version = import_sample(client, data)
+    css = dict(
+        path="O/style.css", line=1, column=8, original="green", replacement="red"
+    )
+    xml = dict(path="O/b.xhtml", line=1, column=0, original="<", replacement="!")
+    for invalid in [
+        xml,
+        css | dict(path="../style.css"),
+        css | dict(line=2),
+        css | dict(column=0),
+        css | dict(replacement="a\nb"),
+        css | dict(original="oops"),
+        css | dict(replacement="green"),
+        dict(spine_index=1, paragraph=1, start=0, original="风", replacement="雨"),
+    ]:
+        batch = dict(expected_version=version, changes=[invalid, css])
+        assert client.post(url + "/patches", json=batch).status_code == 422
+    overlap = dict(expected_version=version, changes=[css, css])
+    assert client.post(url + "/patches", json=overlap).status_code == 409
+    assert len(client.get(url + "/versions").json()) == 1
+    assert client.get(url + "/download").content == data
+
+
+def test_reject_broken_spine_reference(client):
+    url, version = import_sample(client, sample())
+    hit = client.post(
+        url + "/tools/search",
+        json=dict(query="b.xhtml", scope="source", path="O/book.opf"),
+    ).json()["result"]["items"][0]
+    change = {k: hit[k] for k in ("path", "line", "column", "match")}
+    batch = dict(
+        expected_version=version, changes=[change | dict(replacement="lost.xhtml")]
+    )
+    assert client.post(url + "/preview", json=batch).status_code == 422
+    assert client.post(url + "/patches", json=batch).status_code == 422
+    assert len(client.get(url + "/versions").json()) == 1

@@ -1,13 +1,17 @@
 """Apply pre-approved patches to an in-memory copy. No filesystem writes."""
 
+import re
 from dataclasses import dataclass
 from io import BytesIO
+from itertools import groupby
 from zipfile import ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
 from .epub import inspect_book, open_epub, paragraphs, parse
-from .epub.snapshot import Snapshot
+from .epub.container import MAX_TOTAL_XML_BYTES, MIME, open_container
+from .epub.snapshot import Snapshot, version_of
+from .epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 
 
 @dataclass(frozen=True)
@@ -16,6 +20,16 @@ class Patch:
     chapter: int
     paragraph: int
     start: int
+    original: str
+    replacement: str
+
+
+@dataclass(frozen=True)
+class SourcePatch:
+    version: str
+    path: str
+    line: int
+    column: int
     original: str
     replacement: str
 
@@ -77,7 +91,11 @@ def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
     output = BytesIO()
     with ZipFile(output, "w") as dest:
         dest.comment = src.comment
-        dest.writestr("mimetype", src.read("mimetype"), compress_type=ZIP_STORED)
+        dest.writestr(
+            "mimetype",
+            updates.get("mimetype", src.read("mimetype")),
+            compress_type=ZIP_STORED,
+        )
         for info in src.infolist():
             if info.filename != "mimetype":
                 content = (
@@ -119,7 +137,7 @@ class PatchConflictError(ValueError):
 class Revision:
     data: bytes | Snapshot
     paths: list[str]
-    changes: list[Patch]
+    changes: list[Patch | SourcePatch]
 
 
 def _edit(
@@ -155,10 +173,117 @@ def _edit(
 MAX_BATCH = 100
 
 
-def apply_batch(data: bytes | Snapshot, patches: list[Patch]) -> Revision:
-    """Evaluate disjoint ranges right to left so all offsets refer to the base."""
+def _replace_source(raw: bytes, changes: list[SourcePatch]) -> bytes:
+    # Search normalizes line endings and skips the BOM. Keep both intact on write.
+    text = raw.decode("utf-8")
+    cursor = int(text.startswith("\ufeff"))
+    if "\0" in text:
+        raise ValueError("不支持二进制源码")
+    breaks = re.finditer(r"\r\n?|\n", text)
+    line = 1
+    parts = []
+    previous_end = 0
+    for patch in changes:
+        while line < patch.line:
+            sep = next(breaks, None)
+            if sep is None:
+                raise ValueError("行号越界")
+            cursor = sep.end()
+            line += 1
+        start = cursor + patch.column
+        end = start + len(patch.original)
+        if (
+            patch.line < 1
+            or patch.column < 0
+            or not patch.original
+            or any(c in patch.original + patch.replacement for c in "\r\n\0")
+        ):
+            raise ValueError("仅支持单行源码替换")
+        if start < previous_end:
+            raise PatchConflictError("补丁范围重叠")
+        if (
+            patch.original == patch.replacement
+            or text[start:end] != patch.original
+            or re.search(r"[\r\n]", text[max(cursor, previous_end) : start])
+        ):
+            raise ValueError("源码定位或原文不匹配")
+        parts.extend((text[previous_end:start], patch.replacement))
+        previous_end = end
+    parts.append(text[previous_end:])
+    result = "".join(parts).encode("utf-8")
+    if len(result) > MAX_SOURCE_BYTES or result == raw:
+        raise ValueError("源码超限或未改变")
+    return result
+
+
+def _verify_readability(data, result):
+    def issues(report):
+        return {
+            (c["path"], c["reason"])
+            for c in report.get("chapters", [])
+            if c.get("warning")
+        }
+
+    before = inspect_book(data, tolerant=True)
+    after = inspect_book(result)
+    if before.get("status") != "container_only" and issues(after) - issues(before):
+        raise ValueError("修改引入了无法读取的章节")
+
+
+def _source_batch(data, patches: list[SourcePatch]) -> Revision:
+    ordered = sorted(patches, key=lambda p: (p.path, p.line, p.column))
+    version = version_of(data)
+    if any(p.version != version for p in ordered):
+        raise ValueError("版本不匹配")
+    updates = {}
+    budget = MAX_TOTAL_XML_BYTES
+    with open_container(data) as src:
+        names = set(src.namelist())
+        if (
+            "mimetype" not in names
+            or {"META-INF/signatures.xml", "META-INF/encryption.xml"} & names
+        ):
+            raise ValueError("缺少 mimetype 或书籍包含签名、加密声明")
+        for path, group in groupby(ordered, key=lambda p: p.path):
+            if path not in names or (
+                path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS)
+            ):
+                raise ValueError("仅允许已有文本资源")
+            size = src.getinfo(path).file_size
+            budget -= size
+            if size > MAX_SOURCE_BYTES or budget < 0:
+                raise ValueError("源码大小超限")
+            updated = _replace_source(src.read(path), list(group))
+            if path == "mimetype" and updated != MIME:
+                raise ValueError("无效的 mimetype")
+            if (
+                path != "mimetype"
+                and not path.lower().endswith((".txt", ".css"))
+                and parse(updated).getroottree().docinfo.encoding.upper() != "UTF-8"
+            ):
+                raise ValueError("只支持 UTF-8 XML")
+            updates[path] = updated
+        result = (
+            data.revised(updates)
+            if isinstance(data, Snapshot)
+            else _rewrite_epub(src, updates)
+        )
+    _verify_readability(data, result)
+    with open_container(result) as archive:
+        if any(archive.read(path) != content for path, content in updates.items()):
+            raise ValueError("源码回读不一致")
+    return Revision(result, sorted(updates), ordered)
+
+
+def apply_batch(data: bytes | Snapshot, patches: list[Patch | SourcePatch]) -> Revision:
+    """All offsets in a batch refer to the same immutable base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
+    sources = [p for p in patches if isinstance(p, SourcePatch)]
+    if sources:
+        if len(sources) != len(patches):
+            raise ValueError("源码与正文补丁必须分批")
+        return _source_batch(data, sources)
     before = inspect_book(data)
     ordered = sorted(patches, key=lambda p: (p.chapter, p.paragraph, p.start))
     roots: dict[str, xml._Element] = {}

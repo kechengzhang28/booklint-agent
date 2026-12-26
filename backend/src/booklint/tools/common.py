@@ -2,19 +2,7 @@
 
 from ..epub.container import open_container
 from ..epub.snapshot import version_of
-
-TEXT_EXTENSIONS = (
-    ".xhtml",
-    ".html",
-    ".htm",
-    ".opf",
-    ".ncx",
-    ".xml",
-    ".css",
-    ".svg",
-    ".txt",
-)
-MAX_SOURCE_BYTES = 8 * 1024**2
+from ..epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 
 
 class ToolError(ValueError):

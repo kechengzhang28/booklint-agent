@@ -26,6 +26,13 @@ function editTemplate(version: string) {
 		2,
 	);
 }
+type SourceHit = {
+	path: string;
+	line: number;
+	column: number;
+	match: string;
+	context: string;
+};
 type Hit = {
 	spine_index: number;
 	paragraph: number;
@@ -409,7 +416,7 @@ export function Playground() {
 					) : (
 						<p>
 							{tool?.name === "edit"
-								? "章节与段落从 1 开始，start 从 0 开始。填写原文和替换文本，核对预览后再提交。"
+								? "正文用章节和段落，源码用 path 和 line（从 1 开始）。start 和 column 从 0 开始。两类修改请分批预览和提交。"
 								: tool?.name === "diff"
 									? "默认比较原书与当前版本。指定 base 和 target 可比较历史版本。"
 									: tool?.name === "inspect"
@@ -454,7 +461,9 @@ export function Playground() {
 									change(
 										JSON.stringify(
 											{
-												view: "patch",
+												view: JSON.parse(active.output).changes[0].path
+													? "resource"
+													: "patch",
 												base: JSON.parse(active.output).base,
 												target: JSON.parse(active.output).version,
 											},
@@ -622,23 +631,41 @@ export function Playground() {
 									</details>
 								)}
 								{book &&
-									current?.scope === "content" &&
+									(current?.scope === "content" ||
+										current?.scope === "source") &&
 									tool?.name === "search" &&
-									current.items.map((hit: Hit) => (
+									current.items.map((hit: Hit | SourceHit) => (
 										<div
 											className="revision"
-											key={`${hit.spine_index}-${hit.paragraph}-${hit.start}`}
+											key={
+												"line" in hit
+													? `${hit.path}-${hit.line}-${hit.column}`
+													: `${hit.spine_index}-${hit.paragraph}-${hit.start}`
+											}
 										>
 											<b>
-												阅读序号 {hit.spine_index} · 段落 {hit.paragraph} · 位置{" "}
-												{hit.start}
+												{"line" in hit
+													? `${hit.path} · 行 ${hit.line} · 列 ${hit.column}`
+													: `阅读序号 ${hit.spine_index} · 段落 ${hit.paragraph} · 位置 ${hit.start}`}
 											</b>
 											<p>{hit.context}</p>
 											<Button
 												disabled={busy}
 												onClick={() => {
-													const { spine_index, paragraph, start, original } =
-														hit;
+													const location =
+														"line" in hit
+															? {
+																	path: hit.path,
+																	line: hit.line,
+																	column: hit.column,
+																	original: hit.match,
+																}
+															: {
+																	spine_index: hit.spine_index,
+																	paragraph: hit.paragraph,
+																	start: hit.start,
+																	original: hit.original,
+																};
 													select(
 														tools.data?.findIndex((t) => t.name === "edit") ??
 															0,
@@ -649,11 +676,8 @@ export function Playground() {
 																expected_version: current.version,
 																changes: [
 																	{
-																		spine_index,
-																		paragraph,
-																		start,
-																		original,
-																		replacement: original,
+																		...location,
+																		replacement: location.original,
 																	},
 																],
 															},
