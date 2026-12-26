@@ -30,6 +30,12 @@ uv run python smoke.py
 uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
 ```
 
-常规 pytest 收集不启动 Docker。CI 在常规测试后单独执行此命令。测试自动建立独立的 Compose 项目、随机本地端口和临时卷，通过真实 HTTP 调用应用、PostgreSQL 和 EPUBCheck，结束时清理测试资源。无需配置个人数据库或模型密钥。
+常规 pytest 收集不启动 Docker。CI 在常规测试后单独运行工具链和冷备恢复测试。测试自动建立独立的 Compose 项目、随机本地端口和临时卷，通过真实 HTTP 调用应用、PostgreSQL 和 EPUBCheck，结束时清理测试资源。无需配置个人数据库或模型密钥。
 
 测试根据 expected.json 选择检索词和预期位置，通过 search 和 read 生成补丁，验证预览、重叠拒绝、版本冲突和四种差异视图。下载后逐章比较规范化 XHTML，并检查其余资源保持原样。另有搜索截断、缺失章节与损坏链接阻止导出的用例。此套件验证工具链，不衡量模型自主发现错误的能力。跨租户访问由 test_workspace.py 和 test_postgres.py 覆盖。
+
+## 存储验收
+
+常规测试中的 PostgreSQL 集成用例需要将 `TEST_DATABASE_URL` 指向隔离的测试数据库。使用有建表权限的非超级用户。未配置时，RLS、多进程发布、故障回滚等用例会跳过。
+
+在仓库根目录运行 `uv run --project backend --locked pytest -q backend/tests/storage_e2e.py`，验证停写备份、跨实例还原、历史版本下载与恢复后写入。此测试使用独立的临时 Compose 项目。详见[备份与恢复](docs/getting-started.md#验证备份与恢复)。

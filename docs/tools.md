@@ -1,6 +1,6 @@
 # HTTP 接口与工具
 
-临时阅读、校验与工具执行接口均通过请求体上传 EPUB 二进制文件。工具执行接口通过请求头 `X-Tool-Args` 传入 JSON 参数（非 ASCII 字符由前端自动做 Unicode 转义）。
+临时阅读、校验与工具执行接口均通过请求体上传 EPUB 二进制文件。临时工具接口通过请求头 `X-Tool-Args` 传入 JSON 参数（非 ASCII 字符由前端自动做 Unicode 转义）。已入库的书籍通过 `POST /api/books/{book_id}/tools/{name}` 直接提交 JSON 参数。
 
 ## 基础与阅读页接口
 
@@ -9,7 +9,7 @@
 | `GET` | `/api/health` | 健康检查，返回 `{"service":"booklint-agent","status":"ok"}` |
 | `POST` | `/api/epub/inspect` | 解析 EPUB 并返回版本 SHA-256、元数据与章节纯文本 |
 | `POST` | `/api/epub/validate` | 运行 EPUBCheck，返回前 50 条错误/警告及总数 |
-| `POST` | `/api/epub/revise` | 对单处重复中文逗号（`，`）或句号（`。）`生成修订副本；需通过修订前后两次 EPUBCheck 且无新增警告才允许下载 |
+| `POST` | `/api/epub/revise` | 对单处重复中文逗号（`，`）或句号（`。`）生成修订副本；需通过修订前后两次 EPUBCheck 且无新增警告才允许下载 |
 
 ## 开发者工作台与工具注册表
 
