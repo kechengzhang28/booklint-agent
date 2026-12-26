@@ -425,7 +425,8 @@ export function Playground() {
 								填入缺失的 mimetype
 							</Button>
 							<p>
-								新增文件不会覆盖已有文件。可与源码替换一起预览。正文修改请单独提交。
+								移动请单独提交。可从 list 的全部文件选择来源，填写 destination
+								后预览引用更新。
 							</p>
 						</>
 					) : tool?.name === "read" ? (
@@ -657,6 +658,44 @@ export function Playground() {
 															读正文
 														</Button>
 													)}
+													{book &&
+														last.view === "container" &&
+														!item.path_truncated &&
+														!item.path.endsWith("/") &&
+														item.path !== "mimetype" &&
+														!item.path.startsWith("META-INF/") && (
+															<Button
+																disabled={busy}
+																onClick={() => {
+																	const idx =
+																		tools.data?.findIndex(
+																			(t) => t.name === "edit",
+																		) ?? -1;
+																	if (idx < 0) return;
+																	select(idx);
+																	setPreview(undefined);
+																	show(undefined);
+																	change(
+																		JSON.stringify(
+																			{
+																				expected_version: last.version,
+																				changes: [
+																					{
+																						op: "move",
+																						path: item.path,
+																						destination: "",
+																					},
+																				],
+																			},
+																			null,
+																			2,
+																		),
+																	);
+																}}
+															>
+																移动文件
+															</Button>
+														)}
 													{!item.path_truncated &&
 														item.reason !== "missing_resource" &&
 														(!item.status ||

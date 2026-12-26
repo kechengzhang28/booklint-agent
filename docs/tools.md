@@ -143,6 +143,27 @@
 
 从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。
 
+#### 移动或重命名文件
+
+在书库的「全部文件」结果中选择「移动文件」，填写目标路径后预览。也可以向 edit 传入以下参数。两个路径都从书根目录开始，使用实际文件名，不能预先做 URL 编码。
+
+~~~json
+{
+  "expected_version": "<当前版本>",
+  "changes": [
+    {"op":"move","path":"EPUB/ch1.xhtml","destination":"EPUB/Text/Chapter-1.xhtml"},
+    {"op":"move","path":"EPUB/book.css","destination":"EPUB/Styles/book.css"}
+  ]
+}
+~~~
+
+移动只与移动同批。每个来源都按原版本定位，目标必须空闲，不覆盖、不交换文件。目录、mimetype、META-INF、扩展名变更、带签名或加密声明的书籍不支持移动。名称冲突返回 409，非法路径或不能安全解析的文档返回 422。
+
+- 先解析原链接，再根据文件和目标的新位置计算相对路径。上例中第一章的样式引用变为 `../Styles/book.css`，目录和 OPF 中的第一章链接也会同步更新。查询参数、片段、纯锚点和外链保留。
+- 支持 container.xml 的 full-path、OPF、XHTML、NCX、SMIL、SVG 等 XML 文档中的常用链接属性，以及样式表、style 元素和内联样式中的 CSS url() 与 @import。扫描按扩展名识别 UTF-8 引用文档，单个最多 8 MiB，合计最多 32 MiB。自定义 base 和 srcset 会阻止操作。脚本动态生成的引用不在覆盖范围内。
+- `paths` 列出来源、目标和被修改的引用文件。`reference_count` 是更新数量，`references` 按原文件路径列出前 100 处替换，超出时 `references_truncated` 为 true。被重写的 XML 或 CSS 可能发生引号、空白等序列化变化。
+- 确认后提交相同批次。用 resource 差异核对旧路径 removed、新路径 added 和引用文件 modified，再检查 navigation 与 EPUBCheck。文件名含空格可能引入 PKG-010 警告并阻止导出，可再重命名为不含空格的路径。
+
 #### 新增文件
 
 在工作台选中 edit，点击「填入缺失的 mimetype」生成预览参数。也可以直接把下面的对象放入 changes 数组。
@@ -189,7 +210,7 @@
 
 | view | 内容 |
 | --- | --- |
-| all（默认） | 资源变化和段落变化，保持旧版行为 |
+| all（默认） | 资源变化和段落变化。阅读顺序长度或章节路径不一致时只返回资源变化 |
 | resource | 按路径比较解压后的资源内容 |
 | paragraph | 每个变化段落合并展示，去掉共同前后缀 |
 | patch | 按文本对齐结果拆分同一段内的变化，start 与 target_start 分别对应两个版本的码点偏移 |

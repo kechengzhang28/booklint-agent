@@ -93,6 +93,15 @@ class Snapshot:
             sum(m.size for m in files.values()),
         )
 
+    def moved(self, moves: dict[str, str]):
+        if not moves.keys() <= self.files.keys() or moves.keys() & set(moves.values()):
+            raise ValueError("移动来源或目标冲突")
+        files = {moves.get(path, path): item for path, item in self.files.items()}
+        if len(files) != len(self.files):
+            raise ValueError("禁止覆盖已有文件")
+        pending = {moves.get(path, path): data for path, data in self.pending.items()}
+        return Snapshot(identity(files), files, self.reader, pending, self.size_bytes)
+
     def pack(self) -> bytes:
         output = BytesIO()
         with self.open() as source, ZipFile(output, "w") as dest:

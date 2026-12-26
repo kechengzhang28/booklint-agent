@@ -10,6 +10,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
 from ..epub.container import open_container
+from ..epub.relocate import MAX_PREVIEW, MovePatch
 from ..epub.snapshot import Snapshot
 from ..patch import (
     MAX_BATCH,
@@ -68,17 +69,28 @@ class CreateFile(BaseModel):
     content: str = Field(min_length=1, max_length=MAX_CREATE_CHARS)
 
 
+class MoveFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    op: Literal["move"]
+    path: str = Field(min_length=1, max_length=512)
+    destination: str = Field(min_length=1, max_length=512)
+
+
 class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: Version
-    changes: list[Edit | SourceEdit | CreateFile] = Field(
+    changes: list[Edit | SourceEdit | CreateFile | MoveFile] = Field(
         min_length=1, max_length=MAX_BATCH
     )
 
     def patches(self):
         result = []
         for edit in self.changes:
-            if isinstance(edit, CreateFile):
+            if isinstance(edit, MoveFile):
+                result.append(
+                    MovePatch(self.expected_version, edit.path, edit.destination)
+                )
+            elif isinstance(edit, CreateFile):
                 result.append(
                     CreatePatch(self.expected_version, edit.path, edit.content)
                 )
@@ -98,6 +110,8 @@ class Batch(BaseModel):
 
 
 def _describe(patch):
+    if isinstance(patch, MovePatch):
+        return dict(op="move", **asdict(patch))
     if isinstance(patch, CreatePatch):
         return dict(op="create", **asdict(patch))
     if isinstance(patch, SourcePatch):
@@ -105,8 +119,20 @@ def _describe(patch):
     return dict(asdict(patch), spine_index=patch.chapter)
 
 
+def _preview(result):
+    response = dict(paths=result.paths, changes=[_describe(p) for p in result.changes])
+    if result.references is not None:
+        refs = result.references
+        response.update(
+            reference_count=len(refs),
+            references_truncated=len(refs) > MAX_PREVIEW,
+            references=[asdict(r) for r in refs[:MAX_PREVIEW]],
+        )
+    return response
+
+
 def edit(book: BookContext, args: Batch, *, approved: bool = False):
-    """预览基于同一版本的正文、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
+    """预览基于同一版本的正文、移动并更新引用（op=move、path、destination）、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
     if approved:
         saved, result = book.space.commit_batch(
             book.tenant, book.book_id, args.expected_version, args.patches()
@@ -114,8 +140,7 @@ def edit(book: BookContext, args: Batch, *, approved: bool = False):
         return dict(
             base=saved.previous_version,
             version=saved.version_record.version,
-            paths=result.paths,
-            changes=[_describe(p) for p in result.changes],
+            **_preview(result),
         )
     current = book.load()
     if current.version != args.expected_version:
@@ -123,8 +148,7 @@ def edit(book: BookContext, args: Batch, *, approved: bool = False):
     result = apply_batch(current.data, args.patches())
     return dict(
         base=current.version,
-        paths=result.paths,
-        changes=[_describe(p) for p in result.changes],
+        **_preview(result),
     )
 
 
@@ -223,6 +247,11 @@ def _differences(left: bytes, right: bytes, view: str):
             return
         raise ToolError("版本缺少阅读顺序，请使用 resource 视图")
     first, second = first["chapters"], second["chapters"]
+    if view == "all" and (
+        len(first) != len(second)
+        or any(x["path"] != y["path"] for x, y in zip(first, second, strict=True))
+    ):
+        return
     if len(first) != len(second):
         raise ToolError("阅读顺序长度不同，请使用 resource 视图")
     for chapter, (a, c) in enumerate(zip(first, second, strict=True), 1):

@@ -1,5 +1,6 @@
 """Apply pre-approved patches to an in-memory copy. No filesystem writes."""
 
+import posixpath
 import re
 from dataclasses import dataclass
 from io import BytesIO
@@ -11,6 +12,8 @@ from lxml import etree as xml
 
 from .epub import inspect_book, open_epub, paragraphs, parse
 from .epub.container import MAX_TOTAL_XML_BYTES, MIME, open_container
+from .epub.inspector import StructureError
+from .epub.relocate import MovePatch, Reference, Relocation
 from .epub.snapshot import Snapshot, version_of
 from .epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 
@@ -42,7 +45,7 @@ class CreatePatch:
     content: str
 
 
-type Change = Patch | SourcePatch | CreatePatch
+type Change = Patch | SourcePatch | CreatePatch | MovePatch
 MAX_CREATE_CHARS = 65536
 
 
@@ -153,6 +156,7 @@ class Revision:
     data: bytes | Snapshot
     paths: list[str]
     changes: list[Change]
+    references: list[Reference] | None = None
 
 
 def _edit(
@@ -249,35 +253,36 @@ def _key(path: str):
     return normalize("NFC", path).casefold()
 
 
+def _reserve(existing, path):
+    parts = path.split("/")
+    if (
+        not 1 <= len(path) <= 512
+        or any(part in {"", ".", ".."} or part.endswith((" ", ".")) for part in parts)
+        or re.search(r'[\x00-\x1f\x7f\\:*?"<>|#%]', path)
+        or (_key(parts[0]) == "meta-inf" and path != "META-INF/container.xml")
+    ):
+        raise ValueError("不支持的新增文件路径")
+    key = _key(path)
+    if (
+        key in existing
+        or any(name.startswith(key + "/") for name in existing)
+        or any("/".join(key.split("/")[:i]) in existing for i in range(1, len(parts)))
+    ):
+        raise PatchConflictError("新增路径与已有文件或目录冲突")
+    existing.add(key)
+
+
 def _create_files(names: set[str], patches: list[CreatePatch]):
     existing = {_key(name) for name in names}
     additions = {}
     for patch in patches:
         path = patch.path
-        parts = path.split("/")
-        if (
-            not 1 <= len(path) <= 512
-            or any(
-                part in {"", ".", ".."} or part.endswith((" ", ".")) for part in parts
-            )
-            or re.search(r'[\x00-\x1f\x7f\\:*?"<>|#%]', path)
-            or (path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS))
-            or (_key(parts[0]) == "meta-inf" and path != "META-INF/container.xml")
-        ):
-            raise ValueError("不支持的新增文件路径")
-        key = _key(path)
-        if (
-            key in existing
-            or any(name.startswith(key + "/") for name in existing)
-            or any(
-                "/".join(key.split("/")[:i]) in existing for i in range(1, len(parts))
-            )
-        ):
-            raise PatchConflictError("新增路径与已有文件或目录冲突")
+        if path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS):
+            raise ValueError("仅允许新增文本资源")
+        _reserve(existing, path)
         if not 1 <= len(patch.content) <= MAX_CREATE_CHARS or "\0" in patch.content:
             raise ValueError("新增文件内容无效")
         additions[path] = patch.content.encode("utf-8")
-        existing.add(key)
     return additions
 
 
@@ -339,15 +344,86 @@ def _source_batch(data, changes: list[SourcePatch | CreatePatch]) -> Revision:
     return Revision(result, sorted(contents), ordered)
 
 
+def _plan_moves(names, patches, version):
+    if {"META-INF/signatures.xml", "META-INF/encryption.xml"} & names:
+        raise ValueError("不修改签名或加密书籍")
+    existing = {_key(name) for name in names}
+    moves = {}
+    for p in patches:
+        if p.version != version or p.path not in names or p.path.endswith("/"):
+            raise ValueError("移动来源或版本无效")
+        if p.path in moves:
+            raise PatchConflictError("重复移动同一文件")
+        if any(
+            _key(path.split("/")[0]) in {"meta-inf", "mimetype"}
+            for path in (p.path, p.destination)
+        ):
+            raise ValueError("不允许移动保留文件")
+        if (
+            posixpath.splitext(p.path)[1].lower()
+            != posixpath.splitext(p.destination)[1].lower()
+        ):
+            raise ValueError("不允许修改扩展名")
+        _reserve(existing, p.destination)
+        moves[p.path] = p.destination
+    return Relocation(moves)
+
+
+def _move_batch(data, patches):
+    before = inspect_book(data)
+    with open_epub(data) as src:
+        plan = _plan_moves(set(src.namelist()), patches, version_of(data))
+        try:
+            updates = plan.scan(src)
+        except (ValueError, OverflowError) as exc:
+            raise StructureError(
+                "无法安全更新引用，请检查 XML、CSS、路径和引用基准"
+            ) from exc
+        if isinstance(data, Snapshot):
+            result = data.revised(updates).moved(plan.moves)
+        else:
+            output = BytesIO()
+            with ZipFile(output, "w") as dest:
+                dest.comment = src.comment
+                for info in src.infolist():
+                    name = info.filename
+                    contents = updates[name] if name in updates else src.read(info)
+                    dest.writestr(
+                        plan.moves.get(name, name),
+                        contents,
+                        compress_type=info.compress_type,
+                    )
+            result = output.getvalue()
+    after = inspect_book(result)
+    for a, c in zip(before["chapters"], after["chapters"], strict=True):
+        if (
+            plan.moves.get(a["path"], a["path"]) != c["path"]
+            or a["paragraphs"] != c["paragraphs"]
+            or a.get("reason") != c.get("reason")
+        ):
+            raise ValueError("移动改变了阅读顺序或正文")
+    paths = sorted(set(updates) | plan.moves.keys() | set(plan.moves.values()))
+    return Revision(result, paths, patches, plan.references)
+
+
 def apply_batch(data: bytes | Snapshot, patches: list[Change]) -> Revision:
     """All offsets in a batch refer to the same immutable base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
+    moves = [p for p in patches if isinstance(p, MovePatch)]
+    if moves:
+        if len(moves) != len(patches):
+            raise ValueError("移动操作需单独提交")
+        return _move_batch(data, moves)
     sources = [p for p in patches if isinstance(p, (SourcePatch, CreatePatch))]
     if sources:
         if len(sources) != len(patches):
             raise ValueError("源码与正文补丁必须分批")
         return _source_batch(data, sources)
+    return _paragraph_batch(data, patches)
+
+
+def _paragraph_batch(data, patches):
     before = inspect_book(data)
     ordered = sorted(patches, key=lambda p: (p.chapter, p.paragraph, p.start))
     roots: dict[str, xml._Element] = {}
