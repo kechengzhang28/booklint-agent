@@ -287,3 +287,30 @@ def test_container_diagnostics(api):
     assert tool(url, "read", path="EPUB/book.opf")["items"]
     assert tool(url, "check")["status"] == "issues_found"
     assert request(url + "/download") == buf.getvalue()
+
+    hit = tool(url, "search", query="lost.opf", scope="source")["items"][0]
+    change = {key: hit[key] for key in ("path", "line", "column", "match")}
+    batch = dict(
+        expected_version=book["current_version"],
+        changes=[change | {"replacement": "book.opf"}],
+    )
+    assert tool(url, "edit", **batch)["paths"] == ["META-INF/container.xml"]
+    assert request(url + "/download") == buf.getvalue()
+    saved = request(url + "/patches", batch)
+    request(url + "/patches", batch, status=409)
+    assert tool(url, "diff")["items"] == [
+        dict(kind="resource", path=hit["path"], status="modified")
+    ]
+    assert tool(url, "inspect")["opf"] == "EPUB/book.opf"
+    assert tool(url, "check")["summary"]["total"] == 0
+    with (
+        ZipFile(BytesIO(request(url + "/download"))) as fixed,
+        ZipFile(CASE / "input.epub") as reference,
+    ):
+        assert {p: fixed.read(p) for p in fixed.namelist()} == {
+            p: reference.read(p) for p in reference.namelist()
+        }
+    assert (
+        request(url + "/download?version=" + book["original_version"]) == buf.getvalue()
+    )
+    assert saved["version"] != book["original_version"]

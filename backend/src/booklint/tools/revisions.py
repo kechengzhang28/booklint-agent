@@ -8,9 +8,10 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-from ..epub import inspect_book, open_epub
+from ..epub import inspect_book
+from ..epub.container import open_container
 from ..epub.snapshot import Snapshot
-from ..patch import MAX_BATCH, Patch, apply_batch
+from ..patch import MAX_BATCH, Patch, SourcePatch, apply_batch
 from ..storage import VersionConflictError
 from ..workspace import BookWorkspace
 from .common import ToolError
@@ -29,13 +30,8 @@ class BookContext:
 Version = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 
-class Edit(BaseModel):
+class Replacement(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    spine_index: int = Field(
-        ge=1, validation_alias=AliasChoices("spine_index", "chapter")
-    )
-    paragraph: int = Field(ge=1)
-    start: int = Field(ge=0)
     original: str = Field(
         min_length=1,
         max_length=4096,
@@ -44,14 +40,30 @@ class Edit(BaseModel):
     replacement: str = Field(max_length=4096)
 
 
+class SourceEdit(Replacement):
+    path: str = Field(min_length=1, max_length=512)
+    line: int = Field(ge=1)
+    column: int = Field(ge=0)
+
+
+class Edit(Replacement):
+    spine_index: int = Field(
+        ge=1, validation_alias=AliasChoices("spine_index", "chapter")
+    )
+    paragraph: int = Field(ge=1)
+    start: int = Field(ge=0)
+
+
 class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: Version
-    changes: list[Edit] = Field(min_length=1, max_length=MAX_BATCH)
+    changes: list[Edit | SourceEdit] = Field(min_length=1, max_length=MAX_BATCH)
 
     def patches(self):
         return [
-            Patch(
+            SourcePatch(version=self.expected_version, **edit.model_dump())
+            if isinstance(edit, SourceEdit)
+            else Patch(
                 version=self.expected_version,
                 chapter=edit.spine_index,
                 **edit.model_dump(exclude={"spine_index"}),
@@ -60,8 +72,14 @@ class Batch(BaseModel):
         ]
 
 
+def _describe(patch):
+    if isinstance(patch, SourcePatch):
+        return asdict(patch)
+    return dict(asdict(patch), spine_index=patch.chapter)
+
+
 def edit(book: BookContext, args: Batch, *, approved: bool = False):
-    """预览基于同一版本的正文修改。确认写入由调用方单独授权。"""
+    """预览基于同一版本的正文或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
     if approved:
         saved, result = book.space.commit_batch(
             book.tenant, book.book_id, args.expected_version, args.patches()
@@ -70,7 +88,7 @@ def edit(book: BookContext, args: Batch, *, approved: bool = False):
             base=saved.previous_version,
             version=saved.version_record.version,
             paths=result.paths,
-            changes=[dict(asdict(p), spine_index=p.chapter) for p in result.changes],
+            changes=[_describe(p) for p in result.changes],
         )
     current = book.load()
     if current.version != args.expected_version:
@@ -79,7 +97,7 @@ def edit(book: BookContext, args: Batch, *, approved: bool = False):
     return dict(
         base=current.version,
         paths=result.paths,
-        changes=[dict(asdict(p), spine_index=p.chapter) for p in result.changes],
+        changes=[_describe(p) for p in result.changes],
     )
 
 
@@ -95,7 +113,7 @@ class DiffArgs(BaseModel):
 def _resources(data: bytes):
     if isinstance(data, Snapshot):
         return {name: bytes.fromhex(item.digest) for name, item in data.files.items()}
-    with open_epub(data) as archive:
+    with open_container(data) as archive:
         return {
             name: sha256(archive.read(name)).digest() for name in archive.namelist()
         }
@@ -171,8 +189,15 @@ def _differences(left: bytes, right: bytes, view: str):
         yield from _resource_changes(left, right)
     if view == "resource":
         return
-    first = inspect_book(left)["chapters"]
-    second = inspect_book(right)["chapters"]
+    first = inspect_book(left, tolerant=True)
+    second = inspect_book(right, tolerant=True)
+    if any(report.get("status") == "container_only" for report in (first, second)):
+        if view == "all":
+            return
+        raise ToolError("版本缺少阅读顺序，请使用 resource 视图")
+    first, second = first["chapters"], second["chapters"]
+    if len(first) != len(second):
+        raise ToolError("阅读顺序长度不同，请使用 resource 视图")
     for chapter, (a, c) in enumerate(zip(first, second, strict=True), 1):
         if a.get("warning") or c.get("warning") or a["path"] != c["path"]:
             raise ToolError("章节不完整或阅读顺序不同，无法可靠比较正文")

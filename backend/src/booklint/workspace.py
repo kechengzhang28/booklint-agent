@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from .epub import inspect_book
 from .epub.snapshot import Snapshot, encode
-from .patch import Patch, Revision, apply_batch
+from .patch import Patch, Revision, SourcePatch, apply_batch
 from .storage import (
     BookNotFoundError,
     BookRecord,
@@ -134,7 +134,11 @@ class BookWorkspace:
         return self.commit_batch(tenant_id, book_id, expected_version, [patch])[0]
 
     def commit_batch(
-        self, tenant_id: str, book_id: str, expected_version: str, patches: list[Patch]
+        self,
+        tenant_id: str,
+        book_id: str,
+        expected_version: str,
+        patches: list[Patch | SourcePatch],
     ) -> tuple[CommittedVersion, Revision]:
         current = self.load_book(tenant_id, book_id)
         if current.version != expected_version or any(

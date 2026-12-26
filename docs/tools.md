@@ -130,7 +130,25 @@
 
 ### edit
 
-从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。工具当前只替换正文，不改链接目标或任意源码。
+从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。
+
+#### 源码替换
+
+从 `search(scope="source")` 取命中的 `path`、`line`、`column`、`match`，补充 `replacement`。行号从 1 开始，列号从 0 开始，按 Unicode 码点计数。以下示例假设原行是 `EPUB/lost.opf`，实际列号以搜索结果为准。
+
+```json
+{
+  "expected_version": "<搜索返回的版本>",
+  "changes": [
+    {"path":"META-INF/container.xml","line":1,"column":5,"match":"lost.opf","replacement":"book.opf"}
+  ]
+}
+```
+
+- 仅支持已有 UTF-8 文本文件的单行精确替换。保留原有 BOM 和换行符。单文件最多 8 MiB，一批涉及的原文件合计最多 32 MiB。已有 mimetype 只能修正为标准值。
+- 同批可跨文件，所有坐标均对应同一基线。不能混用正文和源码补丁。范围重叠、原文不符、签名或加密声明都会阻止整批写入。
+- 修改后的 XML 必须能解析，包结构须恢复到可解析状态。原来可解析的书不能引入新的章节读取异常。CSS 语义和导航目标还需另行核对。
+- 工作台预览后确认提交。用 `diff(view="resource")` 核对文件范围，重新读取目标源码并运行 `check`。任一版本仅能读取容器时，默认 diff 只列文件变化。
 
 ### diff
 
