@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import subprocess
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -20,14 +21,14 @@ ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases" / "001-lighthouse"
 
 
-@pytest.fixture(scope="module")
-def api(tmp_path_factory):
+@contextmanager
+def isolated_stack(tmp_path_factory):
     # Never inherit the developer's project, credentials, host port or data volumes.
     env_file = tmp_path_factory.mktemp("compose") / "empty.env"
     env_file.touch()
     project = "booklint-e2e-" + uuid4().hex[:12]
 
-    def compose(*args, capture=False):
+    def compose(*args, capture=False, binary=False, payload=None):
         return subprocess.run(
             [
                 "docker",
@@ -43,7 +44,8 @@ def api(tmp_path_factory):
             cwd=ROOT,
             env=env,
             check=True,
-            text=True,
+            text=not binary,
+            input=payload,
             capture_output=capture,
             timeout=600,
         ).stdout
@@ -54,12 +56,22 @@ def api(tmp_path_factory):
         "POSTGRES_PASSWORD": secrets.token_hex(24),
     }
     try:
-        compose("up", "--build", "-d", "--wait", "--wait-timeout", "120")
-        address = compose("port", "app", "8000", capture=True).strip()
-        assert address.startswith("127.0.0.1:")
-        yield f"http://{address}/api/books"
+        yield compose
     finally:
         compose("down", "--volumes", "--rmi", "local")
+
+
+def start_stack(compose):
+    compose("up", "--build", "-d", "--wait", "--wait-timeout", "120")
+    address = compose("port", "app", "8000", capture=True).strip()
+    assert address.startswith("127.0.0.1:")
+    return f"http://{address}/api/books"
+
+
+@pytest.fixture(scope="module")
+def api(tmp_path_factory):
+    with isolated_stack(tmp_path_factory) as compose:
+        yield start_stack(compose)
 
 
 def request(url, body=None, *, status=200, book_version=None):
