@@ -287,3 +287,15 @@ def test_create_mimetype_raw_archive():
     with ZipFile(BytesIO(result.data)) as z:
         assert z.namelist()[0] == "mimetype"
         assert z.read("mimetype") == b"application/epub+zip"
+
+
+def test_move_rejected_batch_keeps_original(client):
+    data = sample()
+    url, version = import_sample(client, data)
+    first = dict(op="move", path="O/style.css", destination="Styles/main.css")
+    second = dict(op="move", path="O/b.xhtml", destination="O/a 1.xhtml")
+    batch = dict(expected_version=version, changes=[first, second])
+    for route in ("/tools/edit", "/patches"):
+        assert client.post(url + route, json=batch).status_code == 409
+    assert len(client.get(url + "/versions").json()) == 1
+    assert client.get(url + "/download").content == data

@@ -475,3 +475,63 @@ def test_repair_css(api):
             n: reference.read(n) for n in reference.namelist()
         }
     assert request(url + "/download?version=" + base) == damaged
+
+
+def test_move_chapter_and_stylesheet(api):
+    original = (CASE / "input.epub").read_bytes()
+    book = request(api, original)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    chapter = "EPUB/Text/Chapter 1.xhtml"
+    css = "EPUB/Styles/book.css"
+    batch = dict(
+        expected_version=base,
+        changes=[
+            dict(op="move", path="EPUB/ch1.xhtml", destination=chapter),
+            dict(op="move", path="EPUB/book.css", destination=css),
+        ],
+    )
+    preview = tool(url, "edit", **batch)
+    assert any(
+        r["path"] == "EPUB/ch1.xhtml" and r["replacement"] == "../Styles/book.css"
+        for r in preview["references"]
+    )
+    assert request(url + "/download") == original
+    saved = request(url + "/patches", batch)
+    assert saved["references"] == preview["references"]
+    request(url + "/patches", batch, status=409)
+    assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
+    changes = {i["path"]: i["status"] for i in tool(url, "diff")["items"]}
+    assert changes[chapter] == "added" and changes["EPUB/ch1.xhtml"] == "removed"
+    assert any(
+        r["replacement"] == "Text/Chapter%201.xhtml" for r in saved["references"]
+    )
+    assert any(issue["code"] == "PKG-010" for issue in tool(url, "check")["items"])
+    request(url + "/download", status=422)
+    target = "EPUB/Text/Chapter-1.xhtml"
+    rename = dict(
+        expected_version=saved["version"],
+        changes=[dict(op="move", path=chapter, destination=target)],
+    )
+    assert tool(url, "edit", **rename)["reference_count"] >= 2
+    saved = request(url + "/patches", rename)
+    chapter = target
+    assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
+    report = tool(url, "check")
+    assert report["summary"]["total"] == 0, report["items"]
+    with (
+        ZipFile(
+            BytesIO(request(url + "/download", book_version=saved["version"]))
+        ) as moved,
+        ZipFile(BytesIO(original)) as src,
+    ):
+        assert moved.read(css) == src.read("EPUB/book.css")
+        assert b"../Styles/book.css" in moved.read(chapter)
+        for path in ["EPUB/nav.xhtml", "EPUB/book.opf"]:
+            assert b"Text/Chapter-1.xhtml" in moved.read(path)
+        assert (
+            "EPUB/ch1.xhtml" not in moved.namelist()
+            and "EPUB/book.css" not in moved.namelist()
+        )
+    request(url + "/restore", dict(expected_version=saved["version"], version=base))
+    assert request(url + "/download") == original
