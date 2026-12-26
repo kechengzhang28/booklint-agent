@@ -19,7 +19,7 @@ export default defineConfig({
         text: "文档",
         items: [
           { text: "部署与开发启动", link: "/getting-started" },
-          { text: "HTTP 接口与只读工具", link: "/tools" },
+          { text: "HTTP 接口与工具", link: "/tools" },
           { text: "后端与项目架构", link: "/architecture" },
         ],
       },

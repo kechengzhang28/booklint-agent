@@ -36,7 +36,7 @@
 
 ### 2. `list`
 
-分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）、导航目标（`navigation`）、未读取条目（`exceptions`）或容器文件（`container`），不返回正文。
+分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）、导航目标（`navigation`）、导航异常（`navigation_issues`）、未读取条目（`exceptions`）或容器文件（`container`），不返回正文。
 
 ```json
 { "view": "spine", "offset": 0, "limit": 20 }
@@ -102,7 +102,9 @@
 | 状态码 | 含义 |
 | --- | --- |
 | `404` | 调用了未注册的工具名 |
+| `409` | 书库版本过期、修改区间重叠或删除存在保留引用冲突 |
 | `413` | 上传文件超过 `64 MiB` |
+| `415` | `POST /api/books` 未使用 `application/epub+zip` 或 `application/octet-stream` |
 | `422` | 参数不符合 JSON Schema、EPUB 无法解析或安全修改校验失败 |
 | `429` | 已有 EPUBCheck 校验任务正在执行（单并发保护） |
 | `503` | 未配置 `EPUBCHECK_JAR`、Java 调用失败或校验超时（60 秒） |

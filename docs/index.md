@@ -16,8 +16,8 @@ hero:
 features:
   - title: 安全读取内核
     details: 严格限制文件大小、解压总量与 XML 实体解析，避免执行或渲染不可信标记。
-  - title: 只读诊断工具
-    details: 内置 inspect、list、read、search、check 工具注册表与 /dev 交互工作台。
+  - title: 诊断与受控编辑工具
+    details: 内置 inspect、list、read、search、check、edit、diff 七项工作台工具，以及面向模型的只读与预览工具适配层。
   - title: 版本化工作副本
     details: 按租户隔离的文件级对象存储与 PostgreSQL 版本清单（RLS + 乐观锁）。
 ---
