@@ -204,3 +204,86 @@ def test_reject_broken_spine_reference(client):
     assert client.post(url + "/preview", json=batch).status_code == 422
     assert client.post(url + "/patches", json=batch).status_code == 422
     assert len(client.get(url + "/versions").json()) == 1
+
+
+def create(path, content="body {}"):
+    return dict(op="create", path=path, content=content)
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("../bad.css", 422),
+        ("C:/bad.css", 422),
+        ("a\\b.css", 422),
+        ("a//b.css", 422),
+        ("x.bin", 422),
+        ("META-INF/encryption.xml", 422),
+        ("bad.xml", 422),
+        ("O/style.css", 409),
+        ("o/STYLE.css", 409),
+        ("O/style.css/child.css", 409),
+        ("mimetype", 409),
+        ("new.css", 409),
+    ],
+)
+def test_create_is_atomic(client, path, status):
+    data = sample()
+    url, version = import_sample(client, data)
+    batch = dict(expected_version=version, changes=[create("new.css"), create(path)])
+    for route in ("/preview", "/patches"):
+        assert client.post(url + route, json=batch).status_code == status
+    assert len(client.get(url + "/versions").json()) == 1
+    assert client.get(url + "/download").content == data
+
+
+def test_create_and_repair(client):
+    data = rewrite({"mimetype": None, "META-INF/container.xml": None})
+    url, version = import_sample(client, data)
+    batch = dict(
+        expected_version=version,
+        changes=[
+            create("mimetype", "application/epub+zip"),
+            create(
+                "META-INF/container.xml",
+                '<container><rootfile full-path="O/book.opf"/></container>',
+            ),
+            create("O/new.xhtml", "<html><body><p>新章</p></body></html>"),
+        ],
+    )
+    hit = client.post(
+        url + "/tools/search",
+        json=dict(scope="source", query="b.xhtml", path="O/book.opf"),
+    ).json()["result"]["items"][0]
+    batch["changes"].append(
+        {k: hit[k] for k in ("path", "line", "column", "match")}
+        | dict(replacement="new.xhtml")
+    )
+    preview = client.post(url + "/preview", json=batch).json()
+    assert preview["paths"] == [
+        "META-INF/container.xml",
+        "O/book.opf",
+        "O/new.xhtml",
+        "mimetype",
+    ]
+    assert client.get(url + "/download").content == data
+    saved = client.post(url + "/patches", json=batch).json()
+    assert saved["changes"] == preview["changes"]
+    assert client.get(url).json()["chapters"][1]["paragraphs"] == ["新章"]
+    assert client.post(url + "/patches", json=batch).status_code == 409
+
+
+def test_create_mimetype_raw_archive():
+    from booklint.epub.snapshot import version_of
+    from booklint.patch import CreatePatch, apply_batch
+
+    data = rewrite({"mimetype": None})
+    for value in ["wrong", "application/epub+zip\n"]:
+        with pytest.raises(ValueError):
+            apply_batch(data, [CreatePatch(version_of(data), "mimetype", value)])
+    result = apply_batch(
+        data, [CreatePatch(version_of(data), "mimetype", "application/epub+zip")]
+    )
+    with ZipFile(BytesIO(result.data)) as z:
+        assert z.namelist()[0] == "mimetype"
+        assert z.read("mimetype") == b"application/epub+zip"

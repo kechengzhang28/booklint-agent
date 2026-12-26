@@ -17,6 +17,7 @@ booklint-agent/
 │   │   │   ├── snapshot.py     # 文件清单、预览和按需打包
 │   │   │   ├── container.py     # 大小/条目限制、open_epub、resolve、parse
 │   │   │   ├── xhtml.py         # 块边界与内联文本 Run 提取
+│   │   │   ├── navigation.py    # XHTML 导航与 NCX 目标验证
 │   │   │   └── inspector.py     # manifest、资源统计与 spine 解析
 │   │   ├── tools/               # 工具注册表
 │   │   │   ├── __init__.py      # TOOLS 注册表与 run_tool
@@ -62,4 +63,4 @@ booklint-agent/
 
 工具直接读取快照。修改预览只在内存中叠加变更，回读通过后提交只写入变化对象。数据库事务同时登记新清单并按预期版本推进指针。原书校验使用原始 ZIP，工作版本执行 check 或下载时才打包。资源差异比较直接使用清单中的摘要。
 
-书库先校验 ZIP 安全性，并要求至少有正确的 mimetype、META-INF/container.xml 或 .opf 文件之一。包结构解析失败时允许以 container_only 状态保存原书，按路径诊断。独立检查接口 /api/epub/inspect 继续严格解析。源码补丁按路径和行列定位，复用正文补丁的版本检查、预览和提交入口。修改后回读文件并解析包结构。新增、删除、重命名文件、对象压实和无引用对象回收是后续工作。
+书库先校验 ZIP 安全性，并要求至少有正确的 mimetype、META-INF/container.xml 或 .opf 文件之一。包结构解析失败时允许以 container_only 状态保存原书，按路径诊断。独立检查接口 /api/epub/inspect 继续严格解析。源码补丁按路径和行列定位，复用正文补丁的版本检查、预览和提交入口。修改后回读文件并解析包结构。新增文本文件通过 create 显式声明，在内存清单中与源码替换合并验证，确认后才持久化。删除、重命名文件、对象压实和无引用对象回收是后续工作。

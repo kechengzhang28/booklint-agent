@@ -36,7 +36,7 @@
 
 ### 2. `list`
 
-分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）、未读取条目（`exceptions`）或容器文件（`container`），不返回正文。
+分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）、导航目标（`navigation`）、未读取条目（`exceptions`）或容器文件（`container`），不返回正文。
 
 ```json
 { "view": "spine", "offset": 0, "limit": 20 }
@@ -45,6 +45,17 @@
 - `offset` 从 `0` 开始；`limit` 默认 `20`，最大 `50`；`next_offset` 为 `null` 表示末页。
 - `spine_index` 始终从 `1` 开始，筛选异常后不重排。
 - `resources` 视图仅核对书内文件是否存在，不抓取外链，不能替代 EPUBCheck。
+
+#### 导航目标
+
+工作台选择「导航目标」，或调用 `list` 并传入 `{"view":"navigation","offset":0,"limit":20}`。选择「导航异常」（`navigation_issues`）可排除已验证目标和外链，total 和分页只统计剩余条目。summary 统计所有页的状态，items 按 OPF 清单与文档顺序分页。检查 EPUB 3 导航文档中 nav 内的链接和 EPUB 2 NCX 中的 content 引用。
+
+- path 和 line 定位导航源码，href 是链接值。target 与 fragment 分别是解析后的书内路径和锚点。路径或链接截断时先用 read 回看源码。
+- present 表示文件存在且指定的 id 或 xml:id 唯一。missing_file、missing_anchor 和 duplicate_anchor 分别表示文件不存在、锚点不存在或锚点重复。
+- external 仅标记外链，不会联网。unsupported_base 表示无法按普通相对路径判断。unreadable_target 表示无法解析目标以检查锚点。
+- 未声明导航、导航文件缺失或无法解析时会返回诊断条目。检查沿用 XML 大小限制，最多返回 10,000 条记录，超限会报错。
+
+通过 search 的 source 范围定位原文，用 edit 预览并提交后再次检查导航。此视图不判断目录文字是否与章节对应，也不代替导出前的 EPUBCheck。
 
 ### 3. `read`
 
@@ -132,6 +143,18 @@
 
 从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。
 
+#### 新增文件
+
+在工作台选中 edit，点击「填入缺失的 mimetype」生成预览参数。也可以直接把下面的对象放入 changes 数组。
+
+~~~json
+{"op":"create","path":"mimetype","content":"application/epub+zip"}
+~~~
+
+新增文件只写入新工作版本。mimetype 必须使用上述精确内容，导出时位于首位且不压缩。META-INF 下仅允许补回 container.xml。其他文件限支持的 UTF-8 文本类型，每个文件内容为 1 至 65,536 个 Unicode 码点。XML 类文件须能解析。
+
+创建可与已有文件的源码替换同批提交，例如补回 XHTML 并修改 OPF 引用。请自行核对清单和导航引用。路径已存在、大小写或规范化后冲突时返回 409。禁止覆盖、越界路径和签名或加密书籍。任一操作失败都不会发布新版本。提交后用 resource 差异视图核对 added 项，再运行 check。
+
 #### 源码替换
 
 从 `search(scope="source")` 取命中的 `path`、`line`、`column`、`match`，补充 `replacement`。行号从 1 开始，列号从 0 开始，按 Unicode 码点计数。以下示例假设原行是 `EPUB/lost.opf`，实际列号以搜索结果为准。
@@ -147,7 +170,7 @@
 
 - 仅支持已有 UTF-8 文本文件的单行精确替换。保留原有 BOM 和换行符。单文件最多 8 MiB，一批涉及的原文件合计最多 32 MiB。已有 mimetype 只能修正为标准值。
 - 同批可跨文件，所有坐标均对应同一基线。不能混用正文和源码补丁。范围重叠、原文不符、签名或加密声明都会阻止整批写入。
-- 修改后的 XML 必须能解析，包结构须恢复到可解析状态。原来可解析的书不能引入新的章节读取异常。CSS 语义和导航目标还需另行核对。
+- 修改后的 XML 必须能解析，包结构须恢复到可解析状态。原来可解析的书不能引入新的章节读取异常。导航目标可用 `list` 的 `navigation` 视图复核，CSS 语义仍需另行核对。
 - 工作台预览后确认提交。用 `diff(view="resource")` 核对文件范围，重新读取目标源码并运行 `check`。任一版本仅能读取容器时，默认 diff 只列文件变化。
 
 ### diff

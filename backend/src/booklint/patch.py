@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass
 from io import BytesIO
 from itertools import groupby
-from zipfile import ZIP_STORED, ZipFile
+from unicodedata import normalize
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
@@ -32,6 +33,17 @@ class SourcePatch:
     column: int
     original: str
     replacement: str
+
+
+@dataclass(frozen=True)
+class CreatePatch:
+    version: str
+    path: str
+    content: str
+
+
+type Change = Patch | SourcePatch | CreatePatch
+MAX_CREATE_CHARS = 65536
 
 
 @dataclass(frozen=True)
@@ -93,7 +105,7 @@ def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
         dest.comment = src.comment
         dest.writestr(
             "mimetype",
-            updates.get("mimetype", src.read("mimetype")),
+            updates["mimetype"] if "mimetype" in updates else src.read("mimetype"),
             compress_type=ZIP_STORED,
         )
         for info in src.infolist():
@@ -104,6 +116,9 @@ def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
                     else src.read(info)
                 )
                 dest.writestr(info, content)
+        for path, content in updates.items():
+            if path != "mimetype" and path not in src.NameToInfo:
+                dest.writestr(path, content, compress_type=ZIP_DEFLATED)
     return output.getvalue()
 
 
@@ -137,7 +152,7 @@ class PatchConflictError(ValueError):
 class Revision:
     data: bytes | Snapshot
     paths: list[str]
-    changes: list[Patch | SourcePatch]
+    changes: list[Change]
 
 
 def _edit(
@@ -230,8 +245,62 @@ def _verify_readability(data, result):
         raise ValueError("修改引入了无法读取的章节")
 
 
-def _source_batch(data, patches: list[SourcePatch]) -> Revision:
-    ordered = sorted(patches, key=lambda p: (p.path, p.line, p.column))
+def _key(path: str):
+    return normalize("NFC", path).casefold()
+
+
+def _create_files(names: set[str], patches: list[CreatePatch]):
+    existing = {_key(name) for name in names}
+    additions = {}
+    for patch in patches:
+        path = patch.path
+        parts = path.split("/")
+        if (
+            not 1 <= len(path) <= 512
+            or any(
+                part in {"", ".", ".."} or part.endswith((" ", ".")) for part in parts
+            )
+            or re.search(r'[\x00-\x1f\x7f\\:*?"<>|#%]', path)
+            or (path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS))
+            or (_key(parts[0]) == "meta-inf" and path != "META-INF/container.xml")
+        ):
+            raise ValueError("不支持的新增文件路径")
+        key = _key(path)
+        if (
+            key in existing
+            or any(name.startswith(key + "/") for name in existing)
+            or any(
+                "/".join(key.split("/")[:i]) in existing for i in range(1, len(parts))
+            )
+        ):
+            raise PatchConflictError("新增路径与已有文件或目录冲突")
+        if not 1 <= len(patch.content) <= MAX_CREATE_CHARS or "\0" in patch.content:
+            raise ValueError("新增文件内容无效")
+        additions[path] = patch.content.encode("utf-8")
+        existing.add(key)
+    return additions
+
+
+def _validate_content(path, updated):
+    if path == "mimetype":
+        if updated != MIME:
+            raise ValueError("无效的 mimetype")
+    elif (
+        not path.lower().endswith((".txt", ".css"))
+        and parse(updated).getroottree().docinfo.encoding.upper() != "UTF-8"
+    ):
+        raise ValueError("只支持 UTF-8 XML")
+
+
+def _source_batch(data, changes: list[SourcePatch | CreatePatch]) -> Revision:
+    patches = sorted(
+        (p for p in changes if isinstance(p, SourcePatch)),
+        key=lambda p: (p.path, p.line, p.column),
+    )
+    creates = sorted(
+        (p for p in changes if isinstance(p, CreatePatch)), key=lambda p: p.path
+    )
+    ordered = creates + patches
     version = version_of(data)
     if any(p.version != version for p in ordered):
         raise ValueError("版本不匹配")
@@ -239,12 +308,13 @@ def _source_batch(data, patches: list[SourcePatch]) -> Revision:
     budget = MAX_TOTAL_XML_BYTES
     with open_container(data) as src:
         names = set(src.namelist())
+        additions = _create_files(names, creates)
         if (
-            "mimetype" not in names
+            "mimetype" not in (names | additions.keys())
             or {"META-INF/signatures.xml", "META-INF/encryption.xml"} & names
         ):
             raise ValueError("缺少 mimetype 或书籍包含签名、加密声明")
-        for path, group in groupby(ordered, key=lambda p: p.path):
+        for path, group in groupby(patches, key=lambda p: p.path):
             if path not in names or (
                 path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS)
             ):
@@ -253,33 +323,27 @@ def _source_batch(data, patches: list[SourcePatch]) -> Revision:
             budget -= size
             if size > MAX_SOURCE_BYTES or budget < 0:
                 raise ValueError("源码大小超限")
-            updated = _replace_source(src.read(path), list(group))
-            if path == "mimetype" and updated != MIME:
-                raise ValueError("无效的 mimetype")
-            if (
-                path != "mimetype"
-                and not path.lower().endswith((".txt", ".css"))
-                and parse(updated).getroottree().docinfo.encoding.upper() != "UTF-8"
-            ):
-                raise ValueError("只支持 UTF-8 XML")
-            updates[path] = updated
+            updates[path] = _replace_source(src.read(path), list(group))
+        contents = updates | additions
+        for path, content in contents.items():
+            _validate_content(path, content)
         result = (
-            data.revised(updates)
+            data.revised(updates, additions=additions)
             if isinstance(data, Snapshot)
-            else _rewrite_epub(src, updates)
+            else _rewrite_epub(src, contents)
         )
     _verify_readability(data, result)
     with open_container(result) as archive:
-        if any(archive.read(path) != content for path, content in updates.items()):
+        if any(archive.read(path) != content for path, content in contents.items()):
             raise ValueError("源码回读不一致")
-    return Revision(result, sorted(updates), ordered)
+    return Revision(result, sorted(contents), ordered)
 
 
-def apply_batch(data: bytes | Snapshot, patches: list[Patch | SourcePatch]) -> Revision:
+def apply_batch(data: bytes | Snapshot, patches: list[Change]) -> Revision:
     """All offsets in a batch refer to the same immutable base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
-    sources = [p for p in patches if isinstance(p, SourcePatch)]
+    sources = [p for p in patches if isinstance(p, (SourcePatch, CreatePatch))]
     if sources:
         if len(sources) != len(patches):
             raise ValueError("源码与正文补丁必须分批")

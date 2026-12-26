@@ -108,7 +108,7 @@ export function Playground() {
 		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
 		if (idx < 0) return;
 		select(idx);
-		change(JSON.stringify({ ...target, start: 1, limit: 10 }, null, 2));
+		change(JSON.stringify({ start: 1, limit: 10, ...target }, null, 2));
 		show(undefined);
 	}
 	async function persist() {
@@ -223,6 +223,7 @@ export function Playground() {
 				if (commit) {
 					setBook({ ...book, current_version: body.version });
 					change(editTemplate(body.version));
+					setMessage("已提交工作版本。请运行 inspect 或 check 复核。");
 				} else setPreview(record);
 			}
 		} catch (err) {
@@ -377,6 +378,8 @@ export function Playground() {
 									["container", "全部文件"],
 									["spine", "阅读顺序"],
 									["resources", "资源清单"],
+									["navigation", "导航目标"],
+									["navigation_issues", "导航异常"],
 									["exceptions", "读取异常"],
 								].map(([view, label]) => (
 									<Button
@@ -394,6 +397,36 @@ export function Playground() {
 								))}
 							</div>
 							<p>选择预设后运行。offset 从 0 开始，每页 1–50 条。</p>
+						</>
+					) : tool?.name === "edit" && book ? (
+						<>
+							<Button
+								disabled={busy}
+								onClick={() => {
+									setPreview(undefined);
+									change(
+										JSON.stringify(
+											{
+												expected_version: book.current_version,
+												changes: [
+													{
+														op: "create",
+														path: "mimetype",
+														content: "application/epub+zip",
+													},
+												],
+											},
+											null,
+											2,
+										),
+									);
+								}}
+							>
+								填入缺失的 mimetype
+							</Button>
+							<p>
+								新增文件不会覆盖已有文件。可与源码替换一起预览。正文修改请单独提交。
+							</p>
 						</>
 					) : tool?.name === "read" ? (
 						<>
@@ -601,9 +634,20 @@ export function Playground() {
 												reason?: string;
 												path_truncated?: boolean;
 												status?: string;
+												line?: number;
+												href?: string;
 											}) => (
 												<div key={item.spine_index ?? item.id ?? item.path}>
-													<p>{item.path}</p>
+													<p>
+														{item.path}
+														{last.summary && (
+															<>
+																{" "}
+																· {item.line && `第${item.line}行 · `}
+																{item.href} · {item.status}
+															</>
+														)}
+													</p>
 													{item.spine_index && !item.reason && (
 														<Button
 															onClick={() =>
@@ -615,12 +659,20 @@ export function Playground() {
 													)}
 													{!item.path_truncated &&
 														item.reason !== "missing_resource" &&
-														(!item.status || item.status === "present") &&
+														(!item.status ||
+															item.status === "present" ||
+															(last.summary &&
+																item.status !== "missing_navigation")) &&
 														/^mimetype$|\.(x?html?|xml|opf|css|ncx|svg|txt)$/i.test(
 															item.path,
 														) && (
 															<Button
-																onClick={() => prepareRead({ path: item.path })}
+																onClick={() =>
+																	prepareRead({
+																		path: item.path,
+																		start: item.line ?? 1,
+																	})
+																}
 															>
 																读源码
 															</Button>
