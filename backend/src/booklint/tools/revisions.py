@@ -10,6 +10,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
 from ..epub.container import open_container
+from ..epub.deletion import DeletePatch
 from ..epub.relocate import MAX_PREVIEW, MovePatch
 from ..epub.snapshot import Snapshot
 from ..patch import (
@@ -76,17 +77,25 @@ class MoveFile(BaseModel):
     destination: str = Field(min_length=1, max_length=512)
 
 
+class DeleteFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    op: Literal["delete"]
+    path: str = Field(min_length=1, max_length=512)
+
+
 class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: Version
-    changes: list[Edit | SourceEdit | CreateFile | MoveFile] = Field(
+    changes: list[Edit | SourceEdit | CreateFile | MoveFile | DeleteFile] = Field(
         min_length=1, max_length=MAX_BATCH
     )
 
     def patches(self):
         result = []
         for edit in self.changes:
-            if isinstance(edit, MoveFile):
+            if isinstance(edit, DeleteFile):
+                result.append(DeletePatch(self.expected_version, edit.path))
+            elif isinstance(edit, MoveFile):
                 result.append(
                     MovePatch(self.expected_version, edit.path, edit.destination)
                 )
@@ -110,6 +119,8 @@ class Batch(BaseModel):
 
 
 def _describe(patch):
+    if isinstance(patch, DeletePatch):
+        return dict(op="delete", **asdict(patch))
     if isinstance(patch, MovePatch):
         return dict(op="move", **asdict(patch))
     if isinstance(patch, CreatePatch):
@@ -132,7 +143,7 @@ def _preview(result):
 
 
 def edit(book: BookContext, args: Batch, *, approved: bool = False):
-    """预览基于同一版本的正文、移动并更新引用（op=move、path、destination）、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
+    """预览基于同一版本的正文、删除未被引用的文件（op=delete、path）、移动并更新引用（op=move、path、destination）、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
     if approved:
         saved, result = book.space.commit_batch(
             book.tenant, book.book_id, args.expected_version, args.patches()

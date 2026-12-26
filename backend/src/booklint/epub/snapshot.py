@@ -93,6 +93,20 @@ class Snapshot:
             sum(m.size for m in files.values()),
         )
 
+    def without(self, paths: set[str]):
+        # Keep stored objects reachable through prior versions and other books.
+        files = {path: entry for path, entry in self.files.items() if path not in paths}
+        pending = {
+            path: data for path, data in self.pending.items() if path not in paths
+        }
+        return Snapshot(
+            identity(files),
+            files,
+            self.reader,
+            pending,
+            sum(item.size for item in files.values()),
+        )
+
     def moved(self, moves: dict[str, str]):
         if not moves.keys() <= self.files.keys() or moves.keys() & set(moves.values()):
             raise ValueError("移动来源或目标冲突")

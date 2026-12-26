@@ -88,6 +88,12 @@ export function Playground() {
 			? JSON.parse(active.output)
 			: null;
 	const comparison = tool?.name === "diff" ? current : null;
+	const deletionCount =
+		tool?.name === "edit" && current
+			? current.changes.filter(
+					(entry: { op?: string }) => entry.op === "delete",
+				).length
+			: 0;
 	const last =
 		active?.ok &&
 		active.name === "list" &&
@@ -104,6 +110,21 @@ export function Playground() {
 		active.selection === selection
 			? JSON.parse(active.output)
 			: null;
+	function prepareFileChange(
+		op: "move" | "delete",
+		path: string,
+		version: string,
+	) {
+		const idx = tools.data?.findIndex((t) => t.name === "edit") ?? -1;
+		if (idx < 0) return;
+		select(idx);
+		setPreview(undefined);
+		show(undefined);
+		const action = op === "move" ? { op, path, destination: "" } : { op, path };
+		change(
+			JSON.stringify({ expected_version: version, changes: [action] }, null, 2),
+		);
+	}
 	function prepareRead(target: object) {
 		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
 		if (idx < 0) return;
@@ -425,8 +446,8 @@ export function Playground() {
 								填入缺失的 mimetype
 							</Button>
 							<p>
-								移动请单独提交。可从 list 的全部文件选择来源，填写 destination
-								后预览引用更新。
+								删除仅影响新版本。仍有引用时请先核对来源，可同批提交源码替换。移动请单独提交。可从
+								list 的全部文件选择来源，填写 destination 后预览引用更新。
 							</p>
 						</>
 					) : tool?.name === "read" ? (
@@ -480,7 +501,9 @@ export function Playground() {
 								disabled={busy}
 								onClick={() => run(args, true)}
 							>
-								确认提交到工作副本
+								{deletionCount
+									? `确认从工作副本删除 ${deletionCount} 个文件并提交`
+									: "确认提交到工作副本"}
 							</Button>
 						)}
 					{active?.ok &&
@@ -664,37 +687,35 @@ export function Playground() {
 														!item.path.endsWith("/") &&
 														item.path !== "mimetype" &&
 														!item.path.startsWith("META-INF/") && (
-															<Button
-																disabled={busy}
-																onClick={() => {
-																	const idx =
-																		tools.data?.findIndex(
-																			(t) => t.name === "edit",
-																		) ?? -1;
-																	if (idx < 0) return;
-																	select(idx);
-																	setPreview(undefined);
-																	show(undefined);
-																	change(
-																		JSON.stringify(
-																			{
-																				expected_version: last.version,
-																				changes: [
-																					{
-																						op: "move",
-																						path: item.path,
-																						destination: "",
-																					},
-																				],
-																			},
-																			null,
-																			2,
-																		),
-																	);
-																}}
-															>
-																移动文件
-															</Button>
+															<>
+																<Button
+																	disabled={busy}
+																	onClick={() =>
+																		prepareFileChange(
+																			"move",
+																			item.path,
+																			last.version,
+																		)
+																	}
+																>
+																	移动文件
+																</Button>
+																{!item.path.toLowerCase().endsWith(".opf") && (
+																	<Button
+																		danger
+																		disabled={busy}
+																		onClick={() =>
+																			prepareFileChange(
+																				"delete",
+																				item.path,
+																				last.version,
+																			)
+																		}
+																	>
+																		准备删除
+																	</Button>
+																)}
+															</>
 														)}
 													{!item.path_truncated &&
 														item.reason !== "missing_resource" &&
