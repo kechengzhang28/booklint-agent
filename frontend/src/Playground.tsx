@@ -1,44 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button, Input } from "antd";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import {
+	canCommit,
+	editFromHit,
+	type Hit,
+	type SourceHit,
+	toolDefaults,
+} from "./playgroundTools";
 import "./playground.css";
 
 type Book = {
 	book_id: string;
 	current_version: string;
 	original_version: string;
-};
-function editTemplate(version: string) {
-	return JSON.stringify(
-		{
-			expected_version: version,
-			changes: [
-				{
-					spine_index: 1,
-					paragraph: 1,
-					start: 0,
-					original: "",
-					replacement: "",
-				},
-			],
-		},
-		null,
-		2,
-	);
-}
-type SourceHit = {
-	path: string;
-	line: number;
-	column: number;
-	match: string;
-	context: string;
-};
-type Hit = {
-	spine_index: number;
-	paragraph: number;
-	start: number;
-	original: string;
-	context: string;
 };
 type Difference = Hit & {
 	path: string;
@@ -69,24 +44,29 @@ async function catalog(): Promise<Tool[]> {
 }
 export function Playground() {
 	const tools = useQuery({ queryKey: ["tools"], queryFn: catalog, retry: 1 });
-	const [selection, increment] = useState(0);
-	const [file, pick] = useState<File>();
-	const [index, select] = useState(0);
-	const [args, change] = useState("{}");
-	const [runs, save] = useState<Run[]>([]);
-	const [active, show] = useState<Run>();
+	const [selection, setSelection] = useState(0);
+	const [file, setFile] = useState<File>();
+	const [index, setIndex] = useState(0);
+	const [args, setArgs] = useState("{}");
+	const [runs, setRuns] = useState<Run[]>([]);
+	const [active, setActive] = useState<Run>();
 	const [busy, setBusy] = useState(false);
 	const [book, setBook] = useState<Book>();
 	const [preview, setPreview] = useState<Run>();
 	const [message, setMessage] = useState("");
 	const tool = tools.data?.[index];
+	const activeResult = useMemo(
+		() =>
+			active?.ok && active.selection === selection
+				? JSON.parse(active.output)
+				: null,
+		[active, selection],
+	);
 	const current =
-		active?.ok &&
-		active.selection === selection &&
-		active.args === args &&
-		active.name === tool?.name
-			? JSON.parse(active.output)
-			: null;
+		active?.args === args && active.name === tool?.name ? activeResult : null;
+	const committed = active?.name === "edit · 提交" ? activeResult : null;
+	const commitReady =
+		!!book && canCommit(preview, active, selection, tool?.name, args);
 	const comparison = tool?.name === "diff" ? current : null;
 	const deletionCount =
 		tool?.name === "edit" && current
@@ -94,43 +74,26 @@ export function Playground() {
 					(entry: { op?: string }) => entry.op === "delete",
 				).length
 			: 0;
-	const last =
-		active?.ok &&
-		active.name === "list" &&
-		tool?.name === "list" &&
-		active.args === args &&
-		active.selection === selection
-			? JSON.parse(active.output)
-			: null;
-	const page =
-		active?.ok &&
-		active.name === "read" &&
-		tool?.name === "read" &&
-		active.args === args &&
-		active.selection === selection
-			? JSON.parse(active.output)
-			: null;
+	const last = tool?.name === "list" ? current : null;
+	const page = tool?.name === "read" ? current : null;
+	function prepareTool(name: string, params: object) {
+		const target = tools.data?.findIndex((t) => t.name === name) ?? -1;
+		if (target < 0) return;
+		setIndex(target);
+		setPreview(undefined);
+		setActive(undefined);
+		setArgs(JSON.stringify(params, null, 2));
+	}
 	function prepareFileChange(
 		op: "move" | "delete",
 		path: string,
 		version: string,
 	) {
-		const idx = tools.data?.findIndex((t) => t.name === "edit") ?? -1;
-		if (idx < 0) return;
-		select(idx);
-		setPreview(undefined);
-		show(undefined);
 		const action = op === "move" ? { op, path, destination: "" } : { op, path };
-		change(
-			JSON.stringify({ expected_version: version, changes: [action] }, null, 2),
-		);
+		prepareTool("edit", { expected_version: version, changes: [action] });
 	}
 	function prepareRead(target: object) {
-		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
-		if (idx < 0) return;
-		select(idx);
-		change(JSON.stringify({ start: 1, limit: 10, ...target }, null, 2));
-		show(undefined);
+		prepareTool("read", { start: 1, limit: 10, ...target });
 	}
 	async function persist() {
 		if (!file || busy) return;
@@ -146,10 +109,11 @@ export function Playground() {
 			const saved = await res.json();
 			if (!res.ok) throw Error(saved.detail || "入库失败");
 			setBook(saved);
-			increment((n) => n + 1);
-			show(undefined);
+			setSelection((n) => n + 1);
+			setActive(undefined);
 			setPreview(undefined);
-			if (tool?.name === "edit") change(editTemplate(saved.current_version));
+			if (tool?.name === "edit")
+				prepareTool("edit", toolDefaults("edit", saved.current_version));
 			const check = await fetch(`/api/books/${saved.book_id}/tools/inspect`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -164,17 +128,7 @@ export function Playground() {
 				setMessage(
 					`已入库，${result.stage} 解析失败。请查看全部文件或运行 check。正文编辑暂不可用。`,
 				);
-				const idx = tools.data?.findIndex((t) => t.name === "list") ?? -1;
-				if (idx >= 0) {
-					select(idx);
-					change(
-						JSON.stringify(
-							{ view: "container", offset: 0, limit: 20 },
-							null,
-							2,
-						),
-					);
-				}
+				prepareTool("list", { view: "container", offset: 0, limit: 20 });
 			} else if (result.status === "partial") {
 				setMessage("部分章节不可读，请通过 list 查看读取异常。");
 			}
@@ -186,16 +140,7 @@ export function Playground() {
 	}
 	async function run(input = args, commit = false) {
 		if (!file || !tool || busy) return;
-		if (
-			commit &&
-			(!book ||
-				tool.name !== "edit" ||
-				!preview ||
-				preview !== active ||
-				preview.args !== input ||
-				preview.selection !== selection)
-		)
-			return;
+		if (commit && (!commitReady || input !== args)) return;
 		setPreview(undefined);
 		const start = performance.now();
 		const record: Run = {
@@ -243,7 +188,7 @@ export function Playground() {
 			if (res.ok && book && tool.name === "edit") {
 				if (commit) {
 					setBook({ ...book, current_version: body.version });
-					change(editTemplate(body.version));
+					setArgs(JSON.stringify(toolDefaults("edit", body.version), null, 2));
 					setMessage("已提交工作版本。请运行 inspect 或 check 复核。");
 				} else setPreview(record);
 			}
@@ -254,8 +199,8 @@ export function Playground() {
 					: String(err);
 		} finally {
 			record.elapsed = Math.round(performance.now() - start);
-			save((old) => [record, ...old].slice(0, 30));
-			show(record);
+			setRuns((old) => [record, ...old].slice(0, 30));
+			setActive(record);
 			setBusy(false);
 		}
 	}
@@ -279,13 +224,13 @@ export function Playground() {
 							type="file"
 							accept=".epub"
 							onChange={(e) => {
-								increment((n) => n + 1);
-								pick(e.target.files?.[0]);
+								setSelection((n) => n + 1);
+								setFile(e.target.files?.[0]);
 								setBook(undefined);
 								setMessage("");
 								setPreview(undefined);
-								change("{}");
-								show(undefined);
+								setArgs("{}");
+								setActive(undefined);
 							}}
 						/>
 					</label>
@@ -323,43 +268,10 @@ export function Playground() {
 							key={t.name}
 							disabled={busy}
 							onClick={() => {
-								select(i);
-								setPreview(undefined);
-								change(
-									t.name === "edit"
-										? editTemplate(book?.current_version ?? "")
-										: t.name === "read"
-											? JSON.stringify(
-													{ spine_index: 1, start: 1, limit: 10 },
-													null,
-													2,
-												)
-											: t.name === "list"
-												? JSON.stringify(
-														{ view: "spine", offset: 0, limit: 20 },
-														null,
-														2,
-													)
-												: t.name === "search"
-													? JSON.stringify(
-															{
-																query: "",
-																scope: "content",
-																offset: 0,
-																limit: 20,
-															},
-															null,
-															2,
-														)
-													: t.name === "check"
-														? JSON.stringify(
-																{ severity: "all", offset: 0, limit: 20 },
-																null,
-																2,
-															)
-														: "{}",
+								prepareTool(
+									t.name,
+									toolDefaults(t.name, book?.current_version),
 								);
-								show(undefined);
 							}}
 						>
 							{t.name}　{t.name === "edit" ? "预览与提交" : "只读"}
@@ -380,7 +292,7 @@ export function Playground() {
 						value={args}
 						maxLength={book ? 1000000 : 1024}
 						onChange={(e) => {
-							change(e.target.value);
+							setArgs(e.target.value);
 							setPreview(undefined);
 						}}
 						disabled={busy}
@@ -408,7 +320,7 @@ export function Playground() {
 										key={view}
 										disabled={busy}
 										onClick={() =>
-											change(
+											setArgs(
 												JSON.stringify({ view, offset: 0, limit: 20 }, null, 2),
 											)
 										}
@@ -425,7 +337,7 @@ export function Playground() {
 								disabled={busy}
 								onClick={() => {
 									setPreview(undefined);
-									change(
+									setArgs(
 										JSON.stringify(
 											{
 												expected_version: book.current_version,
@@ -491,77 +403,56 @@ export function Playground() {
 					>
 						{tool?.name === "edit" ? "预览修改" : "运行工具"}
 					</Button>
-					{preview &&
-						active === preview &&
-						tool?.name === "edit" &&
-						preview.args === args && (
-							<Button
-								danger
-								block
-								disabled={busy}
-								onClick={() => run(args, true)}
-							>
-								{deletionCount
-									? `确认从工作副本删除 ${deletionCount} 个文件并提交`
-									: "确认提交到工作副本"}
-							</Button>
-						)}
-					{active?.ok &&
-						book &&
-						active.selection === selection &&
-						active.name === "edit · 提交" && (
-							<Button
-								block
-								disabled={busy}
-								onClick={() => {
-									select(tools.data?.findIndex((t) => t.name === "diff") ?? 0);
-									change(
-										JSON.stringify(
-											{
-												view: JSON.parse(active.output).changes[0].path
-													? "resource"
-													: "patch",
-												base: JSON.parse(active.output).base,
-												target: JSON.parse(active.output).version,
-											},
-											null,
-											2,
-										),
-									);
-									show(undefined);
-								}}
-							>
-								填入本次 diff 参数
-							</Button>
-						)}
-					{active?.ok &&
-						active.name === "diff" &&
-						tool?.name === "diff" &&
-						active.selection === selection &&
-						active.args === args &&
-						JSON.parse(active.output).next_offset != null && (
-							<Button
-								block
-								disabled={busy}
-								onClick={() => {
-									const result = JSON.parse(active.output);
-									const input = JSON.stringify(
-										{
-											...JSON.parse(args),
-											base: result.base,
-											target: result.target,
-											offset: result.next_offset,
-										},
-										null,
-										2,
-									);
-									change(input);
-									run(input);
-								}}
-							>
-								下一页差异
-							</Button>
-						)}
+					{commitReady && (
+						<Button
+							danger
+							block
+							disabled={busy}
+							onClick={() => run(args, true)}
+						>
+							{deletionCount
+								? `确认从工作副本删除 ${deletionCount} 个文件并提交`
+								: "确认提交到工作副本"}
+						</Button>
+					)}
+					{book && committed && (
+						<Button
+							block
+							disabled={busy}
+							onClick={() =>
+								prepareTool("diff", {
+									view: committed.changes[0].path ? "resource" : "patch",
+									base: committed.base,
+									target: committed.version,
+								})
+							}
+						>
+							填入本次 diff 参数
+						</Button>
+					)}
+					{comparison?.next_offset != null && (
+						<Button
+							block
+							disabled={busy}
+							onClick={() => {
+								const result = comparison;
+								const input = JSON.stringify(
+									{
+										...JSON.parse(args),
+										base: result.base,
+										target: result.target,
+										offset: result.next_offset,
+									},
+									null,
+									2,
+								);
+								setArgs(input);
+								run(input);
+							}}
+						>
+							下一页差异
+						</Button>
+					)}
 					{page?.next && (
 						<Button
 							block
@@ -572,7 +463,7 @@ export function Playground() {
 									null,
 									2,
 								);
-								change(input);
+								setArgs(input);
 								run(input);
 							}}
 						>
@@ -603,7 +494,7 @@ export function Playground() {
 										null,
 										2,
 									);
-									change(input);
+									setArgs(input);
 									run(input);
 								}}
 							>
@@ -617,7 +508,7 @@ export function Playground() {
 										null,
 										2,
 									);
-									change(input);
+									setArgs(input);
 									run(input);
 								}}
 							>
@@ -764,41 +655,10 @@ export function Playground() {
 											<Button
 												disabled={busy}
 												onClick={() => {
-													const location =
-														"line" in hit
-															? {
-																	path: hit.path,
-																	line: hit.line,
-																	column: hit.column,
-																	original: hit.match,
-																}
-															: {
-																	spine_index: hit.spine_index,
-																	paragraph: hit.paragraph,
-																	start: hit.start,
-																	original: hit.original,
-																};
-													select(
-														tools.data?.findIndex((t) => t.name === "edit") ??
-															0,
+													prepareTool(
+														"edit",
+														editFromHit(current.version, hit),
 													);
-													change(
-														JSON.stringify(
-															{
-																expected_version: current.version,
-																changes: [
-																	{
-																		...location,
-																		replacement: location.original,
-																	},
-																],
-															},
-															null,
-															2,
-														),
-													);
-													show(undefined);
-													setPreview(undefined);
 												}}
 											>
 												带入 edit
@@ -830,7 +690,7 @@ export function Playground() {
 															null,
 															2,
 														);
-														change(input);
+														setArgs(input);
 														run(input);
 													}}
 												>
@@ -892,8 +752,8 @@ export function Playground() {
 					<Button
 						disabled={busy || !runs.length}
 						onClick={() => {
-							save([]);
-							show(undefined);
+							setRuns([]);
+							setActive(undefined);
 						}}
 					>
 						清空记录
@@ -907,7 +767,7 @@ export function Playground() {
 						disabled={busy}
 						className="entry"
 						aria-pressed={r.id === active?.id}
-						onClick={() => show(r)}
+						onClick={() => setActive(r)}
 					>
 						<span>
 							{r.time}　{r.name}　{r.file}

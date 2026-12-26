@@ -49,7 +49,7 @@ def _matches_filter(issue: dict, args: CheckArgs) -> bool:
 
 
 def check_epub(data: bytes, args: CheckArgs):
-    """运行只读 EPUBCheck 诊断，按严重性与位置分页，不自动修复。"""
+    """用 EPUBCheck 诊断格式，不自动修复。按报告位置 read，排版效果另行核对。"""
     if not validation.slots.acquire(blocking=False):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:

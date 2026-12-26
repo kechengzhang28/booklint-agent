@@ -26,7 +26,7 @@ from .storage import (
     VersionConflictError,
 )
 from .tools import TOOLS, ToolError, run_tool
-from .tools.revisions import Batch, BookContext, Version, edit
+from .tools.revisions import Batch, BookContext, Version, commit_edits, edit
 from .validation import validated
 from .workspace import BookWorkspace
 
@@ -145,7 +145,7 @@ def preview(book_id: str, batch: Batch, tenant: Tenant, space: Space):
 
 @router.post("/{book_id}/patches")
 def commit(book_id: str, batch: Batch, tenant: Tenant, space: Space):
-    return guarded(edit, BookContext(space, tenant, book_id), batch, approved=True)
+    return guarded(commit_edits, BookContext(space, tenant, book_id), batch)
 
 
 @router.post("/{book_id}/tools/{name}")

@@ -29,7 +29,7 @@ class ReadArgs(BaseModel):
 
 
 def read(data: bytes, args: ReadArgs):
-    """按阅读序号读取正文段落，或按书内路径读取文本源码。"""
+    """按阅读序号读正文或按路径读源码，二选一。定位未知时先 search。"""
     if args.path is not None:
         path = args.path
         version, lines = read_source_lines(data, path)
