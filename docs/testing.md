@@ -1,0 +1,75 @@
+# 测试与回归
+
+本页汇总 `booklint-agent` 的所有本地测试、数据库集成测试、Docker 端到端测试和组合回归入口。
+
+## 常规本地检查
+
+在仓库根目录执行：
+
+```sh
+pnpm --dir frontend check
+pnpm --dir frontend test
+pnpm --dir frontend build
+
+uv run --project backend ruff check
+uv run --project backend ruff format --check
+uv run --project backend pytest -q
+uv run --project backend python backend/smoke.py
+```
+
+## PostgreSQL 集成与存储故障回归
+
+`backend/tests/test_postgres.py` 与 `backend/tests/test_storage_acceptance.py` 中的 live 数据库用例需要配置 `TEST_DATABASE_URL`；未配置时会自动跳过。
+
+::: warning 仅限隔离测试库
+测试角色需拥有 `public` 模式的 `CREATE` 权限，且**不能**是超级用户或拥有 `BYPASSRLS`。测试会建表和创建 RLS 策略，切勿指向正在使用的业务数据库。
+:::
+
+运行方式：
+
+```sh
+TEST_DATABASE_URL=postgresql://<user>:<pass>@localhost/<db> \
+  uv run --project backend pytest -q backend/tests/test_storage_acceptance.py
+```
+
+覆盖的场景包括：
+
+- **双进程并发 publish**：两个独立进程完成对象写入后同时竞争发布，仅一个成功，另一个返回版本冲突。
+- **写入与事务故障注入**：模拟对象写入中断及数据库提交前异常，验证旧版本保持不变且可重试。
+- **离线孤立对象回收**：仅在测试专属临时对象库中停写后按同租户全部历史清单计算可达对象，回收已核验的孤立对象后逐版回读。
+
+## Docker 端到端测试（`toolchain_e2e.py`）
+
+需要 Docker Compose。测试自动启动独立的临时 Compose 项目、随机本地端口与临时卷，通过真实 HTTP 调用应用、PostgreSQL 与 EPUBCheck，结束后自动清理资源。
+
+| 命令 | 覆盖内容 |
+| --- | --- |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py` | 《灯塔来信》完整工具链端到端测试 |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k delete_stylesheet` | 额外样式表受控删除、引用检查、导出与恢复 |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k repair_css` | CSS 语法修复与首行缩进（`20em` → `2em`）分步修复 |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k mixed` | 两种五错误组合的 Docker 全流程验证 |
+
+冷备与跨实例恢复测试见 [运维、备份与恢复](/guides/operations#验证备份与恢复)（`backend/tests/storage_e2e.py`）。
+
+## 多错误组合回归
+
+测试样本由 `backend/tests/fixtures/mixed_damage.py` 在内存中基于《灯塔来信》`original.epub` 生成，不会改动仓库中的样书文件。
+
+| 入口 | 覆盖范围 | 是否需要 Docker |
+| --- | --- | --- |
+| `uv run --project backend --locked pytest -q backend/tests/test_mixed_damage.py` | 10 种错误的 45 种两两组合及 10 项同时叠加；同基线搜索、批量修复并逐文件回读 | 否 |
+| `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k mixed` | 下述两组五错误组合的预览、拦截、提交、导出和恢复 | 是 |
+
+两组 Docker 组合的关键验证点：
+
+1. **容器错误掩盖导航和样式问题**（缺失 `mimetype`、OPF 路径错误、`spine` 引用错误、目录锚点缺失、CSS 漏冒号）
+   - 仅补 `mimetype` 或仅修前两项时，不得产生新版本。
+   - 前三项一起修复后 `inspect` 返回 `ready`，但因锚点和 CSS 错误仍须拦截导出。
+   - 修复锚点与 CSS 后再复检并导出。
+2. **部分章节不可读与排版问题并存**（OPF 章节路径错误、XHTML 闭合标签损坏、目录链接失效、样式表链接失效、段落异常缩进）
+   - `inspect` 返回 `partial`，区分资源缺失与 XML 解析失败。
+   - 故意传入错误列号时整批被拒绝；修好前四项后 EPUBCheck 虽零报错，仍须按样书基线将普通段落缩进从 `20em` 恢复为 `2em`。
+
+::: info 测试边界
+上述回归使用预先给定的正确值验证工具链的定位、应用与拦截能力，**不衡量**模型自主发现和推断修复方案的能力。
+:::

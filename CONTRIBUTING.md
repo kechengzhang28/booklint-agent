@@ -38,4 +38,4 @@ uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
 
 常规测试中的 PostgreSQL 集成用例需要将 `TEST_DATABASE_URL` 指向隔离的测试数据库。使用有建表权限的非超级用户。未配置时，RLS、多进程发布、故障回滚等用例会跳过。
 
-在仓库根目录运行 `uv run --project backend --locked pytest -q backend/tests/storage_e2e.py`，验证停写备份、跨实例还原、历史版本下载与恢复后写入。此测试使用独立的临时 Compose 项目。详见[备份与恢复](docs/getting-started.md#验证备份与恢复)。
+在仓库根目录运行 `uv run --project backend --locked pytest -q backend/tests/storage_e2e.py`，验证停写备份、跨实例还原、历史版本下载与恢复后写入。此测试使用独立的临时 Compose 项目。详见[备份与恢复](docs/guides/operations.md#验证备份与恢复)。
