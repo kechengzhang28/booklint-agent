@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from booklint.epub import inspect_book
 
+from .epub.inspector import StructureError
 from .library import router, upload
 from .patch import Patch
 from .tools import TOOLS, ToolError, run_tool
@@ -52,7 +53,7 @@ async def process(request, operation, *args):
     data = await upload(request)
     try:
         return await run_in_threadpool(operation, data, *args)
-    except ToolError as exc:
+    except (ToolError, StructureError) as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:
         if (

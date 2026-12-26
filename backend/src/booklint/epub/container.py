@@ -1,6 +1,7 @@
 """Safe ZIP container opening, path resolution, and XML parsing limits."""
 
 import posixpath
+import stat
 from contextlib import contextmanager
 from io import BytesIO
 from urllib.parse import unquote, urlsplit
@@ -48,7 +49,7 @@ def resolve(base, href):
 
 
 @contextmanager
-def open_epub(data):
+def open_container(data):
     if isinstance(data, Snapshot):
         if (
             len(data.files) > MAX_ZIP_ENTRIES
@@ -69,14 +70,39 @@ def open_epub(data):
         ):
             raise ValueError("解压后大小或文件数量超限")
         if len(names) != len(entries) or any(
-            i.flag_bits & 1
+            stat.S_ISLNK(i.external_attr >> 16)
+            or i.orig_filename != i.filename
+            or ":" in i.filename.split("/")[0]
+            or any(
+                part in {"", ".", ".."}
+                for part in i.filename.removesuffix("/").split("/")
+            )
+            or i.flag_bits & 1
             or i.compress_type not in (ZIP_DEFLATED, ZIP_STORED)
-            or i.filename.startswith("/")
-            or ".." in i.filename.split("/")
             or "\\" in i.filename
             for i in entries
         ):
             raise ValueError("存在重复、加密或不安全的条目")
-        if z.read("mimetype") != MIME:
-            raise ValueError("无效的 EPUB 类型")
+        if not (
+            "META-INF/container.xml" in names
+            or any(n.lower().endswith(".opf") for n in names)
+            or has_mime(z)
+        ):
+            raise ValueError("无法识别 EPUB 容器")
         yield z
+
+
+def has_mime(archive):
+    return (
+        "mimetype" in archive.namelist()
+        and archive.getinfo("mimetype").file_size == len(MIME)
+        and archive.read("mimetype") == MIME
+    )
+
+
+@contextmanager
+def open_epub(data):
+    with open_container(data) as archive:
+        if not has_mime(archive):
+            raise ValueError("无效的 EPUB 类型")
+        yield archive

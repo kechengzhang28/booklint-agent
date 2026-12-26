@@ -12,7 +12,9 @@ class InspectArgs(BaseModel):
 
 def inspect(data: bytes, _args: InspectArgs):
     """概览书籍元数据、资源与正文规模，定位未读取的条目。"""
-    book = inspect_book(data)
+    book = inspect_book(data, tolerant=True)
+    if book.get("status") == "container_only":
+        return book
     chapters = book.pop("chapters")
     exceptions = [
         {"spine_index": i, "path": ch["path"][:256], "reason": ch["reason"]}
@@ -29,6 +31,7 @@ def inspect(data: bytes, _args: InspectArgs):
         "size_kind": "uncompressed"
         if isinstance(data, Snapshot) and not data.is_archive
         else "archive",
+        "status": "partial" if exceptions else "ready",
         "spine": {
             "total": len(chapters),
             "readable": len(chapters) - len(exceptions),

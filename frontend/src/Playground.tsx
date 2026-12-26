@@ -98,12 +98,7 @@ export function Playground() {
 			? JSON.parse(active.output)
 			: null;
 	function prepareRead(target: object) {
-		const idx =
-			tools.data?.findIndex((t) =>
-				t.name === "edit"
-					? editTemplate(book?.current_version ?? "")
-					: t.name === "read",
-			) ?? -1;
+		const idx = tools.data?.findIndex((t) => t.name === "read") ?? -1;
 		if (idx < 0) return;
 		select(idx);
 		change(JSON.stringify({ ...target, start: 1, limit: 10 }, null, 2));
@@ -127,6 +122,34 @@ export function Playground() {
 			show(undefined);
 			setPreview(undefined);
 			if (tool?.name === "edit") change(editTemplate(saved.current_version));
+			const check = await fetch(`/api/books/${saved.book_id}/tools/inspect`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: "{}",
+			});
+			if (!check.ok) {
+				setMessage("已入库，未能读取诊断信息。请运行 inspect。");
+				return;
+			}
+			const { result } = await check.json();
+			if (result.status === "container_only") {
+				setMessage(
+					`已入库，${result.stage} 解析失败。请查看全部文件或运行 check。正文编辑暂不可用。`,
+				);
+				const idx = tools.data?.findIndex((t) => t.name === "list") ?? -1;
+				if (idx >= 0) {
+					select(idx);
+					change(
+						JSON.stringify(
+							{ view: "container", offset: 0, limit: 20 },
+							null,
+							2,
+						),
+					);
+				}
+			} else if (result.status === "partial") {
+				setMessage("部分章节不可读，请通过 list 查看读取异常。");
+			}
 		} catch (error) {
 			setMessage(String(error));
 		} finally {
@@ -344,6 +367,7 @@ export function Playground() {
 								}}
 							>
 								{[
+									["container", "全部文件"],
 									["spine", "阅读顺序"],
 									["resources", "资源清单"],
 									["exceptions", "读取异常"],
@@ -566,9 +590,10 @@ export function Playground() {
 												id?: string;
 												path: string;
 												reason?: string;
+												path_truncated?: boolean;
 												status?: string;
 											}) => (
-												<div key={item.spine_index ?? item.id}>
+												<div key={item.spine_index ?? item.id ?? item.path}>
 													<p>{item.path}</p>
 													{item.spine_index && !item.reason && (
 														<Button
@@ -579,9 +604,10 @@ export function Playground() {
 															读正文
 														</Button>
 													)}
-													{item.reason !== "missing_resource" &&
+													{!item.path_truncated &&
+														item.reason !== "missing_resource" &&
 														(!item.status || item.status === "present") &&
-														/\.(x?html?|xml|opf|css|ncx|svg|txt)$/i.test(
+														/^mimetype$|\.(x?html?|xml|opf|css|ncx|svg|txt)$/i.test(
 															item.path,
 														) && (
 															<Button

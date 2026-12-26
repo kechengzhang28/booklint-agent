@@ -10,7 +10,8 @@ from .container import (
     MAX_SPINE_ITEMS,
     MAX_TOTAL_XML_BYTES,
     MAX_XML_BYTES,
-    open_epub,
+    has_mime,
+    open_container,
     parse,
     resolve,
 )
@@ -22,7 +23,7 @@ def _build_manifest(package):
     for item in package.findall("./{*}manifest/{*}item"):
         key = item.attrib["id"]
         if key in manifest:
-            raise ValueError("重复资源 ID")
+            raise StructureError("重复资源 ID")
         manifest[key] = item
     return manifest
 
@@ -50,13 +51,18 @@ def _summarize_resources(opf, manifest, names):
 
 def _read_spine_chapters(read_xml, package, opf, manifest, names):
     refs = package.findall("./{*}spine/{*}itemref")
-    if not refs or len(refs) > MAX_SPINE_ITEMS:
-        raise ValueError("无效的阅读顺序")
+    if len(refs) > MAX_SPINE_ITEMS:
+        raise OverflowError("阅读顺序超限")
+    if not refs:
+        raise StructureError("无效的阅读顺序")
     chapters = []
     paragraph_count = 0
     for ref in refs:
         item = manifest[ref.attrib["idref"]]
-        path = resolve(opf, item.attrib["href"])
+        try:
+            path = resolve(opf, item.attrib["href"])
+        except ValueError as exc:
+            raise StructureError("无效的章节路径") from exc
         chapter = {
             "path": path,
             "title": posixpath.basename(path),
@@ -104,8 +110,12 @@ def _count_resources(manifest):
     }
 
 
-def inspect_book(data, *, resources_only=False):
-    with open_epub(data) as z:
+class StructureError(ValueError):
+    """Safe archive whose package cannot supply a reading order."""
+
+
+def inspect_book(data, *, resources_only=False, tolerant=False):
+    with open_container(data) as z:
         names = set(z.namelist())
         remaining = MAX_TOTAL_XML_BYTES
 
@@ -114,22 +124,48 @@ def inspect_book(data, *, resources_only=False):
             size = z.getinfo(path).file_size
             remaining -= size
             if size > MAX_XML_BYTES or remaining < 0:
-                raise ValueError("XML 文档大小超限")
+                raise OverflowError("XML 文档大小超限")
             return parse(z.read(path))
 
-        container = read_xml("META-INF/container.xml")
-        opf = container.find(".//{*}rootfile").attrib["full-path"]
-        package = read_xml(opf)
-        manifest = _build_manifest(package)
         version = version_of(data)
-
-        if resources_only:
+        stage = "mimetype"
+        opf = None
+        try:
+            if not has_mime(z):
+                raise StructureError("缺失或无效的 mimetype")
+            stage = "container"
+            container = read_xml("META-INF/container.xml")
+            rootfile = container.find(".//{*}rootfile")
+            if rootfile is None:
+                raise StructureError("缺少 rootfile")
+            opf = rootfile.attrib["full-path"]
+            stage = "package"
+            package = read_xml(opf)
+            manifest = _build_manifest(package)
+            if resources_only:
+                return {
+                    "version": version,
+                    "items": _summarize_resources(opf, manifest, names),
+                }
+            stage = "spine"
+            chapters = _read_spine_chapters(read_xml, package, opf, manifest, names)
+        except (KeyError, xml.XMLSyntaxError, StructureError) as exc:
+            if not tolerant:
+                raise StructureError(
+                    f"无法解析 {stage}，请用 list 的 container 视图检查文件"
+                ) from exc
             return {
                 "version": version,
-                "items": _summarize_resources(opf, manifest, names),
+                "status": "container_only",
+                "stage": stage,
+                "title": "待修复 EPUB",
+                "opf": opf[:512] if opf else None,
+                "entries": len(names),
+                "spine": None,
+                "paragraphs": None,
+                "characters": None,
+                "suggested_view": "container",
             }
-
-        chapters = _read_spine_chapters(read_xml, package, opf, manifest, names)
         return {
             "version": version,
             "title": package.findtext("./{*}metadata/{*}title") or "未命名",

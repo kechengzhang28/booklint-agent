@@ -5,19 +5,44 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
+from ..epub.container import open_container
+from ..epub.snapshot import version_of
 
 
 class ListArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    view: Literal["spine", "resources", "exceptions"] = Field(
-        default="spine", description="阅读顺序、OPF 资源或未读取条目"
+    view: Literal["container", "spine", "resources", "exceptions"] = Field(
+        default="spine", description="ZIP 条目、阅读顺序、OPF 资源或未读取条目"
     )
     offset: int = Field(default=0, ge=0, description="跳过的条目数，从 0 开始")
     limit: int = Field(default=20, ge=1, le=50, description="单页条目上限")
 
 
 def list_entries(data: bytes, args: ListArgs):
-    """分页列出阅读顺序、资源清单或读取异常，不返回正文。"""
+    """分页列出ZIP 条目、阅读顺序、资源清单或读取异常，不返回正文。"""
+    if args.view == "container":
+        with open_container(data) as archive:
+            names = archive.namelist()
+            end = args.offset + args.limit
+            items = []
+            for path in names[args.offset : end]:
+                info = archive.getinfo(path)
+                items.append(
+                    dict(
+                        path=path[:512],
+                        path_truncated=len(path) > 512,
+                        size_bytes=info.file_size,
+                        compression="stored" if info.compress_type == 0 else "deflate",
+                    )
+                )
+            return dict(
+                version=version_of(data),
+                view=args.view,
+                offset=args.offset,
+                total=len(names),
+                items=items,
+                next_offset=end if end < len(names) else None,
+            )
     book = inspect_book(data, resources_only=args.view == "resources")
     if args.view == "resources":
         items = book["items"]
