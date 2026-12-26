@@ -13,6 +13,7 @@ from zipfile import ZipFile
 import httpx2
 import pytest
 from fixtures.epub_factory import CASES, make_book
+from fixtures.mixed_damage import CHAPTER_ERRORS, CONTAINER_ERRORS, damage
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -409,23 +410,33 @@ def damaged_stylesheet():
     return buffer.getvalue()
 
 
-def repair_declaration(url, version, path, original, replacement):
-    search = tool(url, "search", scope="source", path=path, query=original)
-    assert search["version"] == version and search["total"] == 1
-    hit = search["items"][0]
+def source_change(url, version, path, original, replacement):
+    result = tool(url, "search", scope="source", path=path, query=original)
+    assert result["version"] == version and result["total"] == 1
+    hit = result["items"][0]
     line = tool(url, "read", path=path, start=hit["line"], limit=1)["items"][0]
     assert line["text"][hit["column"] : hit["end_column"]] == original
-    change = {key: hit[key] for key in ("path", "line", "column", "match")}
-    batch = dict(
-        expected_version=version, changes=[change | dict(replacement=replacement)]
-    )
+    return {key: hit[key] for key in ("path", "line", "column", "match")} | {
+        "replacement": replacement
+    }
+
+
+def repair_stage(url, base, changes):
+    batch = dict(expected_version=base, changes=changes)
     preview = tool(url, "edit", **batch)
-    assert preview["paths"] == [path]
-    assert tool(url, "inspect")["version"] == version
+    assert preview["paths"] == sorted({change["path"] for change in changes})
+    assert tool(url, "inspect")["version"] == base
     saved = request(url + "/patches", batch)
     assert saved["changes"] == preview["changes"]
-    assert tool(url, "search", scope="source", path=path, query=original)["total"] == 0
+    request(url + "/patches", batch, status=409)
     return saved["version"]
+
+
+def repair_declaration(url, version, path, original, replacement):
+    change = source_change(url, version, path, original, replacement)
+    saved = repair_stage(url, version, [change])
+    assert tool(url, "search", scope="source", path=path, query=original)["total"] == 0
+    return saved
 
 
 def test_repair_css(api):
@@ -589,3 +600,113 @@ def test_delete_stylesheet(api):
         }
     request(url + "/restore", dict(expected_version=saved["version"], version=base))
     assert request(url + "/download") == original
+
+
+def assert_mixed_export(url, base, version, damaged, original, faults):
+    assert tool(url, "inspect")["status"] == "ready"
+    assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
+    assert tool(url, "check")["summary"]["total"] == 0
+    diff = tool(url, "diff", view="resource", base=base, target=version)
+    assert {item["path"] for item in diff["items"]} == {f.path for f in faults}
+    exported = request(url + "/download", book_version=version)
+    with ZipFile(BytesIO(exported)) as fixed, ZipFile(BytesIO(original)) as clean:
+        assert fixed.namelist() == clean.namelist()
+        assert fixed.getinfo("mimetype").compress_type == 0
+        assert all(fixed.read(path) == clean.read(path) for path in clean.namelist())
+    assert request(url + "/download?version=" + base) == damaged
+    request(url + "/restore", dict(expected_version=version, version=base))
+    assert request(url + "/download") == damaged
+    assert (
+        request(url + "/download?version=" + version, book_version=version) == exported
+    )
+
+
+def test_mixed_container_damage(api):
+    original = (CASE / "original.epub").read_bytes()
+    damaged = damage(original, CONTAINER_ERRORS)
+    book = request(api, damaged)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    info = tool(url, "inspect")
+    assert info["status"] == "container_only" and info["stage"] == "mimetype"
+    names = {item["path"] for item in tool(url, "list", view="container")["items"]}
+    assert "mimetype" not in names and "EPUB/book.opf" in names
+    package = [
+        dict(op="create", path="mimetype", content="application/epub+zip"),
+        source_change(
+            url, base, "META-INF/container.xml", "EPUB/lost.opf", "EPUB/book.opf"
+        ),
+        source_change(url, base, "EPUB/book.opf", 'idref="absent"', 'idref="ch1"'),
+    ]
+    # The spine error is masked until both earlier checks succeed.
+    for count in (1, 2):
+        partial = dict(expected_version=base, changes=package[:count])
+        for route in ("/tools/edit", "/patches"):
+            request(url + route, partial, status=422)
+        assert len(request(url + "/versions")) == 1
+        assert request(url + "/download") == damaged
+    first = repair_stage(url, base, package)
+    assert tool(url, "inspect")["status"] == "ready"
+    assert tool(url, "list", view="navigation_issues")["summary"] == {
+        "present": 6,
+        "missing_anchor": 1,
+    }
+    assert (
+        tool(url, "check", path="EPUB/book.css", severity="error")["filtered_total"] > 0
+    )
+    request(url + "/download", status=422)
+    final = repair_stage(
+        url,
+        first,
+        [
+            source_change(
+                url, first, "EPUB/nav.xhtml", "ch2.xhtml#absent", "ch2.xhtml"
+            ),
+            source_change(
+                url, first, "EPUB/book.css", "line-height 1.85", "line-height: 1.85"
+            ),
+        ],
+    )
+    assert_mixed_export(url, base, final, damaged, original, CONTAINER_ERRORS)
+
+
+def test_mixed_chapter_damage(api):
+    original = (CASE / "original.epub").read_bytes()
+    damaged = damage(original, CHAPTER_ERRORS)
+    book = request(api, damaged)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    info = tool(url, "inspect")
+    assert info["status"] == "partial" and info["spine"]["failed"] == 2
+    assert {i["path"]: i["reason"] for i in info["exceptions"]} == {
+        "EPUB/lost.xhtml": "missing_resource",
+        "EPUB/ch4.xhtml": "unreadable_xhtml",
+    }
+    assert tool(url, "list", view="navigation_issues")["summary"] == {
+        "present": 6,
+        "missing_file": 1,
+    }
+    changes = [
+        source_change(url, base, "EPUB/book.opf", "lost.xhtml", "ch2.xhtml"),
+        source_change(url, base, "EPUB/ch4.xhtml", "</broken>", "</body>"),
+        source_change(url, base, "EPUB/nav.xhtml", "gone.xhtml", "ch3.xhtml"),
+        source_change(url, base, "EPUB/ch1.xhtml", "missing.css", "book.css"),
+    ]
+    invalid = changes[:-1] + [changes[-1] | {"column": 0}]
+    request(url + "/patches", dict(expected_version=base, changes=invalid), status=422)
+    assert (
+        len(request(url + "/versions")) == 1 and request(url + "/download") == damaged
+    )
+    first = repair_stage(url, base, changes)
+    assert tool(url, "check")["summary"]["total"] == 0
+    # Use the fixture's layout baseline, not a general rule about indentation.
+    final = repair_stage(
+        url,
+        first,
+        [
+            source_change(
+                url, first, "EPUB/book.css", "text-indent: 20em", "text-indent: 2em"
+            )
+        ],
+    )
+    assert_mixed_export(url, base, final, damaged, original, CHAPTER_ERRORS)
