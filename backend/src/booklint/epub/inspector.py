@@ -15,6 +15,7 @@ from .container import (
     parse,
     resolve,
 )
+from .navigation import navigation
 from .xhtml import paragraphs
 
 
@@ -114,7 +115,7 @@ class StructureError(ValueError):
     """Safe archive whose package cannot supply a reading order."""
 
 
-def inspect_book(data, *, resources_only=False, tolerant=False):
+def inspect_book(data, *, resources_only=False, navigation_only=False, tolerant=False):
     with open_container(data) as z:
         names = set(z.namelist())
         remaining = MAX_TOTAL_XML_BYTES
@@ -142,6 +143,11 @@ def inspect_book(data, *, resources_only=False, tolerant=False):
             stage = "package"
             package = read_xml(opf)
             manifest = _build_manifest(package)
+            if navigation_only:
+                return {
+                    "version": version,
+                    **navigation(opf, manifest, names, read_xml),
+                }
             if resources_only:
                 return {
                     "version": version,

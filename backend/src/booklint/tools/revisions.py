@@ -11,7 +11,14 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from ..epub import inspect_book
 from ..epub.container import open_container
 from ..epub.snapshot import Snapshot
-from ..patch import MAX_BATCH, Patch, SourcePatch, apply_batch
+from ..patch import (
+    MAX_BATCH,
+    MAX_CREATE_CHARS,
+    CreatePatch,
+    Patch,
+    SourcePatch,
+    apply_batch,
+)
 from ..storage import VersionConflictError
 from ..workspace import BookWorkspace
 from .common import ToolError
@@ -54,32 +61,52 @@ class Edit(Replacement):
     start: int = Field(ge=0)
 
 
+class CreateFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    op: Literal["create"]
+    path: str = Field(min_length=1, max_length=512)
+    content: str = Field(min_length=1, max_length=MAX_CREATE_CHARS)
+
+
 class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_version: Version
-    changes: list[Edit | SourceEdit] = Field(min_length=1, max_length=MAX_BATCH)
+    changes: list[Edit | SourceEdit | CreateFile] = Field(
+        min_length=1, max_length=MAX_BATCH
+    )
 
     def patches(self):
-        return [
-            SourcePatch(version=self.expected_version, **edit.model_dump())
-            if isinstance(edit, SourceEdit)
-            else Patch(
-                version=self.expected_version,
-                chapter=edit.spine_index,
-                **edit.model_dump(exclude={"spine_index"}),
-            )
-            for edit in self.changes
-        ]
+        result = []
+        for edit in self.changes:
+            if isinstance(edit, CreateFile):
+                result.append(
+                    CreatePatch(self.expected_version, edit.path, edit.content)
+                )
+            elif isinstance(edit, SourceEdit):
+                result.append(
+                    SourcePatch(version=self.expected_version, **edit.model_dump())
+                )
+            else:
+                result.append(
+                    Patch(
+                        version=self.expected_version,
+                        chapter=edit.spine_index,
+                        **edit.model_dump(exclude={"spine_index"}),
+                    )
+                )
+        return result
 
 
 def _describe(patch):
+    if isinstance(patch, CreatePatch):
+        return dict(op="create", **asdict(patch))
     if isinstance(patch, SourcePatch):
         return asdict(patch)
     return dict(asdict(patch), spine_index=patch.chapter)
 
 
 def edit(book: BookContext, args: Batch, *, approved: bool = False):
-    """预览基于同一版本的正文或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
+    """预览基于同一版本的正文、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
     if approved:
         saved, result = book.space.commit_batch(
             book.tenant, book.book_id, args.expected_version, args.patches()

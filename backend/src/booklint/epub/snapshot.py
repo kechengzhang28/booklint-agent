@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
-from zipfile import ZIP_STORED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 
 @dataclass(frozen=True)
@@ -64,17 +64,32 @@ class Snapshot:
         with self.reader() as fetch:
             yield Archive(self, fetch)
 
-    def revised(self, updates: dict[str, bytes]):
+    def revised(
+        self, updates: dict[str, bytes], *, additions: dict[str, bytes] | None = None
+    ):
         files = self.files.copy()
         for path, data in updates.items():
             files[path] = Member(
                 sha256(data).hexdigest(), len(data), files[path].compression
             )
+        additions = additions or {}
+        for path, data in additions.items():
+            if path in files:
+                raise ValueError("禁止覆盖已有文件")
+            member = Member(
+                sha256(data).hexdigest(),
+                len(data),
+                ZIP_STORED if path == "mimetype" else ZIP_DEFLATED,
+            )
+            if path == "mimetype":
+                files = {path: member, **files}
+            else:
+                files[path] = member
         return Snapshot(
             identity(files),
             files,
             self.reader,
-            self.pending | updates,
+            self.pending | updates | additions,
             sum(m.size for m in files.values()),
         )
 

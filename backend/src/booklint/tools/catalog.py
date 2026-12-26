@@ -11,15 +11,23 @@ from ..epub.snapshot import version_of
 
 class ListArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    view: Literal["container", "spine", "resources", "exceptions"] = Field(
-        default="spine", description="ZIP 条目、阅读顺序、OPF 资源或未读取条目"
+    view: Literal[
+        "container",
+        "spine",
+        "resources",
+        "navigation",
+        "navigation_issues",
+        "exceptions",
+    ] = Field(
+        default="spine",
+        description="ZIP 条目、阅读顺序、OPF 资源、导航目标或未读取条目",
     )
     offset: int = Field(default=0, ge=0, description="跳过的条目数，从 0 开始")
     limit: int = Field(default=20, ge=1, le=50, description="单页条目上限")
 
 
 def list_entries(data: bytes, args: ListArgs):
-    """分页列出ZIP 条目、阅读顺序、资源清单或读取异常，不返回正文。"""
+    """分页列出ZIP 条目、阅读顺序、资源清单、导航目标或读取异常，不返回正文。"""
     if args.view == "container":
         with open_container(data) as archive:
             names = archive.namelist()
@@ -43,8 +51,14 @@ def list_entries(data: bytes, args: ListArgs):
                 items=items,
                 next_offset=end if end < len(names) else None,
             )
-    book = inspect_book(data, resources_only=args.view == "resources")
-    if args.view == "resources":
+    book = inspect_book(
+        data,
+        resources_only=args.view == "resources",
+        navigation_only=args.view in {"navigation", "navigation_issues"},
+    )
+    if args.view == "navigation_issues":
+        items = [i for i in book["items"] if i["status"] not in {"present", "external"}]
+    elif args.view in {"resources", "navigation"}:
         items = book["items"]
     else:
         items = []
@@ -63,6 +77,7 @@ def list_entries(data: bytes, args: ListArgs):
             )
     end = args.offset + args.limit
     return {
+        **({"summary": book["summary"]} if "summary" in book else {}),
         "version": book["version"],
         "view": args.view,
         "offset": args.offset,

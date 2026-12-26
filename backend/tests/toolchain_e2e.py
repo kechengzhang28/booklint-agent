@@ -314,3 +314,83 @@ def test_container_diagnostics(api):
         request(url + "/download?version=" + book["original_version"]) == buf.getvalue()
     )
     assert saved["version"] != book["original_version"]
+
+
+def test_create_mimetype(api):
+    buf = BytesIO()
+    with ZipFile(CASE / "input.epub") as src, ZipFile(buf, "w") as dest:
+        for entry in src.infolist():
+            if entry.filename != "mimetype":
+                dest.writestr(entry, src.read(entry))
+    original = buf.getvalue()
+    book = request(api, original)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    assert tool(url, "inspect")["stage"] == "mimetype"
+    batch = dict(
+        expected_version=base,
+        changes=[dict(op="create", path="mimetype", content="application/epub+zip")],
+    )
+    assert tool(url, "edit", **batch)["paths"] == ["mimetype"]
+    assert request(url + "/download") == original
+    target = request(url + "/patches", batch)["version"]
+    assert tool(url, "diff")["items"] == [
+        dict(kind="resource", path="mimetype", status="added")
+    ]
+    assert tool(url, "check")["summary"]["total"] == 0
+    with (
+        ZipFile(BytesIO(request(url + "/download"))) as fixed,
+        ZipFile(CASE / "input.epub") as src,
+    ):
+        assert (
+            fixed.namelist()[0] == "mimetype"
+            and fixed.getinfo("mimetype").compress_type == 0
+        )
+        assert {p: fixed.read(p) for p in fixed.namelist()} == {
+            p: src.read(p) for p in src.namelist()
+        }
+    request(url + "/restore", dict(expected_version=target, version=base))
+    assert request(url + "/download") == original
+
+
+def test_repair_navigation(api):
+    buf = BytesIO()
+    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as dest:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "EPUB/nav.xhtml":
+                data = data.replace(b"ch1.xhtml", b"lost.xhtml").replace(
+                    b"ch2.xhtml", b"ch2.xhtml#absent"
+                )
+            dest.writestr(info, data)
+    book = request(api, buf.getvalue())
+    url = api + "/" + book["book_id"]
+    nav = tool(url, "list", view="navigation")
+    assert nav["summary"] == {"present": 5, "missing_anchor": 1, "missing_file": 1}
+    changes = []
+    for item in nav["items"]:
+        if item["status"] == "present":
+            continue
+        hit = tool(
+            url, "search", scope="source", path=item["path"], query=item["href"]
+        )["items"][0]
+        change = {k: hit[k] for k in ("path", "line", "column", "match")}
+        changes.append(
+            change
+            | dict(
+                replacement="ch1.xhtml"
+                if item["status"] == "missing_file"
+                else "ch2.xhtml"
+            )
+        )
+    batch = dict(expected_version=nav["version"], changes=changes)
+    assert tool(url, "edit", **batch)["paths"] == ["EPUB/nav.xhtml"]
+    assert tool(url, "list", view="navigation")["summary"] == nav["summary"]
+    request(url + "/patches", batch)
+    assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
+    assert tool(url, "check")["summary"]["total"] == 0
+    with (
+        ZipFile(BytesIO(request(url + "/download"))) as result,
+        ZipFile(CASE / "input.epub") as source,
+    ):
+        assert result.read("EPUB/nav.xhtml") == source.read("EPUB/nav.xhtml")
