@@ -158,7 +158,7 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
 
 
 def search(data: bytes, args: SearchArgs):
-    """按精确文本搜索正文段落或书内文本源码，返回可用 read 复现的命中位置。"""
+    """在正文或源码中精确检索，不支持正则。核对命中上下文后再预览替换。"""
     if args.scope == "source":
         version, hits, skipped, truncated = _search_source(data, args)
     else:

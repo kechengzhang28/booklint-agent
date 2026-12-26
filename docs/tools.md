@@ -55,7 +55,7 @@
 - external 仅标记外链，不会联网。unsupported_base 表示无法按普通相对路径判断。unreadable_target 表示无法解析目标以检查锚点。
 - 未声明导航、导航文件缺失或无法解析时会返回诊断条目。检查沿用 XML 大小限制，最多返回 10,000 条记录，超限会报错。
 
-通过 search 的 source 范围定位原文，用 edit 预览并提交后再次检查导航。此视图不判断目录文字是否与章节对应，也不代替导出前的 EPUBCheck。
+通过 search 的 source 范围定位原文，用 edit 预览并经确认提交后再次检查导航。此视图不判断目录文字是否与章节对应，也不代替导出前的 EPUBCheck。
 
 ### 3. `read`
 
@@ -134,6 +134,24 @@
 ```
 
 同一批坐标均相对原始版本。按位置逆序应用，重新读取全书并核对正文。不可见的书籍或版本返回 404，版本过期或区间重叠返回 409，原文不符或无法安全修改返回 422。失败后先重新读取版本，避免盲目重试。版本列表按内容去重，恢复操作不会额外生成审计记录。
+
+## 模型工具适配层
+
+集成时由调用方绑定书籍和租户，用 `booklint.tools.agent.agent_catalog()` 获取模型说明和参数 Schema，用 `run_agent_tool(book, name, params)` 执行。以下名称仅供 Python 适配层使用，HTTP 接口保持原有名称和参数。模型提示来自工具定义与字段描述，无需把本页传给模型。
+
+模型可以调用六个只读工具 `inspect`、`list`、`read`、`search`、`check`、`diff`。五个预览工具统一接收 `expected_version` 和同类操作数组 `changes`，每项无需指定 `op`。
+
+| 工具 | 每项参数 |
+| --- | --- |
+| preview_text | spine_index、paragraph、original、replacement，可选 start |
+| preview_source | path、line、original、replacement，可选 column |
+| preview_create | path、content |
+| preview_move | path、destination |
+| preview_delete | path |
+
+正文在指定段落内匹配，源码在指定行内匹配。唯一命中会补全从 0 开始的 Unicode 字符偏移。显式坐标必须与原文一致。所有操作针对同一版本解析，整批通过才返回预览。模型不能调用 `edit` 或 `commit_edits`。提交由应用另行处理。
+
+成功响应包含 `ok: true` 和 `result`。失败时读取 `error.code`、`message`、`change_index` 和 `next_step`。索引从 0 开始，无法归因到单项时为 null。例如 `anchor_ambiguous` 最多返回五个候选及前后文，核对后指定坐标重试。遇到 `anchor_not_found` 应重新检索，遇到 `stale_version` 应刷新版本并重新核对整批。
 
 ## 工作版本工具
 

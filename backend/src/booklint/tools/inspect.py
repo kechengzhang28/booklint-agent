@@ -11,7 +11,7 @@ class InspectArgs(BaseModel):
 
 
 def inspect(data: bytes, _args: InspectArgs):
-    """概览书籍元数据、资源与正文规模，定位未读取的条目。"""
+    """首次读书时查看版本、统计与解析状态。正文用 read，结构异常先用 list。"""
     book = inspect_book(data, tolerant=True)
     if book.get("status") == "container_only":
         return book

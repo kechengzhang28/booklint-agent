@@ -28,7 +28,10 @@ booklint-agent/
 │   │   │   ├── catalog.py       # list 工具
 │   │   │   ├── read.py          # read 工具
 │   │   │   ├── search.py        # search 工具
-│   │   │   ├── revisions.py     # 工作副本上下文、edit 和 diff
+│   │   │   ├── agent.py         # 模型工具白名单、Schema 和错误响应
+│   │   │   ├── anchors.py       # 在当前快照解析原文锚点，生成 Batch
+│   │   │   ├── revisions.py     # 工作副本上下文、edit 预览和独立提交函数
+│   │   │   ├── comparison.py    # diff 资源和正文比较
 │   │   │   └── check.py         # check 工具（EPUBCheck 只读诊断）
 │   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
@@ -43,6 +46,7 @@ booklint-agent/
     ├── biome.json               # Biome 检查与格式配置
     └── src/
         ├── Reader.tsx           # 阅读预览、EPUBCheck 校验与重复标点复核
+        ├── playgroundTools.ts   # 参数模板、搜索命中转换与提交条件
         └── Playground.tsx       # /dev 开发者工具工作台
 ```
 
@@ -66,3 +70,10 @@ booklint-agent/
 工具直接读取快照。修改预览只在内存中叠加变更，回读通过后提交只写入变化对象。数据库事务同时登记新清单并按预期版本推进指针。原书校验使用原始 ZIP，工作版本执行 check 或下载时才打包。资源差异比较直接使用清单中的摘要。
 
 书库先校验 ZIP 安全性，并要求至少有正确的 mimetype、META-INF/container.xml 或 .opf 文件之一。包结构解析失败时允许以 container_only 状态保存原书，按路径诊断。独立检查接口 /api/epub/inspect 继续严格解析。源码补丁按路径和行列定位，复用正文补丁的版本检查、预览和提交入口。修改后回读文件并解析包结构。新增文本文件通过 create 显式声明，在内存清单中与源码替换合并验证，确认后才持久化。移动和重命名在同一清单中更新路径与引用，内容未变化的文件复用原对象。删除仅从候选版本清单移除路径，复用 XML 与 CSS 引用扫描，提交前检查保留文档和阅读顺序。对象压实和无引用对象回收是后续工作。
+
+
+## 编辑工具与写入边界
+
+工具注册表中的 `edit` 只生成内存预览。书库的 `POST /api/books/{book_id}/patches` 单独调用 `commit_edits`，工作空间重新核对版本并应用补丁。差异视图由 `tools/comparison.py` 计算，无需提交权限。
+
+工作台仅允许确认当前文件、本次成功预览和未修改的参数。该检查属于界面交互，后端提交接口仍可直接调用。接入 Agent 时应将提交接口留在可信调用方，不能将工作台状态当作服务端授权凭证。

@@ -322,7 +322,8 @@ def test_long_diff_and_raw_upload(tmp_path):
 
     from booklint.app import app
     from booklint.tools import run_tool
-    from booklint.tools.revisions import BookContext, DiffArgs
+    from booklint.tools.comparison import DiffArgs
+    from booklint.tools.revisions import BookContext
 
     data = sample()
     assert TestClient(app).post("/api/dev/tools/diff", content=data).status_code == 422
@@ -345,7 +346,7 @@ def test_search_to_edit_and_diff_views(tmp_path):
     from test_epub import sample
 
     from booklint.tools import TOOLS, run_tool
-    from booklint.tools.revisions import BookContext, edit
+    from booklint.tools.revisions import BookContext, commit_edits
 
     space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
     book = space.import_book("tenant-a", sample())
@@ -363,7 +364,7 @@ def test_search_to_edit_and_diff_views(tmp_path):
         )
     args = dict(expected_version=book.current_version, changes=changes)
     assert call("edit", **args)["changes"][0]["spine_index"] == 1
-    edit(context, TOOLS["edit"][0].model_validate(args), approved=True)
+    commit_edits(context, TOOLS["edit"][0].model_validate(args))
     assert call("diff", view="resource")["total"] == 1
     assert call("diff", view="paragraph")["total"] == 1
     page = call("diff", view="patch", limit=1)
@@ -384,7 +385,7 @@ def test_search_to_edit_and_diff_views(tmp_path):
 
 
 def test_patch_diff_bounds():
-    from booklint.tools.revisions import _spans
+    from booklint.tools.comparison import _spans
 
     (insert,) = _spans("风声", "风雨声", "patch")
     assert insert["original"] == "" and insert["replacement"] == "雨"
@@ -398,7 +399,7 @@ def test_cas_overlay_reuses_members_and_survives_reopen(tmp_path, monkeypatch):
     from disk_objectstore import Container
 
     from booklint.epub.snapshot import Snapshot
-    from booklint.tools.revisions import Batch, BookContext, edit
+    from booklint.tools.revisions import Batch, BookContext, commit_edits, edit
 
     repo = _MemoryRepository()
     space = BookWorkspace(FileStore(tmp_path), repo)
@@ -423,7 +424,7 @@ def test_cas_overlay_reuses_members_and_survives_reopen(tmp_path, monkeypatch):
             changes.setattr(Snapshot, "pack", forbidden)
             edit(ctx, args)
             assert set(container.list_all_objects()) == keys
-            result = edit(ctx, args, approved=True)
+            result = commit_edits(ctx, args)
         assert len(set(container.list_all_objects()) - keys) == 1
         assert not space.store.exists("a", result["version"])
         fresh = BookWorkspace(FileStore(tmp_path), repo)
@@ -484,3 +485,14 @@ def test_cas_missing_object_fails_closed(tmp_path):
     assert space.download_bytes("a", loaded) == space.store.get(
         "a", book.original_version
     )
+
+
+def test_registered_edit_has_no_commit_switch():
+    from inspect import signature
+
+    from booklint.tools import TOOLS
+    from booklint.tools.revisions import commit_edits, edit
+
+    assert TOOLS["edit"][1] is edit
+    assert tuple(signature(edit).parameters) == ("book", "args")
+    assert all(handler is not commit_edits for _, handler in TOOLS.values())

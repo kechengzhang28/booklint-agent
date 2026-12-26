@@ -5,9 +5,10 @@ from time import perf_counter
 from .catalog import ListArgs, list_entries
 from .check import CheckArgs, check_epub
 from .common import ToolError
+from .comparison import DiffArgs, diff
 from .inspect import InspectArgs, inspect
 from .read import ReadArgs, read
-from .revisions import Batch, BookContext, DiffArgs, diff, edit
+from .revisions import Batch, BookContext, edit
 from .search import SearchArgs, search
 
 TOOLS = {

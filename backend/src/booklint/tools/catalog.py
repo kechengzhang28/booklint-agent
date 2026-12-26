@@ -27,7 +27,7 @@ class ListArgs(BaseModel):
 
 
 def list_entries(data: bytes, args: ListArgs):
-    """分页列出ZIP 条目、阅读顺序、资源清单、导航目标或读取异常，不返回正文。"""
+    """分页查找章节、文件或导航问题。包结构损坏时用 container，正文用 read。"""
     if args.view == "container":
         with open_container(data) as archive:
             names = archive.namelist()
