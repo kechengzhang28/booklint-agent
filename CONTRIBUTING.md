@@ -39,3 +39,13 @@ uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
 常规测试中的 PostgreSQL 集成用例需要将 `TEST_DATABASE_URL` 指向隔离的测试数据库。使用有建表权限的非超级用户。未配置时，RLS、多进程发布、故障回滚等用例会跳过。
 
 在仓库根目录运行 `uv run --project backend --locked pytest -q backend/tests/storage_e2e.py`，验证停写备份、跨实例还原、历史版本下载与恢复后写入。此测试使用独立的临时 Compose 项目。详见[备份与恢复](docs/guides/operations.md#验证备份与恢复)。
+
+## 文档写作约定
+
+新增或调整功能时，请同步更新 `docs/` 对应页面，并保持面向人类读者可读：
+
+- **按职责归位**：启动、概念、操作指南、参考手册、架构和测试各归其页；不要往现有长段末尾追加电报句。
+- **主流程在前**：每个工具或接口先写一句话用途、使用时机和真实请求/响应示例，限制与注意事项集中放在末尾或 `::: warning` / `::: tip` 提示框中。
+- **统一代码格式**：工具名、字段名、路径、HTTP 方法、状态码、错误码和环境变量统一使用反引号（如 `` `POST /api/books` ``、`` `spine_index` ``）。
+- **控制段落密度**：单段尽量不超过 3 行；多个独立规则优先用列表或表格表达。
+- **验证构建**：改动 `docs/` 后运行 `pnpm --dir docs build`，确保 VitePress 无报错、无死链。
