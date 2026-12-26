@@ -20,6 +20,7 @@ booklint-agent/
 │   │   │   ├── deletion.py      # 保护关键路径，校验删除后的保留文件引用
 │   │   │   ├── relocate.py      # 基于原始路径解析 XML 与 CSS 引用，计算移动后的相对地址
 │   │   │   ├── navigation.py    # XHTML 导航与 NCX 目标验证
+│   │   │   ├── source.py        # 文本扩展名与源码大小上限常量
 │   │   │   └── inspector.py     # manifest、资源统计与 spine 解析
 │   │   ├── tools/               # 工具注册表
 │   │   │   ├── __init__.py      # TOOLS 注册表与 run_tool
@@ -35,13 +36,13 @@ booklint-agent/
 │   │   │   └── check.py         # check 工具（EPUBCheck 只读诊断）
 │   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
-│   │   ├── storage/             # 持久化基础层（已实现并单测）
+│   │   ├── storage/             # 持久化层（CAS 对象库、文件存储与 PostgreSQL 仓储）
 │   │   │   ├── cas.py           # 每租户独立的 disk-objectstore
 │   │   │   ├── files.py         # 按租户隔离的内容寻址文件存储
 │   │   │   ├── schema.sql       # books / book_versions 表与 RLS 策略
 │   │   │   └── postgres.py      # psycopg 仓储与乐观锁版本更新
 │   │   └── workspace.py         # BookWorkspace 工作副本服务（协调存储与补丁）
-│   └── tests/                   # pytest 单元测试
+│   └── tests/                   # pytest 单元测试、PostgreSQL 验收与 Docker 端到端测试
 └── frontend/
     ├── biome.json               # Biome 检查与格式配置
     └── src/
@@ -74,6 +75,6 @@ booklint-agent/
 
 ## 编辑工具与写入边界
 
-工具注册表中的 `edit` 只生成内存预览。书库的 `POST /api/books/{book_id}/patches` 单独调用 `commit_edits`，工作空间重新核对版本并应用补丁。差异视图由 `tools/comparison.py` 计算，无需提交权限。
+工具注册表中的 `edit` 只生成内存预览。书库的 `POST /api/books/{book_id}/patches` 单独调用 `commit_edits`，工作空间重新核对版本并应用补丁。差异视图由 `tools/comparison.py` 计算，无需提交权限。模型侧适配层（`tools/agent.py`）仅开放六个只读工具和五个预览工具，经 `tools/anchors.py` 解析原文锚点后复用 `preview_batch`，不暴露 `edit` 或 `commit_edits`。
 
 工作台仅允许确认当前文件、本次成功预览和未修改的参数。该检查属于界面交互，后端提交接口仍可直接调用。接入 Agent 时应将提交接口留在可信调用方，不能将工作台状态当作服务端授权凭证。

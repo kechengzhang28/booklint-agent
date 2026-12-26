@@ -28,6 +28,7 @@ docker compose ps
 | `POSTGRES_PASSWORD` | PostgreSQL 17 首次初始化密码（必填，修改不会更新已有数据库） | 无 |
 | `BOOKLINT_PORT` | 宿主机映射端口，变更后重新执行启动命令生效 | `18080` |
 | `EPUBCHECK_JAR` | 源码模式下指向官方 `epubcheck.jar`（保留相邻 `lib/` 目录） | Docker 内置 5.4.0 |
+| `BOOKLINT_ROOT` | 持久化书库根目录，存放原始 EPUB、租户 CAS 对象库与 `.booklint-db` | Compose 设为 `/data`；源码模式未设置时书库 API 返回 `503` |
 
 ### 常用运维命令
 
