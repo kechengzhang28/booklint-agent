@@ -33,7 +33,7 @@ Run before declaring a task done (see `CONTRIBUTING.md`):
 4. `uv run --project backend ruff check`
 5. `uv run --project backend ruff format --check`
 6. `uv run --project backend pytest -q`
-7. `uv run --project backend python smoke.py`
+7. `uv run --project backend python backend/smoke.py`
 
 ## Boundaries
 
