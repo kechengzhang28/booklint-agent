@@ -24,6 +24,8 @@ docker compose up -d --build --wait
 ## 文档索引
 
 - [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
+- [核心概念](docs/concepts.md) — 两种版本摘要、三态诊断与预览/提交机制
+- [端到端修复流程](docs/guides/repair-workflow.md) — 用《灯塔来信》样书走通诊断、定位、修改与导出
 - [HTTP 接口](docs/reference/http-api.md) — API 路由、书库接口与错误状态码
 - [工作台工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式
 - [模型工具适配层](docs/reference/agent-tools.md) — Python 适配层白名单、锚点解析与错误恢复

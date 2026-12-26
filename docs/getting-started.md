@@ -101,6 +101,8 @@ pnpm --dir frontend dev
 
 ## 下一步
 
+- 理解版本摘要、三态诊断与预览/提交：[核心概念](/concepts)
+- 用样书完整走通一次修复：[端到端修复流程](/guides/repair-workflow)
 - 了解升级、备份与恢复：[运维、备份与恢复](/guides/operations)
 - 查看 API 与工具参数：[HTTP 接口](/reference/http-api) · [工作台工具](/reference/tools)
 - 运行本地与端到端测试：[测试与回归](/testing)

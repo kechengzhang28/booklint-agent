@@ -18,11 +18,17 @@ export default defineConfig({
     sidebar: [
       {
         text: "入门",
-        items: [{ text: "快速开始", link: "/getting-started" }],
+        items: [
+          { text: "快速开始", link: "/getting-started" },
+          { text: "核心概念", link: "/concepts" },
+        ],
       },
       {
         text: "使用指南",
-        items: [{ text: "运维、备份与恢复", link: "/guides/operations" }],
+        items: [
+          { text: "端到端修复流程", link: "/guides/repair-workflow" },
+          { text: "运维、备份与恢复", link: "/guides/operations" },
+        ],
       },
       {
         text: "参考手册",

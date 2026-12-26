@@ -1,0 +1,255 @@
+# 端到端修复流程示例
+
+本页用仓库自带的虚构测试样书 `cases/001-lighthouse/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
+
+::: info 示例数据说明
+下文 `inspect`、`list`、`search`、`read` 和 `preview` 的 JSON 响应均直接运行自 `cases/001-lighthouse/input.epub`；你可以用同一本样书在 `/dev` 工作台里完全复现。
+:::
+
+## 第 1 步：导入书库
+
+在工作台上传 `input.epub` 并点击「保存到本地书库」，或直接调用：
+
+```sh
+curl -sS -X POST http://127.0.0.1:18080/api/books \
+  -H "Content-Type: application/epub+zip" \
+  --data-binary @cases/001-lighthouse/input.epub
+```
+
+保存返回的 `book_id` 和 `current_version`（下文用 `<book_id>` 代替）。后续所有工具请求都发往 `POST /api/books/<book_id>/tools/{name}`。
+
+## 第 2 步：概览书籍状态（`inspect`）
+
+请求体：`{}`
+
+响应节选：
+
+```json
+{
+  "result": {
+    "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+    "title": "灯塔来信 · 问题版",
+    "language": "zh-CN",
+    "author": "BookLint 样书组",
+    "epub_version": "3.0",
+    "opf": "EPUB/book.opf",
+    "resources": { "total": 10, "xhtml": 8, "css": 1, "images": 1 },
+    "size_bytes": 3145923,
+    "size_kind": "archive",
+    "status": "ready",
+    "spine": { "total": 8, "readable": 8, "failed": 0, "skipped": 0 },
+    "paragraphs": 155,
+    "characters": 5790,
+    "exceptions": [],
+    "more_exceptions": false
+  },
+  "duration_ms": 5.33
+}
+```
+
+这里 `status` 为 `ready`，8 个阅读条目全部可读，记下 `version` 供后续核对。
+
+## 第 3 步：查看章节列表（`list`）
+
+请求体：
+
+```json
+{ "view": "spine", "offset": 0, "limit": 2 }
+```
+
+响应：
+
+```json
+{
+  "result": {
+    "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+    "view": "spine",
+    "offset": 0,
+    "total": 8,
+    "items": [
+      { "spine_index": 1, "title": "封面", "path": "EPUB/cover.xhtml", "paragraphs": 0, "reason": null },
+      { "spine_index": 2, "title": "灯塔来信", "path": "EPUB/title.xhtml", "paragraphs": 7, "reason": null }
+    ],
+    "next_offset": 2
+  },
+  "duration_ms": 2.04
+}
+```
+
+`next_offset` 为 `2` 表示还有下一页；为 `null` 时表示已经翻完。
+
+## 第 4 步：定位问题文本（`search`）
+
+假设我们要查找重复的中文逗号 `迎着光举起，，`。
+
+请求体：
+
+```json
+{ "query": "迎着光举起，，", "scope": "content", "context_chars": 10 }
+```
+
+响应：
+
+```json
+{
+  "result": {
+    "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+    "scope": "content",
+    "query": "迎着光举起，，",
+    "offset": 0,
+    "total": 1,
+    "truncated": false,
+    "skipped": 0,
+    "items": [
+      {
+        "spine_index": 3,
+        "path": "EPUB/ch1.xhtml",
+        "paragraph": 6,
+        "start": 3,
+        "end": 10,
+        "original": "迎着光举起，，",
+        "match": "迎着光举起，，",
+        "context": "我把信迎着光举起，，纸里浮出一条细细的航"
+      }
+    ],
+    "next_offset": null
+  },
+  "duration_ms": 3.13
+}
+```
+
+## 第 5 步：回读完整段落确认（`read`）
+
+修改前先回读整段，避免只看片段造成误改。
+
+请求体：
+
+```json
+{ "spine_index": 3, "start": 6, "limit": 1 }
+```
+
+响应：
+
+```json
+{
+  "result": {
+    "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+    "path": "EPUB/ch1.xhtml",
+    "unit": "paragraph",
+    "total": 26,
+    "items": [
+      {
+        "number": 6,
+        "column": 0,
+        "text": "我把信迎着光举起，，纸里浮出一条细细的航线。那是白芦港旧船票的水印。小时候父亲从售票处讨来成捆的废票，用背面教我写字。别人的大字本一页能写八十个字，我的每写十二个就得翻面。"
+      }
+    ],
+    "next": { "start": 7, "column": 0 }
+  },
+  "duration_ms": 3.55
+}
+```
+
+确认无误：第 3 条（`EPUB/ch1.xhtml`）第 6 段确实多了一个逗号。
+
+## 第 6 步：预览修改（`edit`）
+
+在工作台可直接点击搜索结果旁的「带入 edit」，把 `replacement` 改成 `迎着光举起，`；也可以调用 `POST /api/books/<book_id>/tools/edit` 或 `/preview`。
+
+请求体：
+
+```json
+{
+  "expected_version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+  "changes": [
+    {
+      "spine_index": 3,
+      "paragraph": 6,
+      "start": 3,
+      "original": "迎着光举起，，",
+      "replacement": "迎着光举起，"
+    }
+  ]
+}
+```
+
+预览响应（**尚未写入**）：
+
+```json
+{
+  "base": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+  "paths": ["EPUB/ch1.xhtml"],
+  "changes": [
+    {
+      "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+      "chapter": 3,
+      "paragraph": 6,
+      "start": 3,
+      "original": "迎着光举起，，",
+      "replacement": "迎着光举起，",
+      "spine_index": 3
+    }
+  ]
+}
+```
+
+## 第 7 步：确认提交（`POST /patches`）
+
+工作台点击「确认提交到工作副本」，或把**完全相同的请求体**发到 `POST /api/books/<book_id>/patches`。
+
+响应会在预览字段基础上额外返回新版本号 `version`（书库工作版本采用文件清单 SHA-256）。如果期间书籍已被其他请求修改，会收到 `409`，需刷新版本并重新预览。
+
+## 第 8 步：查看差异（`diff`）
+
+工作台点击「填入本次 diff 参数」，或调用 `diff` 工具比较两个版本：
+
+```json
+{
+  "base": "<修改前版本>",
+  "target": "<提交返回的新版本>",
+  "view": "patch",
+  "limit": 5
+}
+```
+
+逐处视图响应示例（`target` 为示例占位摘要）：
+
+```json
+{
+  "base": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
+  "target": "<提交返回的新版本>",
+  "view": "patch",
+  "offset": 0,
+  "total": 1,
+  "items": [
+    {
+      "kind": "patch",
+      "path": "EPUB/ch1.xhtml",
+      "spine_index": 3,
+      "chapter": 3,
+      "paragraph": 6,
+      "start": 9,
+      "original": "，",
+      "replacement": "",
+      "original_length": 1,
+      "replacement_length": 0,
+      "truncated": false,
+      "target_start": 9,
+      "coarse": false
+    }
+  ],
+  "next_offset": null
+}
+```
+
+## 第 9 步：复检并导出修订版
+
+1. 调用 `check` 工具（`{ "severity": "all", "offset": 0, "limit": 20 }`），确认没有新增问题。
+2. 下载修订版（须通过 EPUBCheck 导出检查，否则拦截）：
+
+```sh
+curl -fL -D - -o revised.epub \
+  "http://127.0.0.1:18080/api/books/<book_id>/download"
+```
+
+查看响应头中的 `X-Book-Version`（书库版本号）和 `X-EPUB-SHA256`（导出文件校验和）。如果需要回滚，调用 `POST /api/books/<book_id>/restore` 切回原书版本即可。
