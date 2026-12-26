@@ -44,3 +44,5 @@ jobs:
           uv run python smoke.py
       - name: Run lighthouse HTTP toolchain against isolated Compose services
         run: uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
+      - name: Restore database and complete book volume into a fresh Compose project
+        run: uv run --project backend --locked pytest -q backend/tests/storage_e2e.py
