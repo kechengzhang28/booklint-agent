@@ -81,7 +81,7 @@ class BookWorkspace:
         book_id: str | None = None,
         title: str | None = None,
     ) -> BookRecord:
-        metadata = inspect_book(data)
+        metadata = inspect_book(data, tolerant=True)
         resolved_title = (title or metadata["title"] or "未命名")[:256]
         resolved_id = book_id or uuid4().hex
         stored = self.store.put(tenant_id, data)

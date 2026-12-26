@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .epub import LIMIT, inspect_book
+from .epub.inspector import StructureError
 from .patch import PatchConflictError
 from .storage import (
     DEFAULT_TENANT_ID,
@@ -75,7 +76,7 @@ class Restore(BaseModel):
 def guarded(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
-    except ToolError as exc:
+    except (ToolError, StructureError) as exc:
         raise HTTPException(422, str(exc)) from exc
     except BookNotFoundError as exc:
         raise HTTPException(404, "书籍或版本不存在") from exc
@@ -119,7 +120,7 @@ def inspect_version(
     book_id: str, tenant: Tenant, space: Space, version: Version | None = None
 ):
     loaded = guarded(space.load_book, tenant, book_id, version)
-    return guarded(inspect_book, loaded.data)
+    return guarded(inspect_book, loaded.data, tolerant=True)
 
 
 @router.get("/{book_id}/versions")

@@ -267,3 +267,23 @@ def test_export_rejects_broken_link(api):
         request(url + "/download?version=" + book["original_version"])
         == buffer.getvalue()
     )
+
+
+def test_container_diagnostics(api):
+    buf = BytesIO()
+    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as target:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "META-INF/container.xml":
+                data = data.replace(b"EPUB/book.opf", b"EPUB/lost.opf")
+            target.writestr(entry, data)
+    book = request(api, buf.getvalue())
+    url = api + "/" + book["book_id"]
+    info = tool(url, "inspect")
+    assert info["stage"] == "package" and info["opf"] == "EPUB/lost.opf"
+    entries = tool(url, "list", view="container")["items"]
+    assert "EPUB/book.opf" in {item["path"] for item in entries}
+    assert tool(url, "search", query="lost.opf", scope="source")["total"] == 1
+    assert tool(url, "read", path="EPUB/book.opf")["items"]
+    assert tool(url, "check")["status"] == "issues_found"
+    assert request(url + "/download") == buf.getvalue()

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from disk_objectstore import Container
 from disk_objectstore.exceptions import NotExistent
 
-from ..epub import open_epub
+from ..epub.container import open_container
 from ..epub.snapshot import Member, Snapshot, encode, identity
 from .files import StorageError, StoredObject, _validate_tenant_id, _validate_version
 
@@ -63,7 +63,7 @@ class ObjectStore:
 
     def ingest(self, data: bytes, version: str) -> Snapshot:
         files = {}
-        with open_epub(data) as archive, self._container(create=True) as store:
+        with open_container(data) as archive, self._container(create=True) as store:
             for name in archive.namelist():
                 info = archive.getinfo(name)
                 digest = store.add_object(archive.read(name))
@@ -77,7 +77,7 @@ class ObjectStore:
             name: Member(digest, size, method)
             for name, digest, size, method in stored.manifest
         }
-        if len(files) != len(stored.manifest) or "mimetype" not in files:
+        if len(files) != len(stored.manifest):
             raise StorageError("无效的文件清单")
         if stored.object_key.startswith("cas:") and identity(files) != stored.version:
             raise StorageError("版本清单校验失败")

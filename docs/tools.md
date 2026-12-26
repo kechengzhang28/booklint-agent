@@ -28,9 +28,15 @@
 {}
 ```
 
+书库的 `inspect` 返回 `ready`、`partial` 或 `container_only`。最后一种表示无法建立阅读顺序，`stage` 指向失败环节（`mimetype`、`container`、`package` 或 `spine`）。此时可运行 EPUBCheck，或按以下顺序检查原始文件。正文段落编辑仍需有效的包结构。
+
+1. 调用 `list`，传入 `{"view":"container","offset":0,"limit":20}`，列出全部文件，包括未登记在 OPF 中的文件。
+2. 调用 `read`，传入 `{"path":"META-INF/container.xml"}` 查看包路径。文件缺失时从列表查找实际 OPF。
+3. 调用 `search`，使用 `scope: "source"` 检索源码，可用 `path` 限定目标。
+
 ### 2. `list`
 
-分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）或未读取条目（`exceptions`），不返回正文。
+分页列出阅读顺序（`spine`）、OPF 清单资源（`resources`）、未读取条目（`exceptions`）或容器文件（`container`），不返回正文。
 
 ```json
 { "view": "spine", "offset": 0, "limit": 20 }

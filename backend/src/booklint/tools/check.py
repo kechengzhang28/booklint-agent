@@ -53,7 +53,7 @@ def check_epub(data: bytes, args: CheckArgs):
     if not validation.slots.acquire(blocking=False):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:
-        inspect_book(data)
+        inspect_book(data, tolerant=True)
         issues = validation.check(packed(data))
     finally:
         validation.slots.release()

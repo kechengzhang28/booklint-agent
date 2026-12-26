@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..epub import inspect_book, open_epub
+from ..epub import inspect_book
+from ..epub.container import open_container
 from ..epub.snapshot import version_of
 from .common import MAX_SOURCE_BYTES, TEXT_EXTENSIONS, ToolError, decode_source_lines
 
@@ -108,9 +109,11 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
     version = version_of(data)
     hits: list[dict] = []
     skipped = 0
-    with open_epub(data) as z:
+    with open_container(data) as z:
         if args.path is not None:
-            if not args.path.lower().endswith(TEXT_EXTENSIONS):
+            if args.path != "mimetype" and not args.path.lower().endswith(
+                TEXT_EXTENSIONS
+            ):
                 raise ToolError("仅支持书内文本资源")
             if args.path not in z.namelist():
                 raise ToolError("书内未找到该路径，请核对 list 返回值")
@@ -119,7 +122,9 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
             target_paths = [args.path]
         else:
             target_paths = [
-                name for name in z.namelist() if name.lower().endswith(TEXT_EXTENSIONS)
+                name
+                for name in z.namelist()
+                if name == "mimetype" or name.lower().endswith(TEXT_EXTENSIONS)
             ]
 
         for path in target_paths:
