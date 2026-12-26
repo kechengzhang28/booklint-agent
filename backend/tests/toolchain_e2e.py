@@ -535,3 +535,57 @@ def test_move_chapter_and_stylesheet(api):
         )
     request(url + "/restore", dict(expected_version=saved["version"], version=base))
     assert request(url + "/download") == original
+
+
+def test_delete_stylesheet(api):
+    manifest = '<item id="legacy" href="legacy.css" media-type="text/css"/>'
+    link = '<link rel="stylesheet" type="text/css" href="legacy.css"/>'
+    target = "EPUB/legacy.css"
+    buf = BytesIO()
+    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "EPUB/book.opf":
+                data = data.replace(b"</manifest>", manifest.encode() + b"</manifest>")
+            if info.filename == "EPUB/ch1.xhtml":
+                data = data.replace(b"</head>", link.encode() + b"</head>")
+            out.writestr(info, data)
+        out.writestr(target, b".legacy { color: red; }")
+    original = buf.getvalue()
+    book = request(api, original)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    batch = dict(expected_version=base, changes=[dict(op="delete", path=target)])
+    for path, query in [("EPUB/book.opf", manifest), ("EPUB/ch1.xhtml", link)]:
+        for route in ("/tools/edit", "/patches"):
+            blocked = request(url + route, batch, status=409)
+            assert target in blocked["detail"] and path in blocked["detail"]
+        hit = tool(url, "search", scope="source", path=path, query=query)["items"][0]
+        batch["changes"].append(
+            {k: hit[k] for k in ("path", "line", "column", "match")}
+            | dict(replacement="")
+        )
+    preview = tool(url, "edit", **batch)
+    assert preview["paths"] == ["EPUB/book.opf", "EPUB/ch1.xhtml", target]
+    assert len(request(url + "/versions")) == 1
+    assert request(url + "/download") == original
+    saved = request(url + "/patches", batch)
+    assert saved["changes"] == preview["changes"]
+    request(url + "/patches", batch, status=409)
+    assert (
+        dict(kind="resource", path=target, status="removed")
+        in tool(url, "diff", view="resource")["items"]
+    )
+    assert tool(url, "diff", view="paragraph")["total"] == 0
+    assert tool(url, "check")["summary"]["total"] == 0
+    with (
+        ZipFile(
+            BytesIO(request(url + "/download", book_version=saved["version"]))
+        ) as fixed,
+        ZipFile(CASE / "input.epub") as src,
+    ):
+        assert {p: fixed.read(p) for p in fixed.namelist()} == {
+            p: src.read(p) for p in src.namelist()
+        }
+    request(url + "/restore", dict(expected_version=saved["version"], version=base))
+    assert request(url + "/download") == original

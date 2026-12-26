@@ -12,6 +12,12 @@ from lxml import etree as xml
 
 from .epub import inspect_book, open_epub, paragraphs, parse
 from .epub.container import MAX_TOTAL_XML_BYTES, MIME, open_container
+from .epub.deletion import (
+    DeleteConflictError,
+    DeletePatch,
+    remove_files,
+    validate_deletions,
+)
 from .epub.inspector import StructureError
 from .epub.relocate import MovePatch, Reference, Relocation
 from .epub.snapshot import Snapshot, version_of
@@ -45,7 +51,7 @@ class CreatePatch:
     content: str
 
 
-type Change = Patch | SourcePatch | CreatePatch | MovePatch
+type Change = Patch | SourcePatch | CreatePatch | MovePatch | DeletePatch
 MAX_CREATE_CHARS = 65536
 
 
@@ -406,10 +412,27 @@ def _move_batch(data, patches):
     return Revision(result, paths, patches, plan.references)
 
 
+def _delete_batch(data, patches, deletes):
+    edits = [p for p in patches if isinstance(p, SourcePatch)]
+    if len(edits) + len(deletes) != len(patches):
+        raise StructureError("删除只允许与明确的源码替换同批执行")
+    before, targets = validate_deletions(data, deletes)
+    if any(p.path in targets for p in edits):
+        raise DeleteConflictError("同一文件不能同时修改和删除")
+    staged = _source_batch(data, edits) if edits else Revision(data, [], [])
+    result = remove_files(staged.data, before, targets)
+    return Revision(
+        result, sorted(targets.union(staged.paths)), [*staged.changes, *deletes]
+    )
+
+
 def apply_batch(data: bytes | Snapshot, patches: list[Change]) -> Revision:
     """All offsets in a batch refer to the same immutable base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
+    deletes = [p for p in patches if isinstance(p, DeletePatch)]
+    if deletes:
+        return _delete_batch(data, patches, deletes)
     moves = [p for p in patches if isinstance(p, MovePatch)]
     if moves:
         if len(moves) != len(patches):

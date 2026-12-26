@@ -143,6 +143,24 @@
 
 从正文 search 结果取 spine_index、paragraph、start、original，补充 replacement，并用搜索版本作为 expected_version。工作台可点击「带入 edit」，再修改替换文本。旧参数 chapter 和 match 分别作为 spine_index 和 original 的别名，避免同时传入两种写法。使用上面的批量补丁参数，工具只返回预览。先用 read 核对原文，填入当前版本、章节、段落和位置。预览返回 base、paths 和 changes。工作台点击「确认提交到工作副本」后向 `/patches` 发送同一批参数。更改参数后须重新预览。传入 `approved` 等额外参数会返回 422。遇到 409 时刷新工作版本并重新定位。
 
+#### 删除书内文件
+
+在已入库书籍的「全部文件」中选择「准备删除」。工具填入以下参数，预览成功后才会显示带删除数量的确认按钮。
+
+~~~json
+{
+  "expected_version": "<当前版本>",
+  "changes": [{"op":"delete","path":"EPUB/legacy.css"}]
+}
+~~~
+
+- 只删除明确列出的文件。先在内存中应用同批源码替换，移除指定路径，再检查保留文件。仅被同批删除文件引用的目标可以一起移除。不会自动修改 OPF 或级联删除。
+- 收到 409 时先查看响应给出的引用来源。用 `search(scope="source")` 和 `read` 复核，再把清理引用的精确源码替换与 delete 一起预览。同批不得修改待删除文件，也不能混用正文编辑、create 或 move。版本过期时需要重新定位。
+- 禁止删除 mimetype、META-INF、包文档、主包声明的导航或阅读顺序中的章节。目录、缺失路径、签名或加密书籍、无法安全解析的引用文档均拒绝处理。扫描覆盖常见 XML 与 CSS 静态引用，并按主 OPF 声明识别无扩展名样式表和 XML 文档。检测到脚本、srcset、自定义基准等不支持的结构时会拒绝删除。
+- 批次不得改变包路径、阅读顺序或解析出的正文。任一步失败都不发布新版本。提交后核对 `diff(view="resource")` 的 removed 和 modified 项，再运行 check。原书和历史版本仍能恢复，删除不会清除底层共享对象。
+
+用 `uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py -k delete_stylesheet` 复现《灯塔来信》的样式表删除、复检、导出与恢复。
+
 #### 移动或重命名文件
 
 在书库的「全部文件」结果中选择「移动文件」，填写目标路径后预览。也可以向 edit 传入以下参数。两个路径都从书根目录开始，使用实际文件名，不能预先做 URL 编码。

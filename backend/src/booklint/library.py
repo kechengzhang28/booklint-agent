@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .epub import LIMIT, inspect_book
+from .epub.deletion import DeleteConflictError
 from .epub.inspector import StructureError
 from .patch import PatchConflictError
 from .storage import (
@@ -80,7 +81,7 @@ def guarded(operation, *args, **kwargs):
         raise HTTPException(422, str(exc)) from exc
     except BookNotFoundError as exc:
         raise HTTPException(404, "书籍或版本不存在") from exc
-    except (PatchConflictError, VersionConflictError) as exc:
+    except (PatchConflictError, VersionConflictError, DeleteConflictError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except (StorageError, OSError, psycopg.Error) as exc:
         raise HTTPException(503, "书库暂不可用或文件校验失败") from exc

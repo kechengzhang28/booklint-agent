@@ -1,6 +1,7 @@
 """Resolve links in their original location, then rebase both ends of each edge."""
 
 import posixpath
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
@@ -70,6 +71,8 @@ class Relocation:
     moves: dict[str, str]
     references: list[Reference] = field(default_factory=list)
 
+    check_target: Callable[[str, str], None] | None = None
+
     def record(self, path, old, new):
         if new != old:
             if len(self.references) >= MAX_REFERENCES:
@@ -88,6 +91,9 @@ class Relocation:
         if url.scheme or url.netloc or not url.path:
             return href
         old = resolve(source, href)
+        if self.check_target:
+            self.check_target(source, old)
+            return href
         new = self.moves.get(old, old)
         origin = posixpath.dirname(source)
         folder = posixpath.dirname(self.moves.get(source, source))
@@ -118,6 +124,12 @@ class Relocation:
             if token.type == "url" or (importing and token.type == "string"):
                 self._css_url(source, token)
             elif token.type == "function":
+                if self.check_target and token.lower_name in {
+                    "image-set",
+                    "-webkit-image-set",
+                    "image",
+                }:
+                    raise ValueError("不支持复杂 CSS 图像引用")
                 if token.lower_name == "url":
                     args = [
                         a
@@ -142,6 +154,8 @@ class Relocation:
 
     def _attribute(self, source, tag, name, value):
         if source == "META-INF/container.xml" and name == "full-path":
+            if self.check_target:
+                self.check_target(source, value)
             return self.record(source, value, self.moves.get(value, value))
         if name == "style" or (name in CSS_ATTRS and "url(" in value.lower()):
             return self.css(source, value)
@@ -151,16 +165,33 @@ class Relocation:
             return self.link(source, value)
         return value
 
+    def _check_dynamic(self, node, tag):
+        if not self.check_target:
+            return
+        if tag == "script" or any(
+            xml.QName(key).localname.lower().startswith("on") for key in node.attrib
+        ):
+            raise ValueError("脚本引用无法安全核对")
+        if tag == "meta" and node.get("http-equiv", "").lower() == "refresh":
+            raise ValueError("不支持动态跳转")
+        if tag == "item" and "scripted" in node.get("properties", "").split():
+            raise ValueError("不支持脚本文档")
+
     def xml_document(self, source, raw):
         count = len(self.references)
         root = parse(raw)
         tree = root.getroottree()
+        if self.check_target and tree.xpath(
+            '//processing-instruction("xml-stylesheet")'
+        ):
+            raise ValueError("无法核对 XML 样式表处理指令")
         if tree.docinfo.encoding.upper() != "UTF-8":
-            raise ValueError("移动仅支持 UTF-8 引用文档")
+            raise ValueError("仅支持 UTF-8 引用文档")
         for node in root.iter():
             if not isinstance(node.tag, str):
                 continue
             tag = xml.QName(node).localname
+            self._check_dynamic(node, tag)
             if (
                 tag == "base" and node.get("href") is not None
             ) or "{http://www.w3.org/XML/1998/namespace}base" in node.attrib:
@@ -179,18 +210,22 @@ class Relocation:
             xml_declaration=raw.lstrip(b"\xef\xbb\xbf").startswith(b"<?xml"),
         )
 
-    def scan(self, archive):
+    def scan(self, archive, *, types: dict[str, str] | None = None):
+        types = types or {}
         remaining = MAX_TOTAL_XML_BYTES
         updates = {}
         for path in archive.namelist():
-            if not path.lower().endswith((*XML_TYPES, ".css")):
+            if path not in types and not path.lower().endswith((*XML_TYPES, ".css")):
                 continue
             size = archive.getinfo(path).file_size
             remaining -= size
             if size > MAX_XML_BYTES or remaining < 0:
                 raise OverflowError("引用文档超限")
             raw = archive.read(path)
-            if path.lower().endswith(".css"):
+            if (
+                types.get(path, "css" if path.lower().endswith(".css") else "xml")
+                == "css"
+            ):
                 updated = self.css(path, raw.decode("utf-8")).encode("utf-8")
             else:
                 try:
