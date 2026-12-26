@@ -1,0 +1,91 @@
+# HTTP 接口
+
+本页列出 `booklint-agent` 的全部 HTTP 路由与常见状态码。工具参数细节见 [工作台工具](/reference/tools)。
+
+## 通用约定
+
+- 临时阅读、校验与工具执行接口通过请求体直接上传 EPUB 二进制文件。
+- 临时工具接口（`/api/dev/tools/{name}`）通过请求头 `X-Tool-Args` 传入 JSON 参数（非 ASCII 字符由前端自动做 Unicode 转义）。
+- 已入库书籍通过 `POST /api/books/{book_id}/tools/{name}` 直接以 JSON 请求体传参。
+- 租户身份由服务端依赖决定，HTTP 参数和请求头不能切换租户。
+
+## 基础与阅读页接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/health` | 健康检查，返回 `{"service":"booklint-agent","status":"ok"}` |
+| `POST` | `/api/epub/inspect` | 严格解析 EPUB，返回版本 SHA-256、元数据与章节纯文本 |
+| `POST` | `/api/epub/validate` | 运行 EPUBCheck，返回前 `50` 条错误/警告及总数 |
+| `POST` | `/api/epub/revise` | 对单处重复中文逗号（`，`）或句号（`。`）生成修订副本；需通过修改前后两次 EPUBCheck 且无新增警告才允许下载 |
+
+## 开发者工作台接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/api/dev/tools` | 列出已注册工具的名称、说明和 JSON Schema |
+| `POST` | `/api/dev/tools/{name}` | 执行临时工具，返回 `{ result, duration_ms }`（支持 `inspect`、`list`、`read`、`search`、`check`） |
+
+## 持久化书库 API（`/api/books`）
+
+### 导入书籍
+
+`POST /api/books` 直接上传 EPUB 字节：
+
+- `Content-Type` 必须为 `application/epub+zip` 或 `application/octet-stream`，否则返回 `415`。
+- 单文件上限 `64 MiB`，超限返回 `413`。
+- 返回 `book_id`、`title`、`original_version`、`current_version`。
+- 同一租户下重复导入相同原书会返回已有记录。
+
+### 书籍与版本操作
+
+下表路径均以 `/api/books/{book_id}` 为前缀。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `GET` | `/` | 查看章节及正文，可用查询参数 `version` 读取历史版本（容错模式） |
+| `GET` | `/versions` | 查看内容版本、父版本、种类与字节数（按内容去重） |
+| `POST` | `/preview` | 预览批量补丁，返回 `base`、`paths`、`changes`，不保存 |
+| `POST` | `/patches` | 确认后提交整批，额外返回新 `version` |
+| `POST` | `/tools/{name}` | 对已入库书籍调用 7 个工具之一（请求体为 JSON 参数） |
+| `POST` | `/restore` | 传入 `expected_version` 与目标 `version`，切换当前指针（保留历史版本） |
+| `GET` | `/download` | 可用 `version` 指定版本；原书原样返回，修订版须通过 EPUBCheck 导出检查 |
+
+### 版本号与字节数语义
+
+- 版本号均为 64 位小写十六进制字符串：原书与历史整包版本使用文件 SHA-256，新工作版本使用有序文件清单的 SHA-256。
+- 提交时**必须**使用服务端返回的版本号，不能从下载文件反推。
+- 下载响应头：`X-Book-Version` 标识书库版本，`X-EPUB-SHA256` 用于核对下载字节。
+- `size_kind` 为 `archive` 时，`size_bytes` 表示整包字节数；为 `uncompressed` 时表示各文件未压缩字节数之和。
+
+### 预览与提交请求体示例
+
+```json
+{
+  "expected_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "changes": [
+    {
+      "spine_index": 1,
+      "paragraph": 2,
+      "start": 2,
+      "original": "，，",
+      "replacement": "，"
+    }
+  ]
+}
+```
+
+- `spine_index` 和 `paragraph` 从 `1` 开始，`start` 从 `0` 开始（Unicode 码点）。
+- 每批 `1` 至 `100` 处；每处 `original` 和 `replacement` 最多各 `4096` 个码点，`original` 不能为空。
+- 同一批坐标均相对 `expected_version`，按位置逆序应用，提交前会重新读取全书并核对正文。
+
+## 常见错误状态码
+
+| 状态码 | 含义 |
+| --- | --- |
+| `404` | 未注册的工具名，或不可见的书籍 / 版本 |
+| `409` | 书库版本过期、修改区间重叠，或删除存在保留引用冲突 |
+| `413` | 上传文件超过 `64 MiB` |
+| `415` | `POST /api/books` 未使用 `application/epub+zip` 或 `application/octet-stream` |
+| `422` | 参数不符合 JSON Schema、EPUB 无法解析，或安全修改校验失败 |
+| `429` | 已有 EPUBCheck 校验任务正在执行（单并发保护） |
+| `503` | 未配置 `EPUBCHECK_JAR`、未配置 `BOOKLINT_ROOT`、书库暂不可用、Java 调用失败或校验超时（`60` 秒） |

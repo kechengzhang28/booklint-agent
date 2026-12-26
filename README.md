@@ -23,8 +23,12 @@ docker compose up -d --build --wait
 
 ## 文档索引
 
-- [部署与开发启动](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
-- [HTTP 接口与工具](docs/tools.md) — API 路由、7 个工具的参数说明与错误码
-- [后端与项目架构](docs/architecture.md) — 模块职责、调用关系与当前边界
+- [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
+- [HTTP 接口](docs/reference/http-api.md) — API 路由、书库接口与错误状态码
+- [工作台工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式
+- [模型工具适配层](docs/reference/agent-tools.md) — Python 适配层白名单、锚点解析与错误恢复
+- [后端与项目架构](docs/architecture.md) — 数据流、模块职责与权限边界
+- [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、清单升级与冷备恢复
+- [测试与回归](docs/testing.md) — 本地测试、数据库验收、Docker E2E 与组合回归
 - [贡献指南](CONTRIBUTING.md) — 提交前检查与开发规范
 - [AGENTS.md](AGENTS.md) — 仓库编码约定与自动化检查清单
