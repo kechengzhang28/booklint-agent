@@ -394,3 +394,84 @@ def test_repair_navigation(api):
         ZipFile(CASE / "input.epub") as source,
     ):
         assert result.read("EPUB/nav.xhtml") == source.read("EPUB/nav.xhtml")
+
+
+def damaged_stylesheet():
+    buffer = BytesIO()
+    with ZipFile(CASE / "input.epub") as source, ZipFile(buffer, "w") as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "EPUB/book.css":
+                data = data.replace(b"line-height: 1.85", b"line-height 1.85").replace(
+                    b"text-indent: 2em", b"text-indent: 20em"
+                )
+            target.writestr(info, data)
+    return buffer.getvalue()
+
+
+def repair_declaration(url, version, path, original, replacement):
+    search = tool(url, "search", scope="source", path=path, query=original)
+    assert search["version"] == version and search["total"] == 1
+    hit = search["items"][0]
+    line = tool(url, "read", path=path, start=hit["line"], limit=1)["items"][0]
+    assert line["text"][hit["column"] : hit["end_column"]] == original
+    change = {key: hit[key] for key in ("path", "line", "column", "match")}
+    batch = dict(
+        expected_version=version, changes=[change | dict(replacement=replacement)]
+    )
+    preview = tool(url, "edit", **batch)
+    assert preview["paths"] == [path]
+    assert tool(url, "inspect")["version"] == version
+    saved = request(url + "/patches", batch)
+    assert saved["changes"] == preview["changes"]
+    assert tool(url, "search", scope="source", path=path, query=original)["total"] == 0
+    return saved["version"]
+
+
+def test_repair_css(api):
+    damaged = damaged_stylesheet()
+    book = request(api, damaged)
+    url = api + "/" + book["book_id"]
+    base = book["current_version"]
+    report = tool(url, "check")
+    assert report["summary"]["error"] > 0, report
+    location = next(
+        loc
+        for issue in report["items"]
+        if issue["level"] == "ERROR"
+        for loc in issue["locations"]
+        if loc["path"].endswith(".css")
+    )
+    path = location["path"]
+    assert path == "EPUB/book.css"
+    line = tool(url, "read", path=path, start=location["line"], limit=1)["items"][0]
+    assert "line-height 1.85" in line["text"], report
+    first = repair_declaration(url, base, path, "line-height 1.85", "line-height: 1.85")
+    # The valid but excessive indent is a fixture-specific editorial defect.
+    assert tool(url, "check")["summary"]["total"] == 0
+    chapter = tool(url, "read", path="EPUB/ch1.xhtml", limit=1)["items"][0]["text"]
+    assert 'href="book.css"' in chapter
+    indents = tool(url, "search", scope="source", path=path, query="text-indent")
+    assert indents["version"] == first and indents["total"] == 2
+    rules = [
+        tool(url, "read", path=path, start=hit["line"], limit=1)["items"][0]["text"]
+        for hit in indents["items"]
+    ]
+    assert rules[0].startswith("p {") and "text-indent: 20em" in rules[0]
+    assert "blockquote p, .title p" in rules[1] and "text-indent: 0" in rules[1]
+    final = repair_declaration(
+        url, first, path, "text-indent: 20em", "text-indent: 2em"
+    )
+    assert tool(url, "diff", view="resource")["items"] == [
+        dict(kind="resource", path=path, status="modified")
+    ]
+    assert tool(url, "diff", view="paragraph")["total"] == 0
+    assert tool(url, "check")["summary"]["total"] == 0
+    with (
+        ZipFile(BytesIO(request(url + "/download", book_version=final))) as fixed,
+        ZipFile(CASE / "input.epub") as reference,
+    ):
+        assert {n: fixed.read(n) for n in fixed.namelist()} == {
+            n: reference.read(n) for n in reference.namelist()
+        }
+    assert request(url + "/download?version=" + base) == damaged
