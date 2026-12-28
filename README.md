@@ -21,6 +21,18 @@ docker compose up -d --build --wait
 
 访问 <http://127.0.0.1:18080>（阅读页）或 <http://127.0.0.1:18080/dev>（工具工作台）。当前无登录功能，仅限本机访问。
 
+## Phase 3.1 模型工具调用验证
+
+在仓库根目录将 [示例配置](config/settings.example.toml) 复制为 `config/settings.toml`。已有配置时保留原文件。设置 `default_model` 或通过 `--model` 指定池中 ID。以 DeepSeek 为例，在根目录 `.env` 添加 `DEEPSEEK_API_KEY`，保留数据库配置。不要提交密钥、本机配置或实例指令。
+
+```sh
+uv run --project backend --locked --env-file .env python -m booklint.agent.probe --model deepseek
+```
+
+此开发命令会向选定模型发送测试提示和可选的 `config/BOOKLINT.md`，可能产生费用。只提供随机码工具，不读取 EPUB。一次工具调用后模型原样返回随机码才通过。退出码 0 表示通过，1 表示执行或校验失败，2 表示配置错误。报告展示每次请求的输入输出 Token。可填写每百万 Token 的美元单价估算费用，未配置价格或用量缺失时费用为 null，未区分缓存等优惠。
+
+支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。前四种需填写 `api_key_env` 环境变量名。兼容接口必须显式提供 `base_url`，无密钥时省略 `api_key_env`。Ollama 使用本地服务。每个条目的 `max_concurrency_per_tenant` 为正整数，调度层后续接入。此入口仅用于本地开发，不改变现有 Web 服务启动方式。
+
 ## 文档索引
 
 - [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制

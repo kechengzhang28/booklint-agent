@@ -11,3 +11,6 @@ backend/src/booklint/static/
 *.log
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+
+/config/settings.toml
+/config/BOOKLINT.md

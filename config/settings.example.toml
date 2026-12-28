@@ -1,0 +1,25 @@
+default_model = "local"
+[[models]]
+id = "local"
+provider = "ollama"
+model = "qwen3:8b"
+base_url = "http://localhost:11434"
+max_concurrency_per_tenant = 2
+
+[[models]]
+id = "compatible"
+provider = "openai-compatible"
+model = "replace-with-model-name"
+base_url = "http://localhost:8001/v1"
+api_key_env = "BOOKLINT_MODEL_KEY"
+max_concurrency_per_tenant = 3
+# Optional estimated USD per million tokens
+# input_usd_per_million = 1.0
+# output_usd_per_million = 2.0
+
+[[models]]
+id = "deepseek"
+provider = "deepseek"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+max_concurrency_per_tenant = 2
