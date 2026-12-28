@@ -33,6 +33,18 @@ uv run --project backend --locked --env-file .env python -m booklint.agent.probe
 
 支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。前四种需填写 `api_key_env` 环境变量名。兼容接口必须显式提供 `base_url`，无密钥时省略 `api_key_env`。Ollama 使用本地服务。每个条目的 `max_concurrency_per_tenant` 为正整数，调度层后续接入。此入口仅用于本地开发，不改变现有 Web 服务启动方式。
 
+## Phase 3.2 单书 Agent 开发演练
+
+配置上述模型池的 default_model、对应密钥、Java 和 EPUBCHECK_JAR 后，在仓库根目录执行：
+
+```sh
+uv run --project backend --locked --env-file .env python backend/tests/live_review.py
+```
+
+此命令向默认模型发送自制两章样书的工具结果及可选实例指令，会产生模型用量。脚本注入一处目录断链，模型自主检查并选择预览。应用验证预览归属和版本，运行 EPUBCheck 对照复检，通过后才提交工作版本。脚本回读并逐文件比对完好样书，检查原始字节未变。出现不一致时演练失败。临时 CAS 和内存版本索引在演练后丢弃，不连接用户书库。
+
+`review_book` 由调用方绑定单书与授权，默认 report 仅检查。repair 单轮最多采用一个同类预览批次。模型可以放弃存疑修改，不能直接提交补丁。运行结果记录工具名、错误码、模型用量及保存版本。此入口尚未接入 Web、任务调度或持久化会话。离线测试使用脚本模型并模拟 EPUBCheck，无需密钥或 Java。
+
 ## 文档索引
 
 - [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
