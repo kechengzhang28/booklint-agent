@@ -60,4 +60,9 @@ async def stream_graph(graph, inputs, config, saver):
     await asyncio.to_thread(
         saver.store.inbox.after_graph, saver.run, saver.state.context.seen
     )
+    if saver.state.team and not await saver.state.team.settle(saver.state):
+        from .inbox import SuspendedError
+
+        await asyncio.to_thread(saver.store.inbox.reconsider, saver.run)
+        raise SuspendedError
     return result

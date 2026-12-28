@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .agent.models import ConfigurationError, load_settings
 from .library import Tenant, current_tenant, workspace
+from .scheduler.ledger import limit
 from .scheduler.runtime import Scheduler
 
 router = APIRouter(prefix="/api/sessions")
@@ -61,6 +62,7 @@ class Submit(BaseModel):
     request_id: UUID | None = None
     model_id: str | None = None
     compression_model_id: str | None = None
+    subagent_model_id: str | None = None
 
 
 @router.post("", status_code=201)
@@ -71,6 +73,23 @@ def create(body: NewSession, runtime: Runtime):
 @router.get("")
 def sessions(runtime: Runtime):
     return runtime.store.sessions()
+
+
+class Limits(BaseModel):
+    max_children: int = Field(ge=0, le=8, strict=True)
+
+
+@router.get("/settings/delegation")
+def delegation(runtime: Runtime):
+    return {
+        "max_children": limit(runtime.store),
+        "models": [item.id for item in runtime.settings.models],
+    }
+
+
+@router.put("/settings/delegation")
+def set_delegation(body: Limits, runtime: Runtime):
+    return {"max_children": limit(runtime.store, body.max_children)}
 
 
 @router.get("/{key}")
@@ -94,7 +113,9 @@ def delete(key: UUID, runtime: Runtime):
 async def submit(key: UUID, body: Submit, runtime: Runtime):
     try:
         selection = runtime.settings.resolve(
-            main=body.model_id, compression=body.compression_model_id
+            main=body.model_id,
+            compression=body.compression_model_id,
+            subagent=body.subagent_model_id,
         )
         run = await asyncio.to_thread(
             runtime.store.submit,
@@ -106,6 +127,7 @@ async def submit(key: UUID, body: Submit, runtime: Runtime):
             selection.compression.id,
             body.autonomy,
             body.request_id,
+            selection.subagent.id,
         )
     except ConfigurationError as exc:
         raise HTTPException(422, str(exc)) from exc

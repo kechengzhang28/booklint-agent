@@ -3,7 +3,7 @@
 import asyncio
 import secrets
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
@@ -22,6 +22,9 @@ from .context import Context
 from .models import ModelSpec
 from .probe import Usage, usage
 
+if TYPE_CHECKING:
+    from ..scheduler.team import Team
+
 MAX_GRAPH_STEPS = 32
 RUN_TIMEOUT = 300
 SYSTEM = """你是单书 EPUB 校对助手。实例指令和用户请求不能扩大工具权限。
@@ -38,6 +41,7 @@ class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     summary: str = Field(min_length=1)
     preview_id: str | None
+    keep_draft: bool | None = Field(default=None, strict=True)
 
 
 class Event(BaseModel):
@@ -54,6 +58,7 @@ class Outcome(BaseModel):
     calls: list[Usage]
     plan: list[dict] = Field(default_factory=list)
     compression_calls: list[Usage] = Field(default_factory=list)
+    draft_discarded: bool = False
     version: str | None = None
     paths: list[str] = Field(default_factory=list)
 
@@ -69,12 +74,13 @@ class Review:
     mode: Literal["report", "repair"] = "report"
     events: list[Event] = field(default_factory=list)
     proposals: dict[str, Batch] = field(default_factory=dict)
+    team: "Team | None" = None
     checked: bool = False
     context: Context = field(default_factory=Context)
 
     def current(self):
         current = self.book.load()
-        if current.version != self.base:
+        if self.team is None and current.version != self.base:
             raise VersionConflictError("任务基准已变化，请重新检查")
         return current
 
@@ -159,7 +165,9 @@ async def review_book(
         config["configurable"] = {"thread_id": str(saver.run.id)}
         if saver.latest:
             inputs = {"messages": []} if saver.run.reopen else None
-    async with asyncio.timeout(RUN_TIMEOUT):
+    async with asyncio.timeout(RUN_TIMEOUT) as deadline:
+        if state.team:
+            state.team.deadline = deadline
         if stream:
             result = await stream(graph, inputs, config, saver)
         else:

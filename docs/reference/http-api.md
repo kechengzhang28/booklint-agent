@@ -99,6 +99,12 @@
 
 事件编号按会话递增。事件包括 status、message、read、questions、plan、tool_start、tool_result、text_delta、text 和 usage。每个事件包含 session_id、run_id、seq、kind 和 payload。text_delta 的 offset 按 Unicode 码点计数，仅用于显示草稿。以持久化结果为准。每个会话保留最近 512 条事件，心跳不入库。收到 reset 时关闭连接，重新读取快照并从新游标订阅，不重复提交任务。
 
+## 子任务与并发设置
+
+- `GET /api/sessions/settings/delegation` 返回 max_children 和可用模型 ID 列表 models。通过 `PUT` 同一路径提交 `{"max_children":3}` 更新当前租户共享的子任务执行上限，允许 0 至 8 的整数。主 Agent 不占子任务名额，模型调用仍使用各自的共享并发额度。
+- 提交任务时可选 `subagent_model_id`。会话快照中的 subtasks 以 task_id 为键，按运行顺序保存各轮 run_id、状态、范围、模型、摘要、提案编号及用量。decisions 记录提案决策。子任务进度通过 subtask 事件通知。
+- 暂停后通过原任务的 resume 接口继续，使用相同的等待目标和检查点。重复委派和决策按工具调用去重。取消父任务会取消仍在排队或执行的子任务。删除父会话同时清理子任务和检查点。
+
 ## 常见错误状态码
 
 | 状态码 | 含义 |

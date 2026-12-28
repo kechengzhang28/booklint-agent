@@ -13,11 +13,13 @@ from ..tools.revisions import BookContext
 from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
 from .inbox import ReconsiderError, SuspendedError
+from .management import management
 from .notes import Notes
 from .policy import context_policy, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
 from .stream import stream_graph
 from .task_tools import question_tool, task_tools
+from .team import Team
 
 SCAN_INTERVAL = 2
 HEARTBEAT = LEASE_SECONDS // 3
@@ -42,6 +44,7 @@ class Scheduler:
         }
         self.wake = asyncio.Event()
         self.active = {}
+        self.children = set()
         self.stopping = False
 
     def publish(self, run, state, outcome):
@@ -50,7 +53,9 @@ class Scheduler:
             outcome.version = version
             self.store.finish(cur, run, outcome)
 
-        if outcome.decision.preview_id is None:
+        if state.team and len(state.team.draft.frames) > 1:
+            state.team.draft.publish(state, outcome, complete)
+        elif outcome.decision.preview_id is None:
             with self.store.cursor() as cur:
                 complete(cur, None)
         else:
@@ -63,9 +68,10 @@ class Scheduler:
 
     async def execute(self, run: Run):
         selection = self.settings.resolve(
-            main=run.model_id, compression=run.compression_model_id
+            main=run.model_id,
+            compression=run.compression_model_id,
+            subagent=run.subagent_model_id,
         )
-        spec = selection.main
         book = BookContext(self.space, self.store.tenant, run.book_id)
         current = await asyncio.to_thread(book.load)
         state = Review(
@@ -74,6 +80,18 @@ class Scheduler:
             run.mode,
         )
         await asyncio.to_thread(state.current)
+        team = await asyncio.to_thread(Team, self, run, selection, book, current)
+        state.team = team
+        state.book = team.draft.book
+        try:
+            await team.start()
+            await self.run_parent(run, state, selection)
+        finally:
+            await team.close()
+
+    async def run_parent(self, run, state, selection):
+        book = state.book
+        spec = selection.main
         saver = RunSaver(self.store, run, state)
         history = []
         for item in await asyncio.to_thread(self.store.previous, run):
@@ -91,6 +109,7 @@ class Scheduler:
 
         model = await asyncio.to_thread(self.model_factory, spec)
         tools = task_tools(Notes(self.store, run), state.context)
+        tools.extend(management(state.team, state))
         if run.autonomy != "automatic":
             tools.append(question_tool(self.store, run))
         outcome = await review_book(

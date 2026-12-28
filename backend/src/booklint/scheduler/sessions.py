@@ -29,6 +29,7 @@ class Run:
     compression_model_id: str | None = None
     autonomy: str = "standard"
     reopen: bool = False
+    subagent_model_id: str | None = None
 
 
 class Sessions:
@@ -68,7 +69,7 @@ class Sessions:
             if not row:
                 raise LookupError
             runs = cur.execute(
-                """SELECT id,started,autonomy,questions,instructions,
+                """SELECT id,started,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
                 CASE WHEN status='completed' THEN jsonb_array_length(instructions)
                 ELSE COALESCE((checkpoint->'context'->>'seen')::int,0) END AS seen,
                 book_id,prompt,mode,model_id,compression_model_id,
@@ -96,6 +97,7 @@ class Sessions:
         compression_model_id=None,
         autonomy="standard",
         request_id=None,
+        subagent_model_id=None,
     ):
         run_id = uuid4()
         with self.cursor() as cur:
@@ -125,8 +127,8 @@ class Sessions:
             ).fetchone():
                 raise LookupError
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.tenant,
                     run_id,
@@ -138,6 +140,7 @@ class Sessions:
                     compression_model_id,
                     autonomy,
                     request_id,
+                    subagent_model_id,
                 ),
             )
         return run_id
@@ -165,6 +168,17 @@ class Sessions:
                 (target, self.tenant, key),
             )
             if action == "cancel" and row["started"]:
+                data = cur.execute(
+                    "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s",
+                    (self.tenant, key),
+                ).fetchone()["team"]
+                for rounds in data.get("tasks", {}).values():
+                    if rounds[-1]["status"] in {"queued", "running"}:
+                        rounds[-1]["status"] = "cancelled"
+                cur.execute(
+                    "UPDATE agent_runs SET team=%s WHERE tenant_id=%s AND id=%s",
+                    (Jsonb(data), self.tenant, key),
+                )
                 cur.execute(
                     """UPDATE agent_runs SET status='paused',error='predecessor_cancelled'
                 WHERE tenant_id=%s AND session_id=%s AND ordinal>%s AND status='queued' AND NOT started""",
@@ -190,7 +204,7 @@ class Sessions:
                 UPDATE agent_runs SET status='running',started=true,lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen""",
+                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None

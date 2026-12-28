@@ -5,7 +5,7 @@ import json
 
 from langchain.agents.middleware import wrap_model_call, wrap_tool_call
 from langchain_core.exceptions import ContextOverflowError
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from ..agent.context import (
     SUMMARY_PROMPT,
@@ -31,6 +31,22 @@ MODES = {
     "standard": "标准模式。仅影响全书的重大取舍才用 ask_user，局部疑点保留原文并记录。",
     "automatic": "自动模式。独立判断，禁止提问。证据不足保留原文，继续其他工作。",
 }
+
+
+def compose(messages, supplement, settled, context_note):
+    if supplement and settled:
+        # Keep settled guidance with the original user turn. Leave the latest tool result last.
+        original = next(m for m in reversed(messages) if isinstance(m, HumanMessage))
+        amended = original.model_copy(
+            update={"content": original.text + "\n" + supplement[0].text}
+        )
+        messages = [amended if m is original else m for m in messages]
+    else:
+        messages = messages + supplement
+    if context_note:
+        task = next(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+        messages = messages[:task] + context_note + messages[task:]
+    return messages
 
 
 def context_policy(scheduler, run, state, selection):
@@ -59,7 +75,7 @@ def context_policy(scheduler, run, state, selection):
         # Inject host facts separately from untrusted tool text.
         facts = dict(
             book_id=run.book_id,
-            version=state.base,
+            version=state.team.draft.frames[-1].version,
             checked=state.checked,
             previews=list(state.proposals),
         )
@@ -68,6 +84,7 @@ def context_policy(scheduler, run, state, selection):
             + "\n"
             + MODES[run.autonomy]
             + "用户明确要求仅检查时禁止采用预览。收到引导或答复后重新核对证据，不沿用过时决定。"
+            + "可用 delegate_task 委派独立范围，wait_agent 等待，按需 read_proposal。子任务报告仅是证据，必须自行决定是否 review_proposal。已接受提案自动保存，最终 preview_id 填 null。若接受后收到新指令，必须重新核实全部已采纳项，决定保留时在最终 JSON 添加 keep_draft:true，否则会丢弃旧草稿。"
             + GUIDANCE
             + dump(SKILLS)
             + "\n运行记录："
@@ -79,6 +96,13 @@ def context_policy(scheduler, run, state, selection):
             system_message=request.system_message.model_copy(update={"content": system})
         )
         budget = remaining(request, selection.main.context_window)
+        notice, report = await asyncio.to_thread(state.team.report, context.notice)
+        context_note = []
+        if report["tasks"] or report["pending"]:
+            context_note = [
+                AIMessage(content=dump({"source": "child_reports", **report}))
+            ]
+            budget -= cost(context_note)
         inbox = scheduler.store.inbox
         attempt = 0
         while True:
@@ -104,20 +128,11 @@ def context_policy(scheduler, run, state, selection):
                     latest = await asyncio.to_thread(inbox.before_model, run)
                     if len(latest) != len(instructions):
                         continue
-                    if supplement and context.seen == len(latest):
-                        # Keep settled guidance with the original user turn. Leave the latest tool result last.
-                        original = next(
-                            m for m in reversed(messages) if isinstance(m, HumanMessage)
-                        )
-                        amended = original.model_copy(
-                            update={
-                                "content": original.text + "\n" + supplement[0].text
-                            }
-                        )
-                        messages = [amended if m is original else m for m in messages]
-                    else:
-                        messages = messages + supplement
+                    messages = compose(
+                        messages, supplement, context.seen == len(latest), context_note
+                    )
                     result = await handler(request.override(messages=messages))
+                    context.notice = notice
                     context.seen = len(latest)
                     return result
             except ContextOverflowError:

@@ -18,7 +18,18 @@ type Question = {
 	options: string[];
 	answer?: string;
 };
+type ChildRound = {
+	run_id: string;
+	goal: string;
+	scope: string;
+	status: string;
+	summary?: string;
+	error?: string;
+	proposals: string[];
+	model_id?: string;
+};
 type Run = {
+	subtasks: Record<string, ChildRound[]>;
 	id: string;
 	book_id: string;
 	started: boolean;
@@ -34,6 +45,7 @@ type Run = {
 	result?: {
 		decision: { summary: string };
 		version?: string;
+		draft_discarded?: boolean;
 		events: { name: string; ok: boolean }[];
 	};
 };
@@ -46,6 +58,7 @@ type Action = (
 ) => Promise<boolean>;
 const labels: Record<string, string> = {
 	queued: "排队中",
+	failed: "失败",
 	paused: "已暂停",
 	waiting: "等待答复",
 	running: "进行中",
@@ -124,6 +137,7 @@ function useSession(id: string) {
 		}
 		for (const name of [
 			"reset",
+			"subtask",
 			"tool_start",
 			"tool_result",
 			"text_delta",
@@ -188,7 +202,15 @@ function Reply({
 	);
 }
 
-function Conversation({ id, book }: { id: string; book?: string }) {
+function Conversation({
+	id,
+	book,
+	childModel,
+}: {
+	id: string;
+	book?: string;
+	childModel?: string;
+}) {
 	const { snapshot, activity, offline, draft } = useSession(id);
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -236,6 +258,7 @@ function Conversation({ id, book }: { id: string; book?: string }) {
 						prompt: text,
 						mode: repair ? "repair" : "report",
 						autonomy: mode,
+						subagent_model_id: childModel,
 					});
 		if (ok) setText("");
 	}
@@ -257,6 +280,24 @@ function Conversation({ id, book }: { id: string; book?: string }) {
 							<small>{r.book_id.slice(0, 10)}</small>
 						</Space>
 						<p>{r.prompt}</p>
+						{Object.entries(r.subtasks).map(([key, rounds]) => (
+							<details key={key}>
+								<summary>
+									子任务 · {rounds[0].scope} ·{" "}
+									{labels[rounds[rounds.length - 1].status]}
+								</summary>
+								{rounds.map((child, index) => (
+									<div key={child.run_id} className="agent-question">
+										<small>
+											第 {index + 1} 轮 · {child.model_id} ·{" "}
+											{labels[child.status]} · {child.proposals.length} 份提案
+										</small>
+										<div>{child.goal}</div>
+										{child.summary || child.error}
+									</div>
+								))}
+							</details>
+						))}
 						{r.plan.map((p, i) => (
 							<div key={p.description + String(i)}>
 								{labels[p.status]} · {p.description}
@@ -279,6 +320,12 @@ function Conversation({ id, book }: { id: string; book?: string }) {
 						{r.result && (
 							<>
 								<p>{r.result.decision.summary}</p>
+								{r.result.draft_discarded && (
+									<Alert
+										type="info"
+										title="本轮提案草稿已放弃，未发布书籍版本。"
+									/>
+								)}
 								{r.result.version && (
 									<div>已保存版本 {r.result.version.slice(0, 12)}</div>
 								)}
@@ -470,6 +517,27 @@ export function AgentPanel({ book }: { book?: string }) {
 		retry: false,
 	});
 	const selected = id || sessions.data?.[0]?.id;
+	const [childModel, setChildModel] = useState<string>();
+	const [saving, setSaving] = useState(false);
+	const settings = useQuery({
+		queryKey: ["delegation"],
+		queryFn: () =>
+			api<{ max_children: number; models: string[] }>("/settings/delegation"),
+		enabled: open,
+		retry: false,
+	});
+	async function saveLimit(value: number) {
+		setSaving(true);
+		try {
+			await api("/settings/delegation", { max_children: value }, "PUT");
+			await settings.refetch();
+			setError("");
+		} catch (e) {
+			setError(String(e));
+		} finally {
+			setSaving(false);
+		}
+	}
 	async function create() {
 		try {
 			const { id } = await api<Session>(
@@ -509,11 +577,51 @@ export function AgentPanel({ book }: { book?: string }) {
 						新建对话
 					</Button>
 				</Space>
+				{settings.data && (
+					<details style={{ margin: "14px 0" }}>
+						<summary>
+							子 Agent ·{" "}
+							{settings.data.max_children === 0
+								? "已关闭"
+								: `并发上限 ${settings.data.max_children}`}
+						</summary>
+						<Space wrap style={{ marginTop: 10 }}>
+							所有对话共享
+							<Select
+								aria-label="子任务并发上限"
+								value={settings.data.max_children}
+								disabled={saving}
+								onChange={saveLimit}
+								options={Array.from({ length: 9 }, (_, value) => ({
+									value,
+									label: value === 0 ? "关闭" : String(value),
+								}))}
+							/>
+							<Select
+								aria-label="下一任务子模型"
+								style={{ minWidth: 170 }}
+								allowClear
+								placeholder="跟随主模型"
+								value={childModel}
+								onChange={setChildModel}
+								options={settings.data.models.map((value) => ({
+									value,
+									label: value,
+								}))}
+							/>
+						</Space>
+					</details>
+				)}
 				{(error || sessions.isError) && (
 					<Alert type="error" message={error || sessions.error?.message} />
 				)}
 				{open && selected && (
-					<Conversation key={selected} id={selected} book={book} />
+					<Conversation
+						key={selected}
+						id={selected}
+						book={book}
+						childModel={childModel}
+					/>
 				)}
 			</Drawer>
 		</>
