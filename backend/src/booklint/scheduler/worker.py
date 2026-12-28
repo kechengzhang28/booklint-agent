@@ -8,7 +8,8 @@ from langchain.agents.middleware import wrap_model_call
 from langchain.tools import tool
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ..agent.context import SUMMARY_PROMPT, dump, fit, remaining, visible_skills
+from ..agent.context import SUMMARY_PROMPT, cost, dump, fit, remaining, visible_skills
+from ..agent.guard import NoProgressError, protection
 from ..agent.probe import usage
 from ..agent.review import MAX_GRAPH_STEPS, RUN_TIMEOUT, Review
 from ..tools.agent import AGENT_TOOLS
@@ -72,19 +73,29 @@ async def perform(team, task_id, item, history):
 
     @wrap_model_call
     async def child_context(request, handler):
+        state.context.guard.check()
         data = await asyncio.to_thread(team.latest, task_id, key)
-        extra = "\n主 Agent 补充：" + dump(data["messages"])
-        system = request.system_message.model_copy(
-            update={"content": request.system_message.text + extra}
+        supplement = (
+            [
+                AIMessage(
+                    content=dump(
+                        {"source": "parent_followup", "messages": data["messages"]}
+                    )
+                )
+            ]
+            if data["messages"]
+            else []
         )
-        request = request.override(system_message=system)
         messages = await fit(
             state.context,
             request.messages,
-            remaining(request, spec.context_window),
+            remaining(request, spec.context_window) - cost(supplement),
             compression.context_window,
             generate,
         )
+        if supplement:
+            pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+            messages = messages[:pos] + supplement + messages[pos:]
         state.context.visible = set(visible_skills(messages))
         async with scheduler.slots[spec.id]:
             await asyncio.to_thread(team.latest, task_id, key)
@@ -99,7 +110,7 @@ async def perform(team, task_id, item, history):
         + dump(SKILLS)
         + "\n实例指令："
         + scheduler.settings.instructions,
-        middleware=[child_context],
+        middleware=[child_context, protection(state)],
         checkpointer=saver,
     )
     config = {"recursion_limit": MAX_GRAPH_STEPS, "configurable": {"thread_id": key}}
@@ -118,7 +129,31 @@ async def perform(team, task_id, item, history):
     )
     async with asyncio.timeout(RUN_TIMEOUT):
         while True:
-            result = await graph.ainvoke(inputs, config=config, durability="sync")
+            try:
+                result = await graph.ainvoke(inputs, config=config, durability="sync")
+            except NoProgressError:
+                saved = await saver.aget_tuple(config)
+                transcript = saved.checkpoint["channel_values"]["messages"]
+                calls = [
+                    usage(m, spec).model_dump(mode="json")
+                    for m in transcript[len(history) :]
+                    if isinstance(m, AIMessage)
+                ]
+                await asyncio.to_thread(
+                    team.fail,
+                    task_id,
+                    key,
+                    "NoProgressError",
+                    dict(
+                        calls=calls,
+                        compression_calls=[
+                            c.model_dump(mode="json") for c in state.context.calls
+                        ],
+                        summary="重复调用没有进展，本轮范围未完成："
+                        + item["scope"][:300],
+                    ),
+                )
+                return
             messages = result["messages"]
             response = messages[-1]
             if not isinstance(response, AIMessage) or not response.text.strip():

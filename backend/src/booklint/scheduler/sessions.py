@@ -179,9 +179,10 @@ class Sessions:
             ):
                 target = "waiting"
             cur.execute(
-                """UPDATE agent_runs SET status=%s, lease=NULL, expires=NULL,attempts=0,error=NULL
+                """UPDATE agent_runs SET status=%s, lease=NULL, expires=NULL,attempts=0,error=NULL,
+                checkpoint=CASE WHEN %s='resume' THEN checkpoint #- '{context,guard}' ELSE checkpoint END
                 WHERE tenant_id=%s AND id=%s""",
-                (target, self.tenant, key),
+                (target, action, self.tenant, key),
             )
             if action == "cancel" and row["started"]:
                 data = cur.execute(

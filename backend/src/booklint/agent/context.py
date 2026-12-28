@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, Field
 
+from .guard import Guard
 from .probe import Usage
 
 PAGE = 1200
@@ -24,6 +25,7 @@ class SummaryError(ValueError):
 
 
 class Context(BaseModel):
+    guard: Guard = Field(default_factory=Guard)
     plan: list[dict] = Field(default_factory=list)
     summary: str = ""
     consumed: int = 0

@@ -7,6 +7,7 @@ from contextlib import suppress
 import psycopg
 
 from ..agent.context import dump
+from ..agent.guard import protection
 from ..agent.models import Settings, create_model
 from ..agent.review import Review, review_book
 from ..tools.revisions import BookContext
@@ -112,6 +113,7 @@ class Scheduler:
             history=history,
             middleware=[
                 context_policy(self, run, state, selection),
+                protection(state),
                 task_audit(state, tools, self.store, run),
             ],
             extra_tools=tools,

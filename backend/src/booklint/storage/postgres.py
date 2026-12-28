@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 from typing import Literal
 
 import psycopg
@@ -12,6 +13,8 @@ from psycopg.types.json import Jsonb
 
 from .files import StorageError, StoredObject, _validate_tenant_id, _validate_version
 
+CONNECT_TIMEOUT = 4
+RETRY_DELAY = 0.2
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 VersionKind = Literal["original", "working", "export"]
 VALID_VERSION_KINDS = {"original", "working", "export"}
@@ -86,11 +89,25 @@ class PostgresBookRepository:
                 cur.execute(sql)
             conn.commit()
 
+    def _connect(self):
+        # Only retry connection establishment. Once SQL begins, commit outcome may be unknown.
+        options = psycopg.conninfo.conninfo_to_dict(self.database_url)
+        defaults = (
+            {} if "connect_timeout" in options else {"connect_timeout": CONNECT_TIMEOUT}
+        )
+        try:
+            return psycopg.connect(self.database_url, row_factory=dict_row, **defaults)
+        except psycopg.OperationalError as exc:
+            if exc.sqlstate:
+                raise
+            sleep(RETRY_DELAY)
+            return psycopg.connect(self.database_url, row_factory=dict_row, **defaults)
+
     @contextmanager
     def _tenant_cursor(self, tenant_id: str) -> Iterator[psycopg.Cursor]:
         _validate_tenant_id(tenant_id)
         with (
-            psycopg.connect(self.database_url, row_factory=dict_row) as conn,
+            self._connect() as conn,
             conn.cursor() as cur,
         ):
             # Transaction-local setting consumed by PostgreSQL RLS policies.

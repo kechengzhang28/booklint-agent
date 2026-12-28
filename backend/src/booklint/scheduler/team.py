@@ -133,11 +133,11 @@ class Team:
             item["notice"] = data["notice"]
             return True
 
-    def fail(self, task, key, error):
+    def fail(self, task, key, error, details=None):
         with self.ledger.change() as (data, parent):
             item = data["tasks"][task][-1]
             if item["run_id"] == key and item["status"] in ACTIVE:
-                item.update(status="failed", error=error)
+                item.update(status="failed", error=error, **(details or {}))
                 data["notice"] += 1
                 item["notice"] = data["notice"]
 

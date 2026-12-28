@@ -369,7 +369,9 @@ function Conversation({
 							<p role="alert">
 								{r.error === "predecessor_cancelled"
 									? "前一任务已取消，请决定是否继续。"
-									: r.error}
+									: r.error === "NoProgressError"
+										? "重复操作未取得进展，任务已暂停。继续将从检查点恢复并重新计数。"
+										: r.error}
 							</p>
 						)}
 						{r.status === "running" && (

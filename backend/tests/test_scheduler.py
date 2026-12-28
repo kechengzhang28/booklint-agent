@@ -270,7 +270,8 @@ def test_task_context_graph(job, monkeypatch):
         i = len(observed)
         if i:
             observed.append(json.loads(messages[-1].text))
-            assert "查证地名" in messages[0].text
+            assert "查证地名" not in messages[0].text
+            assert any("查证地名" in m.text for m in messages if m.type == "ai")
         else:
             observed.append(None)
             assert "中文校对" not in messages[0].text
@@ -334,7 +335,8 @@ def test_compressed_checkpoint_resume(job, monkeypatch):
             elif calls.count("main") == 2:
                 raise RuntimeError("disconnect")
             elif calls.count("main") == 3:
-                assert "核对外文" in messages[0].text
+                assert "核对外文" not in messages[0].text
+                assert any("核对外文" in m.text for m in messages if m.type == "ai")
                 answer = AIMessage(
                     content="", tool_calls=[dict(name="check", args={}, id="2")]
                 )

@@ -132,3 +132,8 @@
 | POST /runs/{run}/bundle | 提交报告内非空书籍 ID 列表，返回 ZIP。重新校验访问权，按记录版本导出可交付 EPUB。report.md 保留完整报告，manifest.json 列出文件和跳过项 |
 
 报告 elapsed_seconds 包含排队和等待。usage 汇总主模型、压缩和子任务，未知费用保留为空。coverage.snapshot 是检查证据所属版本，可能早于发布版本。报告无章节声明时不能推断全书完成。
+
+
+## 无进展暂停
+
+主任务的 status 为 paused 且 error 为 NoProgressError 时，服务重启不会自动重试。用户可以取消，或通过已有 resume 请求从检查点继续。手动恢复清空循环计数，保留已记录的执行结果。子任务触发相同保护时，当前轮状态为 failed，error 为 NoProgressError，summary 标明未完成范围。该轮已记录的模型调用仍计入父任务报告。

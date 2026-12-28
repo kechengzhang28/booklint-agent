@@ -259,6 +259,7 @@ class Draft:
                 reply = dict(
                     ok=True,
                     counts=counts,
+                    book_id=self.book.book_id,
                     version=frame.version if result else live.version,
                 )
                 latest.setdefault("decisions", {})[op] = dict(
