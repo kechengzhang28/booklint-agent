@@ -10,7 +10,7 @@
 - 工作台支持容错导入、源码搜索与替换、导航目标检查，以及新增、移动和受控删除书内文件
 - 持久化书库 API（`/api/books`）、批量补丁预览与提交、版本恢复和下载
 
-阅读页临时处理文件，工作台可显式入库并预览、提交和比较工作版本。尚未接入自动校对 Agent、模型调用或登录体系。
+阅读页临时处理文件，工作台可显式入库并预览、提交和比较工作版本。可通过 HTTP 接口提交单书 Agent 任务，尚未接入登录体系。
 
 ## 快速启动
 
@@ -31,7 +31,7 @@ uv run --project backend --locked --env-file .env python -m booklint.agent.probe
 
 此开发命令会向选定模型发送测试提示和可选的 `config/BOOKLINT.md`，可能产生费用。只提供随机码工具，不读取 EPUB。一次工具调用后模型原样返回随机码才通过。退出码 0 表示通过，1 表示执行或校验失败，2 表示配置错误。报告展示每次请求的输入输出 Token。可填写每百万 Token 的美元单价估算费用，未配置价格或用量缺失时费用为 null，未区分缓存等优惠。
 
-支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。前四种需填写 `api_key_env` 环境变量名。兼容接口必须显式提供 `base_url`，无密钥时省略 `api_key_env`。Ollama 使用本地服务。每个条目的 `max_concurrency_per_tenant` 为正整数，调度层后续接入。此入口仅用于本地开发，不改变现有 Web 服务启动方式。
+支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。前四种需填写 `api_key_env` 环境变量名。兼容接口必须显式提供 `base_url`，无密钥时省略 `api_key_env`。Ollama 使用本地服务。每个条目的 `max_concurrency_per_tenant` 为正整数，由后台调度器执行限流。此入口仅用于本地开发，不改变现有 Web 服务启动方式。
 
 ## Phase 3.2 单书 Agent 开发演练
 
@@ -43,7 +43,26 @@ uv run --project backend --locked --env-file .env python backend/tests/live_revi
 
 此命令向默认模型发送自制两章样书的工具结果及可选实例指令，会产生模型用量。脚本注入一处目录断链，模型自主检查并选择预览。应用验证预览归属和版本，运行 EPUBCheck 对照复检，通过后才提交工作版本。脚本回读并逐文件比对完好样书，检查原始字节未变。出现不一致时演练失败。临时 CAS 和内存版本索引在演练后丢弃，不连接用户书库。
 
-`review_book` 由调用方绑定单书与授权，默认 report 仅检查。repair 单轮最多采用一个同类预览批次。模型可以放弃存疑修改，不能直接提交补丁。运行结果记录工具名、错误码、模型用量及保存版本。此入口尚未接入 Web、任务调度或持久化会话。离线测试使用脚本模型并模拟 EPUBCheck，无需密钥或 Java。
+`review_book` 由调用方绑定单书与授权，默认 report 仅检查。repair 单轮最多采用一个同类预览批次。模型可以放弃存疑修改，不能直接提交补丁。运行结果记录工具名、错误码、模型用量及保存版本。开发演练脚本独立运行。离线测试使用脚本模型并模拟 EPUBCheck，无需密钥或 Java。
+
+## Phase 3.3 持久化会话与后台任务
+
+按 Phase 3.1 配置模型后，执行 `docker compose up -d --build --wait`。Compose 将 config 只读挂载到应用容器，使用自定义密钥变量名时需在 app.environment 显式传入。源码启动需要 BOOKLINT_ROOT 和模型配置文件，缺少任一项时会话接口返回 503。当前仅支持单进程、默认租户，未接入登录或对话 UI，请仅在可信本机使用。使用远程模型时，提示词、相关历史和书籍工具结果会发送给模型服务，可能产生费用。
+
+在工作台将书籍入库后，可以按以下顺序调用 HTTP 接口。两次 POST 各自返回的 id 分别用于 session_id 和 run_id。
+
+| 方法与路径 | 请求体或用途 |
+| --- | --- |
+| POST /api/sessions | `{"title":"灯塔来信校对"}` |
+| POST /api/sessions/{session_id}/runs | `{"book_id":"替换为入库 ID","prompt":"检查目录链接","mode":"report"}`，可选 model_id，返回 202 表示已入队 |
+| GET /api/sessions | 列出会话 |
+| GET /api/sessions/{session_id} | 轮询任务状态、结果和错误 |
+| POST /api/sessions/runs/{run_id}/{action} | action 可取 pause、resume、cancel |
+| DELETE /api/sessions/{session_id} | 删除会话及任务记录，保留已保存的书籍版本 |
+
+每次任务绑定一本书，默认 report 只检查，repair 允许保存。后续任务使用同会话同书的已完成问答摘要。同会话按入队顺序执行，暂停会阻塞后续任务。不同会话可并行，按租户和模型限制同时调用数。断开 HTTP 连接不影响任务。
+
+PostgreSQL 保存会话、任务和最近一个完整 LangGraph 步骤的检查点。正常停机会重新排队，异常退出后由调度器在租约到期后接管。未完成步骤可能重试并再次产生模型用量。执行报错或连续三次租约过期会暂停，排查后可恢复或取消。工作版本登记与任务完成在同一事务中提交。暂停和取消不会撤销已保存版本。
 
 ## 文档索引
 

@@ -141,6 +141,10 @@ def test_upgrade_v1_manifest(tmp_path):
     dsn = os.environ["TEST_DATABASE_URL"]
     # Temp tables shadow existing tables without requiring CREATE SCHEMA.
     with psycopg.connect(dsn) as conn:
+        conn.execute("SET LOCAL search_path=pg_temp")
+        conn.execute(
+            "CREATE TEMP TABLE books (tenant_id text, book_id text, PRIMARY KEY(tenant_id,book_id))"
+        )
         conn.execute("CREATE TEMP TABLE book_versions (version char(64) PRIMARY KEY)")
         conn.execute("INSERT INTO book_versions VALUES (%s)", (VERSION_A,))
         conn.execute("CREATE TEMP TABLE booklint_migrations(version int PRIMARY KEY)")
@@ -151,7 +155,7 @@ def test_upgrade_v1_manifest(tmp_path):
             (None,)
         ]
         assert conn.execute("SELECT count(*) FROM booklint_migrations").fetchone() == (
-            2,
+            3,
         )
         conn.rollback()
     repo = PostgresBookRepository(dsn)

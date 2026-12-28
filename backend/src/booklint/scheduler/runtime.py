@@ -1,0 +1,154 @@
+"""Independent scheduler. No request or streaming connection owns an execution."""
+
+import asyncio
+import logging
+from contextlib import suppress
+
+import psycopg
+from langchain.agents.middleware import wrap_model_call
+
+from ..agent.models import Settings, create_model
+from ..agent.review import Review, review_book
+from ..tools.revisions import BookContext
+from ..workspace import BookWorkspace
+from .checkpoint import RunSaver
+from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
+
+SCAN_INTERVAL = 2
+HEARTBEAT = LEASE_SECONDS // 3
+logger = logging.getLogger(__name__)
+
+
+class Scheduler:
+    def __init__(
+        self,
+        space: BookWorkspace,
+        tenant: str,
+        settings: Settings,
+        model_factory=create_model,
+    ):
+        self.store = Sessions(space.repository, tenant)
+        self.space = space
+        self.settings = settings
+        self.model_factory = model_factory
+        self.slots = {
+            m.id: asyncio.Semaphore(m.max_concurrency_per_tenant)
+            for m in settings.models
+        }
+        self.wake = asyncio.Event()
+        self.active = {}
+        self.stopping = False
+
+    def publish(self, run, state, outcome):
+        def complete(cur, version):
+            outcome.version = version
+            self.store.finish(cur, run, outcome)
+
+        if outcome.decision.preview_id is None:
+            with self.store.cursor() as cur:
+                complete(cur, None)
+        else:
+
+            def publish_changes(cur, version, paths):
+                outcome.paths = paths
+                complete(cur, version)
+
+            state.save(outcome.decision.preview_id, publish_changes)
+
+    async def execute(self, run: Run):
+        spec = self.settings.resolve(main=run.model_id).main
+        book = BookContext(self.space, self.store.tenant, run.book_id)
+        current = await asyncio.to_thread(book.load)
+        state = Review(
+            book,
+            run.checkpoint["base"] if run.checkpoint else current.version,
+            run.mode,
+        )
+        await asyncio.to_thread(state.current)
+        saver = RunSaver(self.store, run, state)
+        history = []
+        for item in await asyncio.to_thread(self.store.previous, run):
+            history.extend(
+                [
+                    {"role": "user", "content": item["prompt"]},
+                    {"role": "assistant", "content": item["summary"]},
+                ]
+            )
+
+        @wrap_model_call
+        async def limit_model(request, handler):
+            async with self.slots[spec.id]:
+                await asyncio.to_thread(self.store.heartbeat, run)
+                return await handler(request)
+
+        model = await asyncio.to_thread(self.model_factory, spec)
+        outcome = await review_book(
+            book,
+            spec,
+            model,
+            run.prompt,
+            mode=run.mode,
+            instructions=self.settings.instructions,
+            state=state,
+            saver=saver,
+            history=history,
+            middleware=[limit_model],
+        )
+        await asyncio.to_thread(self.publish, run, state, outcome)
+
+    async def supervise(self, run):
+        worker = asyncio.create_task(self.execute(run))
+        try:
+            while not worker.done():
+                done, _ = await asyncio.wait([worker], timeout=HEARTBEAT)
+                if not done:
+                    await asyncio.to_thread(self.store.heartbeat, run)
+            await worker
+        except LostLeaseError:
+            pass
+        except Exception as exc:
+            # Provider errors may include private request data.
+            with suppress(LostLeaseError, psycopg.Error):
+                await asyncio.to_thread(self.store.pause_error, run, type(exc).__name__)
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+            self.active.pop(run.lease, None)
+            self.wake.set()
+
+    async def serve(self):
+        try:
+            while not self.stopping:
+                self.wake.clear()
+                try:
+                    run = await asyncio.to_thread(self.store.claim)
+                    if run:
+                        self.active[run.lease] = (
+                            run,
+                            asyncio.create_task(self.supervise(run)),
+                        )
+                        continue
+                except psycopg.Error as exc:
+                    logger.warning("Queue unavailable: %s", type(exc).__name__)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.wake.wait(), SCAN_INTERVAL)
+        finally:
+            active = list(self.active.values())
+            tasks = [task for _, task in active]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for run, _ in active:
+                with suppress(LostLeaseError, psycopg.Error):
+                    await asyncio.to_thread(self.store.release, run)
+            self.active.clear()
+
+    async def control(self, key, action):
+        active = list(self.active.values())
+        target = await asyncio.to_thread(self.store.control, key, action)
+        if action != "resume":
+            for run, task in active:
+                if run.id == key:
+                    task.cancel()
+        self.wake.set()
+        return target

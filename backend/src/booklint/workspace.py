@@ -139,6 +139,8 @@ class BookWorkspace:
         book_id: str,
         expected_version: str,
         patches: list[Change],
+        *,
+        on_publish=None,
     ) -> tuple[CommittedVersion, Revision]:
         current = self.load_book(tenant_id, book_id)
         if current.version != expected_version or any(
@@ -157,6 +159,7 @@ class BookWorkspace:
             expected_version=expected_version,
             stored=stored,
             kind="working",
+            **({"on_publish": on_publish} if on_publish else {}),
         )
         return CommittedVersion(book_id, expected_version, version), revision
 

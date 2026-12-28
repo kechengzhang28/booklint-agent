@@ -15,10 +15,13 @@ from booklint.epub import inspect_book
 from .epub.inspector import StructureError
 from .library import router, upload
 from .patch import Patch
+from .sessions import lifespan
+from .sessions import router as sessions_router
 from .tools import TOOLS, ToolError, run_tool
 from .validation import validated
 
-app = FastAPI(title="BookLint Agent")
+app = FastAPI(title="BookLint Agent", lifespan=lifespan)
+app.include_router(sessions_router)
 app.include_router(router)
 static = Path(__file__).with_name("static")
 

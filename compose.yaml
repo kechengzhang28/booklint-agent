@@ -12,11 +12,18 @@ services:
   app:
     environment:
       BOOKLINT_ROOT: /data
+      BOOKLINT_CONFIG_DIR: /app/config
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      BOOKLINT_MODEL_KEY: ${BOOKLINT_MODEL_KEY:-}
     build: .
     ports:
       - "127.0.0.1:${BOOKLINT_PORT:-18080}:8000"
     volumes:
       - books:/data
+      - ./config:/app/config:ro
     depends_on:
       db:
         condition: service_healthy

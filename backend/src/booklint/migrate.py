@@ -23,6 +23,15 @@ def migrate_schema(conn: psycopg.Connection):
         )
         conn.execute("INSERT INTO booklint_migrations VALUES (2)")
 
+    if not conn.execute("SELECT 1 FROM booklint_migrations WHERE version=3").fetchone():
+        conn.execute(
+            Path(__file__)
+            .with_name("storage")
+            .joinpath("sessions.sql")
+            .read_text(encoding="utf8")
+        )
+        conn.execute("INSERT INTO booklint_migrations VALUES (3)")
+
 
 def migrate():
     secret = Path("/data/.booklint-db")
@@ -40,6 +49,9 @@ def migrate():
             sql.SQL(
                 "ALTER ROLE booklint_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
             ).format(sql.Literal(secret.read_text()))
+        )
+        conn.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON agent_sessions,agent_runs TO booklint_app"
         )
         conn.execute("GRANT USAGE ON SCHEMA public TO booklint_app")
         conn.execute("GRANT SELECT,INSERT ON books,book_versions TO booklint_app")

@@ -17,7 +17,7 @@ from ..patch import apply_batch
 from ..storage import VersionConflictError
 from ..tools.agent import AGENT_TOOLS, READ_NAMES, run_agent_tool
 from ..tools.anchors import resolve_batch
-from ..tools.revisions import Batch, BookContext, commit_edits
+from ..tools.revisions import Batch, BookContext
 from .models import ModelSpec
 from .probe import Usage, usage
 
@@ -105,7 +105,7 @@ class Review:
             args_schema=spec.model.model_json_schema(),
         )
 
-    def save(self, ticket: str):
+    def save(self, ticket: str, publish=None):
         if self.mode != "repair" or not self.checked or ticket not in self.proposals:
             raise ReviewError("缺少写入授权、成功检查或有效预览")
         current = self.current()
@@ -113,9 +113,16 @@ class Review:
         candidate = apply_batch(current.data, batch.patches())
         before = self.book.space.download_bytes(self.book.tenant, current)
         validation.validated(before, working_copy=packed(candidate.data))
-        saved = commit_edits(self.book, batch)
-        self.book.load(saved["version"])
-        return saved
+        kwargs = {}
+        if publish is not None:
+            kwargs["on_publish"] = lambda cur, version: publish(
+                cur, version, candidate.paths
+            )
+        saved, revision = self.book.space.commit_batch(
+            self.book.tenant, self.book.book_id, self.base, batch.patches(), **kwargs
+        )
+        self.book.load(saved.version_record.version)
+        return {"version": saved.version_record.version, "paths": revision.paths}
 
 
 async def review_book(
@@ -126,33 +133,46 @@ async def review_book(
     *,
     mode: Literal["report", "repair"] = "report",
     instructions: str = "",
+    state: Review | None = None,
+    saver=None,
+    history=(),
+    middleware=(),
 ) -> Outcome:
-    state = Review(book, book.load().version, mode)
+    state = state or Review(book, book.load().version, mode)
     prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止采用预览。"
     graph = create_agent(
         model=model,
         tools=[state.tool(name) for name in AGENT_TOOLS],
         system_prompt=prompt,
+        checkpointer=saver,
+        middleware=middleware,
     )
+    config = {"recursion_limit": MAX_GRAPH_STEPS}
+    inputs = {"messages": [*history, {"role": "user", "content": request}]}
+    if saver:
+        config["configurable"] = {"thread_id": str(saver.run.id)}
+        if saver.latest:
+            inputs = None
     async with asyncio.timeout(RUN_TIMEOUT):
         result = await graph.ainvoke(
-            {"messages": [{"role": "user", "content": request}]},
-            config={"recursion_limit": MAX_GRAPH_STEPS},
+            inputs, config=config, durability="sync" if saver else None
         )
     messages = result["messages"]
     if not state.checked or not isinstance(messages[-1], AIMessage):
         raise ReviewError("未完成 EPUBCheck 或缺少最终答复")
     decision = Decision.model_validate_json(messages[-1].text)
-    state.current()
+    await asyncio.to_thread(state.current)
     outcome = Outcome(
         model_id=spec.id,
         base=state.base,
         decision=decision,
         events=state.events,
-        calls=[usage(m, spec) for m in messages if isinstance(m, AIMessage)],
+        calls=[
+            usage(m, spec) for m in messages[len(history) :] if isinstance(m, AIMessage)
+        ],
     )
-    if decision.preview_id is not None:
-        saved = state.save(decision.preview_id)
+    if saver is None and decision.preview_id is not None:
+        saved = await asyncio.to_thread(state.save, decision.preview_id)
         outcome.version = saved["version"]
         outcome.paths = list(saved["paths"])
     return outcome

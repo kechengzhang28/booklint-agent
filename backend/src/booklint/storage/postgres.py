@@ -205,6 +205,8 @@ class PostgresBookRepository:
         expected_version: str,
         stored: StoredObject,
         kind: VersionKind = "working",
+        *,
+        on_publish=None,
     ) -> BookVersionRecord:
         if stored.tenant_id != tenant_id:
             raise StorageError("文件对象与租户不匹配")
@@ -252,6 +254,8 @@ class PostgresBookRepository:
                     Jsonb(stored.manifest) if stored.manifest is not None else None,
                 ),
             )
+            if on_publish is not None:
+                on_publish(cur, stored.version)
             return BookVersionRecord(
                 tenant_id=tenant_id,
                 book_id=book_id,
