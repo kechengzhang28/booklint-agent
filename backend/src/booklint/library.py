@@ -101,10 +101,16 @@ def guarded(operation, *args, **kwargs):
 
 @router.get("")
 def books(tenant: Tenant, space: Space, offset: int = 0):
-    from .scheduler.scope import catalog
-    from .scheduler.sessions import Sessions
-
-    return catalog(Sessions(space.repository, tenant), offset=offset)
+    offset = max(0, offset)
+    with space.repository._tenant_cursor(tenant) as cur:
+        rows = cur.execute(
+            """SELECT b.book_id,b.title,left(b.author,256) AS author,left(b.language,64) AS language,b.created_at,b.current_version,v.size_bytes,
+            (SELECT max(r.created_at) FROM agent_runs r WHERE r.tenant_id=b.tenant_id AND b.book_id=ANY(r.book_ids)) AS last_used
+            FROM books b JOIN book_versions v ON v.tenant_id=b.tenant_id AND v.book_id=b.book_id AND v.version=b.original_version
+            WHERE b.tenant_id=%s ORDER BY b.created_at DESC,b.book_id OFFSET %s LIMIT 31""",
+            (tenant, offset),
+        ).fetchall()
+    return dict(items=rows[:30], next_offset=offset + 30 if len(rows) > 30 else None)
 
 
 @router.post("")

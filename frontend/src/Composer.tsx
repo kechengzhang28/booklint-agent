@@ -14,13 +14,14 @@ import {
 import { useRef, useState } from "react";
 import { catalog } from "./AgentBooks";
 import { sendAction } from "./agentEvents";
+import { usePreferences } from "./preferences";
 
 export function UploadBook({
 	done,
 	open,
 	close,
 }: {
-	done: (key: string) => void;
+	done: (keys: string[]) => void;
 	open: boolean;
 	close: () => void;
 }) {
@@ -28,31 +29,36 @@ export function UploadBook({
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
 	const file = useRef<HTMLInputElement>(null);
-	async function save(data?: File) {
-		if (!data || busy) return;
-		if (!/\.epub$/i.test(data.name) || data.size > 64 * 1024 * 1024) {
-			setError("请选择不超过 64 MiB 的 EPUB 文件");
-			return;
-		}
+	async function save(files: File[]) {
+		if (!files.length || busy) return;
 		setBusy(true);
 		setError("");
+		const keys = new Set<string>(),
+			errors: string[] = [];
 		try {
-			const response = await fetch("/api/books", {
-				method: "POST",
-				headers: { "Content-Type": "application/epub+zip" },
-				body: data,
-			});
-			const body = await response.json();
-			if (!response.ok)
-				throw Error(
-					typeof body.detail === "string"
-						? body.detail
-						: "无法导入，请检查文件",
-				);
+			for (const data of files) {
+				try {
+					if (!/\.epub$/i.test(data.name) || data.size > 64 * 1024 * 1024)
+						throw Error("请选择不超过 64 MiB 的 EPUB");
+					const response = await fetch("/api/books", {
+						method: "POST",
+						headers: { "Content-Type": "application/epub+zip" },
+						body: data,
+					});
+					const body = await response.json();
+					if (!response.ok)
+						throw Error(
+							typeof body.detail === "string" ? body.detail : "导入失败",
+						);
+					keys.add(body.book_id);
+				} catch (e) {
+					errors.push(`${data.name} · ${String(e)}`);
+				}
+			}
 			await client.invalidateQueries({ queryKey: ["catalog"] });
-			done(body.book_id);
-		} catch (e) {
-			setError(String(e));
+			if (errors.length)
+				setError(`已入库 ${keys.size} 本。${errors.join("；")}`);
+			else done([...keys]);
 		} finally {
 			setBusy(false);
 		}
@@ -73,9 +79,10 @@ export function UploadBook({
 				ref={file}
 				hidden
 				type="file"
+				multiple
 				accept=".epub,application/epub+zip"
 				onChange={(e) => {
-					void save(e.target.files?.[0]);
+					void save(Array.from(e.target.files ?? []));
 					e.target.value = "";
 				}}
 			/>
@@ -87,11 +94,11 @@ export function UploadBook({
 				onDragOver={(e) => e.preventDefault()}
 				onDrop={(e) => {
 					e.preventDefault();
-					void save(e.dataTransfer.files[0]);
+					void save(Array.from(e.dataTransfer.files));
 				}}
 			>
 				<Upload />
-				{busy ? "正在导入…" : "点击选择，或拖入一本 EPUB"}
+				{busy ? "正在导入…" : "点击选择，或拖入多本 EPUB"}
 				<small>保留原书 · 最大 64 MiB</small>
 			</button>
 			{error && <p role="alert">{error}</p>}
@@ -120,6 +127,7 @@ const modes = [
 	["automatic", "自动模式", "自主判断，不主动提问"],
 ];
 export function Composer(p: Props) {
+	const shortcut = usePreferences((s) => s.values.shortcut);
 	const books = useQuery({
 		queryKey: ["catalog"],
 		queryFn: catalog,
@@ -162,7 +170,12 @@ export function Composer(p: Props) {
 			<textarea
 				aria-label="描述任务"
 				value={p.text}
-				rows={3}
+				rows={2}
+				onInput={(e) => {
+					const t = e.currentTarget;
+					t.style.height = "auto";
+					t.style.height = `${t.scrollHeight}px`;
+				}}
 				maxLength={16000}
 				disabled={p.busy}
 				placeholder={
@@ -176,7 +189,11 @@ export function Composer(p: Props) {
 					else p.write(v);
 				}}
 				onKeyDown={(e) => {
-					if (e.key !== "Enter") return;
+					if (
+						e.key !== "Enter" ||
+						(shortcut === "ctrl" && !e.ctrlKey && !e.metaKey && !e.altKey)
+					)
+						return;
 					const action = sendAction(
 						e.shiftKey,
 						e.altKey,
@@ -266,8 +283,8 @@ export function Composer(p: Props) {
 			<UploadBook
 				open={panel === "upload"}
 				close={() => setPanel("")}
-				done={(key) => {
-					p.select([...new Set([...p.ids, key])]);
+				done={(keys) => {
+					p.select([...new Set([...p.ids, ...keys])]);
 					setPanel("");
 				}}
 			/>

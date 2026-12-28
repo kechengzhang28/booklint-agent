@@ -427,3 +427,42 @@
 		padding: 11px;
 	}
 }
+
+@media (max-width: 800px) {
+	.preferences {
+		display: flex;
+		flex-direction: column;
+		min-height: 380px;
+		gap: 14px;
+	}
+	.prefTabs {
+		flex-flow: row wrap;
+		gap: 3px;
+	}
+	.prefBody {
+		padding-inline: 0;
+		gap: 14px;
+	}
+	.prefBody .ant-select,
+	.prefBody .ant-input {
+		max-width: 65%;
+	}
+	.usage {
+		padding: 18px;
+	}
+	.metrics {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.product .bookrows .bktools {
+		width: auto;
+	}
+	.product .bookrows .bookitem {
+		gap: 8px;
+	}
+	.product .toolbar .ant-input-affix-wrapper {
+		max-width: 100%;
+	}
+	.bars small {
+		font-size: 10px;
+	}
+}

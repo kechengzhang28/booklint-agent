@@ -67,6 +67,7 @@ class Submit(BaseModel):
     model_id: str | None = None
     compression_model_id: str | None = None
     subagent_model_id: str | None = None
+    preferences: str = Field(default="", max_length=4000)
 
 
 @router.post("", status_code=201)
@@ -75,8 +76,42 @@ def create(body: NewSession, runtime: Runtime):
 
 
 @router.get("")
-def sessions(runtime: Runtime):
-    return runtime.store.sessions()
+def sessions(runtime: Runtime, query: str = ""):
+    return runtime.store.sessions(query[:256])
+
+
+class UpdateSession(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str | None = Field(None, min_length=1, max_length=160)
+    pinned: bool | None = None
+
+
+@router.patch("/{key}")
+def update_session(key: UUID, body: UpdateSession, runtime: Runtime):
+    with runtime.store.cursor() as cur:
+        row = cur.execute(
+            """UPDATE agent_sessions SET title=coalesce(%s,title),pinned=coalesce(%s,pinned)
+            WHERE tenant_id=%s AND id=%s RETURNING id,title,pinned""",
+            (body.title, body.pinned, runtime.store.tenant, key),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "对话不存在")
+        return row
+
+
+@router.get("/usage")
+def usage(runtime: Runtime):
+    with runtime.store.cursor() as cur:
+        return cur.execute(
+            """SELECT r.id,r.created_at,r.session_id,s.title,r.model_id,
+          r.result->'report'->'usage' AS usage,
+          jsonb_array_length(coalesce(r.result->'events','[]'::jsonb)) AS tools,
+          r.result->'report'->'elapsed_seconds' AS seconds
+          FROM agent_runs r JOIN agent_sessions s ON r.tenant_id=s.tenant_id AND r.session_id=s.id
+          WHERE r.tenant_id=%s AND r.status='completed' AND r.created_at>=now()-interval '32 days'
+          ORDER BY r.created_at DESC""",
+            (runtime.store.tenant,),
+        ).fetchall()
 
 
 class Limits(BaseModel):
@@ -135,6 +170,7 @@ async def submit(key: UUID, body: Submit, runtime: Runtime):
             body.request_id,
             selection.subagent.id,
             body.book_ids,
+            body.preferences,
         )
     except ConfigurationError as exc:
         raise HTTPException(422, str(exc)) from exc

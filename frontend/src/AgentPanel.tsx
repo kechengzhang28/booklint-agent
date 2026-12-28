@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	Alert,
 	Button,
@@ -9,16 +9,19 @@ import {
 	Space,
 	Tag,
 } from "antd";
+import { Copy, Pencil, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
 	type Access,
 	ConfirmBooks,
+	catalog,
 	Delivery,
 	References,
 	type Report,
 } from "./AgentBooks";
 import { appendDelta, sendAction } from "./agentEvents";
 import { Composer } from "./Composer";
+import { drafts, modelOptions, usePreferences } from "./preferences";
 
 type Question = {
 	id: string;
@@ -61,7 +64,12 @@ type Run = {
 	};
 };
 type Snapshot = { selected: string[]; cursor: number; runs: Run[] };
-export type Session = { id: string; title: string };
+export type Session = {
+	id: string;
+	title: string;
+	pinned?: boolean;
+	status?: string;
+};
 type Action = (
 	path: string,
 	body?: object,
@@ -91,6 +99,7 @@ export async function api<T>(
 		headers: { "Content-Type": "application/json" },
 		body: body ? JSON.stringify(body) : undefined,
 	});
+	if (res.status === 422) throw Error("参数无效，请检查模型设置和输入。");
 	if (res.status === 204) return undefined as T;
 	if (!res.ok)
 		throw new Error(
@@ -111,6 +120,9 @@ function useSession(id: string) {
 		retry: false,
 	});
 	const [activity, setActivity] = useState("");
+	const [progress, setProgress] = useState<
+		{ id: number; name: string; status: string }[]
+	>([]);
 	const [offline, setOffline] = useState(false);
 	const [network, setNetwork] = useState(navigator.onLine);
 	const reload = snapshot.refetch;
@@ -156,6 +168,14 @@ function useSession(id: string) {
 			}
 			if (event.kind === "tool_result") {
 				setActivity(`${event.payload.name} 已返回`);
+				setProgress((items) => [
+					...items.slice(-39),
+					{
+						id: event.seq,
+						name: event.payload.name,
+						status: event.payload.status,
+					},
+				]);
 				return;
 			}
 			if (event.kind === "text_delta") {
@@ -164,6 +184,7 @@ function useSession(id: string) {
 			}
 			if (event.kind === "status") {
 				setActivity("");
+				setProgress([]);
 				setDraft({ id: "", text: "" });
 			}
 			void refresh();
@@ -192,6 +213,7 @@ function useSession(id: string) {
 		activity,
 		offline: offline || !network,
 		draft: draft.text,
+		progress,
 	};
 }
 
@@ -252,8 +274,29 @@ export function Conversation({
 	childModel?: string;
 	product?: boolean;
 }) {
-	const { snapshot, activity, offline, draft } = useSession(id);
-	const [text, setText] = useState("");
+	const { snapshot, activity, offline, draft, progress } = useSession(id);
+	const prefs = usePreferences((s) => s.values);
+	const books = useQuery({
+		queryKey: ["catalog"],
+		queryFn: catalog,
+		enabled: product,
+	});
+	const [text, write] = useState(() => drafts.get(id) ?? "");
+	function setText(value: string) {
+		write(value);
+		if (value) drafts.set(id, value);
+		else drafts.delete(id);
+	}
+	const [copied, setCopied] = useState("");
+	async function copy(value: string, key: string) {
+		try {
+			await navigator.clipboard.writeText(value);
+			setCopied(key);
+			setTimeout(() => setCopied(""), 1600);
+		} catch {
+			setError("复制失败，请手动选择文本");
+		}
+	}
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	const [choice, setMode] = useState<string>();
@@ -263,13 +306,17 @@ export function Conversation({
 	const [replacement, setReplacement] = useState("");
 	const sending = useRef(false);
 	const bottom = useRef<HTMLDivElement>(null);
+	const client = useQueryClient();
 	const last = snapshot.data?.runs.at(-1);
 	const mode = choice ?? (product ? last?.autonomy : undefined) ?? "standard";
 	const repair = permission ?? (product && (!last || last.mode === "repair"));
 	const scrollKey = last?.id + String(last?.status);
 	useEffect(() => {
-		if (product && scrollKey) bottom.current?.scrollIntoView({ block: "end" });
-	}, [scrollKey, product]);
+		if (product && scrollKey) {
+			bottom.current?.scrollIntoView({ block: "end" });
+			void client.invalidateQueries({ queryKey: ["sessions"] });
+		}
+	}, [scrollKey, product, client]);
 	const runs = snapshot.data?.runs ?? [];
 	const active = runs.find(
 		(r) => r.started && !["completed", "cancelled"].includes(r.status),
@@ -293,8 +340,8 @@ export function Conversation({
 			setBusy(false);
 		}
 	};
-	async function submit(later: boolean) {
-		if (!text.trim() || busy || !snapshot.data) return;
+	async function submit(later: boolean, replay?: string) {
+		if (!(replay ?? text).trim() || busy || !snapshot.data) return;
 		const ok =
 			active && !later
 				? await act(`/runs/${active.id}/messages`, {
@@ -304,12 +351,14 @@ export function Conversation({
 				: await act(`/${id}/runs`, {
 						request_id: crypto.randomUUID(),
 						book_ids: selected,
-						prompt: text,
+						prompt: replay ?? text,
 						mode: repair ? "repair" : "report",
 						autonomy: mode,
-						subagent_model_id: childModel,
+						...(product
+							? modelOptions(prefs)
+							: { subagent_model_id: childModel }),
 					});
-		if (ok) setText("");
+		if (ok && !replay) setText("");
 	}
 	if (snapshot.isError)
 		return <Alert type="error" message={snapshot.error.message} />;
@@ -331,6 +380,37 @@ export function Conversation({
 							</small>
 						</Space>
 						<p className="requestText">{r.prompt}</p>
+						{product && (
+							<div className="messageOps">
+								{r.sent_books.map((k) => (
+									<small key={k}>
+										{books.data?.find((b) => b.book_id === k)?.title ??
+											(books.data ? "已删除的书籍" : k.slice(0, 6))}
+									</small>
+								))}
+								<Button
+									type="text"
+									size="small"
+									aria-label="复制要求"
+									icon={<Copy size={14} />}
+									onClick={() => copy(r.prompt, r.id)}
+								>
+									{copied === r.id ? "已复制" : ""}
+								</Button>
+								<Button
+									type="text"
+									size="small"
+									disabled={!!active || busy}
+									aria-label="编辑重发"
+									icon={<Pencil size={14} />}
+									onClick={() => {
+										setText(r.prompt);
+										bottom.current?.scrollIntoView();
+										bottom.current?.querySelector("textarea")?.focus();
+									}}
+								/>
+							</div>
+						)}
 						{r.access_request && r.status !== "cancelled" && (
 							<ConfirmBooks
 								key={r.access_request.id}
@@ -383,6 +463,30 @@ export function Conversation({
 						{r.result && (
 							<>
 								<p>{r.result.decision.summary}</p>
+								{product && (
+									<div className="replyOps">
+										<Button
+											type="text"
+											size="small"
+											icon={<Copy size={14} />}
+											onClick={() =>
+												copy(r.result?.decision.summary ?? "", `${r.id}answer`)
+											}
+										>
+											{copied === `${r.id}answer` ? "已复制" : "复制"}
+										</Button>
+										<Button
+											type="text"
+											size="small"
+											disabled={!!active || busy || !selected.length}
+											title="使用当前引用、权限和模式重新运行"
+											icon={<RotateCw size={14} />}
+											onClick={() => submit(true, r.prompt)}
+										>
+											重新生成
+										</Button>
+									</div>
+								)}
 								{r.result.report && (
 									<Delivery id={r.id} report={r.result.report} />
 								)}
@@ -395,11 +499,16 @@ export function Conversation({
 								{r.result.version && (
 									<div>已保存版本 {r.result.version.slice(0, 12)}</div>
 								)}
-								<details>
-									<summary>工具记录</summary>
-									{r.result.events
-										.map((e) => e.name + (e.ok ? " ✓" : " ×"))
-										.join(" · ")}
+								<details open={product && prefs.expanded}>
+									<summary>工具记录 · {r.result.events.length} 次</summary>
+									<ol className="trace">
+										{r.result.events.map((e, i) => (
+											<li key={e.name + String(i)}>
+												<code>{e.name}</code>
+												<small>{e.ok ? "成功" : "失败"}</small>
+											</li>
+										))}
+									</ol>
 								</details>
 							</>
 						)}
@@ -413,7 +522,24 @@ export function Conversation({
 							</p>
 						)}
 						{r.status === "running" && (
-							<p aria-live="polite">{draft || activity || "正在处理…"}</p>
+							<>
+								{progress.length > 0 && (
+									<details open={prefs.expanded}>
+										<summary>最近完成的工具调用 · {progress.length}</summary>
+										<ol className="trace">
+											{progress.map((t) => (
+												<li key={t.id}>
+													<code>{t.name}</code>
+													<small>
+														{t.status === "error" ? "调用失败" : "已返回"}
+													</small>
+												</li>
+											))}
+										</ol>
+									</details>
+								)}
+								<p aria-live="polite">{draft || activity || "正在处理…"}</p>
+							</>
 						)}
 						{["running", "waiting", "paused"].includes(r.status) && (
 							<Space>

@@ -145,3 +145,17 @@
 - GET /api/books/{book_id}/versions 各条目的 current 表示当前工作版本。恢复时须带 expected_version 防止覆盖并发修改。
 - POST /api/books/{book_id}/tools/diff 允许 view 为 source，指定 base、target 和 offset。文本按行对比，长差异分为每段最多 512 个字符。行号从 1 开始，字符偏移从 0 开始。无法读取的资源给出 warning。超大行数采用顺序配对，插入或删除可能使后续多行显示为变动。
 - 逐书报告的 doubts 保存模型主动标注的存疑位置和原因。未提供此字段的旧报告仍可打开。
+
+## 产品界面与个人偏好
+
+| 请求 | 行为 |
+| --- | --- |
+| `GET /api/books` | 书库记录包含创建与最近使用时间、原书字节数和当前版本 |
+| `GET /api/books/{book_id}/cover` | 读取 EPUB 2 或 3 声明的封面，支持 JPEG、PNG、GIF，最大 12 MiB。不可用时由前端显示占位封面 |
+| `POST /api/books/export` | 请求体为 `{"book_ids":["…"]}`，去重后单书返回 EPUB，多书返回 ZIP，打包上限 256 MiB |
+| `POST /api/books/delete` | 同上，事务内删除书籍、版本、便签并移除默认引用。存在占用书籍的活动任务时整批返回 409。历史对话和已记录证据保留，底层文件需另行回收 |
+| `GET /api/sessions?query=…` | 搜索对话，优先列出置顶项，查询取前 256 个字符 |
+| `PATCH /api/sessions/{key}` | 可分别更新 `title` 和 `pinned` |
+| `GET /api/sessions/usage` | 返回最近 32 天创建且已完成的任务，限当前租户保留的会话。页面按本地日期展示今天、近 7 天或近 30 天 |
+
+批量导出和删除接受 1 至 500 个书籍 ID。创建任务时可传入 `preferences`（最多 4000 字符），作为本轮用户偏好保存。按主模型分组时，任务总量包含子任务和压缩调用，不能据此推断各供应商的实际账单。

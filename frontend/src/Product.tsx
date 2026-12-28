@@ -1,178 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
-import { Button, Input, Modal, Popconfirm } from "antd";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ConfigProvider, Dropdown, Input, Modal, theme } from "antd";
 import {
-	BookOpen,
-	Info,
-	LayoutGrid,
+	ChartNoAxesColumn,
+	Ellipsis,
 	Library,
-	List,
 	Menu,
-	MessageCircle,
+	Pencil,
+	Pin,
+	PinOff,
 	Search,
 	SquarePen,
 	Terminal,
 	Trash2,
-	Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { type Book, catalog } from "./AgentBooks";
 import { api, Conversation, type Session } from "./AgentPanel";
-import { Composer, UploadBook } from "./Composer";
-import { Download, HistoryButton } from "./History";
+import { Composer } from "./Composer";
 import { checkHealth } from "./health";
+import { PreferencesButton } from "./PersonalSettings";
+import { drafts, modelOptions, usePreferences } from "./preferences";
+import { Shelf } from "./Shelf";
+import { Usage } from "./Usage";
 import "./product.css";
-
-function Details({ book }: { book: Book }) {
-	const [open, setOpen] = useState(false);
-	const meta = useQuery({
-		queryKey: ["inspect", book.book_id],
-		enabled: open,
-		queryFn: async () => {
-			const res = await fetch(`/api/books/${book.book_id}/tools/inspect`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: "{}",
-			});
-			if (!res.ok) throw Error("无法读取书籍详情");
-			return (await res.json()).result as {
-				title: string;
-				author: string;
-				language: string;
-				epub_version: string;
-				version: string;
-				characters?: number;
-				spine?: { total: number; failed: number };
-			};
-		},
-	});
-	const data = meta.data;
-	return (
-		<>
-			<Button
-				aria-label="查看详情"
-				icon={<Info size={16} />}
-				onClick={() => setOpen(true)}
-			/>
-			<Modal
-				title="书籍详情"
-				open={open}
-				onCancel={() => setOpen(false)}
-				footer={null}
-			>
-				{meta.isError ? (
-					meta.error.message
-				) : data ? (
-					<div className="revisions">
-						<h2>{data.title || book.title}</h2>
-						<div>作者　{data.author || "未知"}</div>
-						<div>
-							语言　{data.language || "未知"}　 ·　EPUB{" "}
-							{data.epub_version || "未知"}
-						</div>
-						<div>
-							章节　{data.spine?.total ?? "未知"}　 ·　字符　
-							{data.characters?.toLocaleString() ?? "未知"}
-						</div>
-						<div>当前版本　{data.version.slice(0, 12)}</div>
-						<Download book={book.book_id} version={data.version} />
-					</div>
-				) : (
-					"正在读取…"
-				)}
-			</Modal>
-		</>
-	);
-}
-function Shelf({ start }: { start: (id: string) => void }) {
-	const [query, setQuery] = useState("");
-	const [grid, setGrid] = useState(false);
-	const [upload, setUpload] = useState(false);
-	const library = useQuery({
-		queryKey: ["catalog"],
-		queryFn: catalog,
-		retry: false,
-	});
-	const rows = library.data?.filter((b) =>
-		[b.title, b.author]
-			.join(" ")
-			.toLowerCase()
-			.includes(query.trim().toLowerCase()),
-	);
-	return (
-		<section className="shelf4">
-			<div className="toolbar">
-				<Input
-					style={{ maxWidth: 280 }}
-					prefix={<Search size={15} />}
-					aria-label="搜索书籍"
-					placeholder="搜索书名或作者"
-					value={query}
-					onChange={(e) => setQuery(e.target.value)}
-				/>
-				<Button
-					aria-label={grid ? "列表视图" : "书架视图"}
-					icon={grid ? <List size={16} /> : <LayoutGrid size={16} />}
-					onClick={() => setGrid(!grid)}
-				/>
-				<Button
-					type="primary"
-					icon={<Upload size={15} />}
-					onClick={() => setUpload(true)}
-				>
-					上传 EPUB
-				</Button>
-			</div>
-			<UploadBook
-				open={upload}
-				close={() => setUpload(false)}
-				done={() => setUpload(false)}
-			/>
-			{library.isError ? (
-				<p role="alert">
-					书库暂不可用 <Button onClick={() => library.refetch()}>重试</Button>
-				</p>
-			) : library.isPending ? (
-				"正在加载…"
-			) : !rows?.length ? (
-				<div className="blank">
-					<BookOpen />
-					<h3>{query ? "没有匹配的书籍" : "书库还是空的"}</h3>
-					{!query && "上传 EPUB 后即可开始校对。"}
-				</div>
-			) : null}
-			<div className={grid ? "shelves" : "bookrows"}>
-				{rows?.map((b) => (
-					<div className="bookitem" key={b.book_id}>
-						<button
-							type="button"
-							className="cover"
-							onClick={() => start(b.book_id)}
-						>
-							<span>{b.title}</span>
-						</button>
-						<div className="bookname">
-							<strong>{b.title}</strong>
-							<small>
-								{b.author || "未知作者"} · {b.language || "未知语言"} ·{" "}
-								{b.book_id.slice(0, 6)}
-							</small>
-						</div>
-						<div className="bktools">
-							<Details book={b} />
-							<HistoryButton book={b.book_id} />
-							<Button
-								icon={<MessageCircle size={14} />}
-								onClick={() => start(b.book_id)}
-							>
-								发起对话
-							</Button>
-						</div>
-					</div>
-				))}
-			</div>
-		</section>
-	);
-}
+import "./library.css";
+import "./panels.css";
+import "./night.css";
 
 function Welcome({
 	initial,
@@ -182,8 +34,14 @@ function Welcome({
 	created: (id: string) => void;
 }) {
 	const [ids, setIds] = useState(initial);
-	const [text, setText] = useState("");
-	const [mode, setMode] = useState("standard");
+	const [text, write] = useState(() => drafts.get("welcome") ?? "");
+	function setText(value: string) {
+		drafts.set("welcome", value);
+		write(value);
+	}
+	const prefs = usePreferences((s) => s.values);
+	const [choice, setMode] = useState<string>();
+	const mode = choice ?? prefs.mode;
 	const [repair, setRepair] = useState(true);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -205,6 +63,7 @@ function Welcome({
 				`/${attempt.current.session}/runs`,
 				{
 					request_id: attempt.current.request,
+					...modelOptions(prefs),
 					prompt: text,
 					book_ids: ids,
 					autonomy: mode,
@@ -212,6 +71,7 @@ function Welcome({
 				},
 				"POST",
 			);
+			drafts.delete("welcome");
 			created(attempt.current.session);
 		} catch (e) {
 			setError(String(e));
@@ -247,7 +107,111 @@ function Welcome({
 		</div>
 	);
 }
+function ThreadMenu({
+	session,
+	refresh,
+	remove,
+}: {
+	session: Session;
+	refresh: () => void;
+	remove: () => void;
+}) {
+	const [dialog, setDialog] = useState("");
+	const [title, setTitle] = useState(session.title);
+	const [error, setError] = useState("");
+	async function update(body: object) {
+		try {
+			await api(`/${session.id}`, body, "PATCH");
+			refresh();
+			setDialog("");
+		} catch (e) {
+			setError(String(e));
+			setDialog("error");
+		}
+	}
+	return (
+		<>
+			<Dropdown
+				trigger={["click"]}
+				menu={{
+					items: [
+						{
+							key: "pin",
+							label: session.pinned ? "取消置顶" : "置顶",
+							icon: session.pinned ? <PinOff size={15} /> : <Pin size={15} />,
+						},
+						{ key: "rename", label: "重命名", icon: <Pencil size={15} /> },
+						{
+							key: "delete",
+							label: "删除对话",
+							danger: true,
+							icon: <Trash2 size={15} />,
+						},
+					],
+					onClick: ({ key }) => {
+						setTitle(session.title);
+						if (key === "pin") void update({ pinned: !session.pinned });
+						else setDialog(key);
+					},
+				}}
+			>
+				<button
+					className="deleteThread"
+					type="button"
+					aria-label="更多对话操作"
+				>
+					<Ellipsis />
+				</button>
+			</Dropdown>
+			<Modal
+				open={!!dialog}
+				title={
+					dialog === "rename"
+						? "重命名对话"
+						: dialog === "delete"
+							? "删除对话及其任务记录？"
+							: "操作失败"
+				}
+				onCancel={() => setDialog("")}
+				okText={dialog === "delete" ? "删除" : "确认"}
+				okButtonProps={{
+					danger: dialog === "delete",
+					disabled: dialog === "rename" && !title.trim(),
+				}}
+				cancelText="取消"
+				onOk={() => {
+					if (dialog === "rename") return update({ title });
+					if (dialog === "delete") remove();
+					setDialog("");
+				}}
+			>
+				{dialog === "rename" ? (
+					<Input
+						aria-label="对话标题"
+						maxLength={160}
+						value={title}
+						onChange={(e) => setTitle(e.target.value)}
+					/>
+				) : dialog === "delete" ? (
+					"已保存的书籍版本会保留。"
+				) : (
+					error
+				)}
+			</Modal>
+		</>
+	);
+}
+const statusText: Record<string, string> = {
+	completed: "已完成",
+	running: "进行中",
+	waiting: "等待答复",
+	paused: "已暂停",
+	cancelled: "已取消",
+	queued: "排队中",
+};
 export function Product() {
+	const dark = usePreferences((s) => (s.preview ?? s.values.theme) === "dark");
+	const client = useQueryClient();
 	const [page, setPage] = useState("");
 	const [generation, setGeneration] = useState(0);
 	const [initial, setInitial] = useState<string[]>([]);
@@ -255,8 +219,14 @@ export function Product() {
 	const [query, setQuery] = useState("");
 	const [error, setError] = useState("");
 	const sessions = useQuery({
-		queryKey: ["sessions"],
-		queryFn: () => api<Session[]>(""),
+		queryKey: ["sessions", query],
+		queryFn: () => api<Session[]>(`?query=${encodeURIComponent(query.trim())}`),
+		refetchInterval: (q) =>
+			q.state.data?.some(
+				(s) => s.status && ["running", "waiting", "queued"].includes(s.status),
+			)
+				? 5000
+				: false,
 		retry: false,
 	});
 	const health = useQuery({
@@ -270,14 +240,16 @@ export function Product() {
 		setNav(false);
 		setError("");
 	}
-	function start(book?: string) {
-		setInitial(book ? [book] : []);
+	function start(ids: string[] = []) {
+		if (ids.length || !page) drafts.delete("welcome");
+		setInitial(ids);
 		setGeneration((n) => n + 1);
 		go("");
 	}
 	async function remove(id: string) {
 		try {
 			await api(`/${id}`, undefined, "DELETE");
+			drafts.delete(id);
 			if (id === page) start();
 			await sessions.refetch();
 		} catch (e) {
@@ -285,52 +257,59 @@ export function Product() {
 		}
 	}
 	return (
-		<div className={`product${nav ? " expanded" : ""}`}>
-			{nav && (
-				<button
-					type="button"
-					aria-label="关闭导航"
-					className="shade"
-					onClick={() => setNav(false)}
-				/>
-			)}
-			<aside>
-				<div className="brand">
-					<svg aria-hidden="true" width="27" height="27" viewBox="0 0 32 32">
-						<path d="M1 4l13 5v20L1 24zM17 9l14-6-4 13-10 5zM17 24l10-5v5l-10 5z" />
-					</svg>
-					Booklint
-				</div>
-				<button
-					type="button"
-					className={!page ? "chosen" : ""}
-					onClick={() => start()}
-				>
-					<SquarePen />
-					新对话
-				</button>
-				<button
-					type="button"
-					className={shelf ? "chosen" : ""}
-					onClick={() => go("shelf")}
-				>
-					<Library />
-					书籍管理
-				</button>
-				<Input
-					variant="borderless"
-					prefix={<Search size={15} />}
-					aria-label="搜索对话"
-					placeholder="搜索对话"
-					value={query}
-					onChange={(e) => setQuery(e.target.value)}
-				/>
-				<nav>
-					{sessions.data
-						?.filter((s) =>
-							s.title.toLowerCase().includes(query.trim().toLowerCase()),
-						)
-						.map((s) => (
+		<ConfigProvider
+			theme={{
+				algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+				token: {
+					colorPrimary: dark ? "#dedede" : "#171717",
+					colorTextLightSolid: dark ? "#171717" : "#fff",
+				},
+			}}
+		>
+			<div
+				className={`product${nav ? " expanded" : ""}${dark ? " night" : ""}`}
+			>
+				{nav && (
+					<button
+						type="button"
+						aria-label="关闭导航"
+						className="shade"
+						onClick={() => setNav(false)}
+					/>
+				)}
+				<aside>
+					<div className="brand">
+						<svg aria-hidden="true" width="27" height="27" viewBox="0 0 32 32">
+							<path d="M1 4l13 5v20L1 24zM17 9l14-6-4 13-10 5zM17 24l10-5v5l-10 5z" />
+						</svg>
+						Booklint
+					</div>
+					<button
+						type="button"
+						className={!page ? "chosen" : ""}
+						onClick={() => start()}
+					>
+						<SquarePen />
+						新对话
+					</button>
+					<button
+						type="button"
+						className={shelf ? "chosen" : ""}
+						onClick={() => go("shelf")}
+					>
+						<Library />
+						书籍管理
+					</button>
+					<Input
+						variant="borderless"
+						prefix={<Search size={15} />}
+						aria-label="搜索对话"
+						placeholder="搜索对话"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+					/>
+					<nav>
+						{sessions.data?.map((s) => (
 							<div key={s.id} className={s.id === page ? "chosen" : ""}>
 								<button
 									className="threadName"
@@ -338,68 +317,84 @@ export function Product() {
 									title={s.title}
 									onClick={() => go(s.id)}
 								>
-									{s.title}
+									{s.pinned && <Pin size={12} />} {s.title}
 								</button>
-								<Popconfirm
-									title="删除对话及其任务记录？"
-									description="已保存的书籍版本会保留。"
-									okText="删除"
-									cancelText="取消"
-									onConfirm={() => remove(s.id)}
-								>
-									<button
-										className="deleteThread"
-										type="button"
-										aria-label="删除对话"
-									>
-										<Trash2 />
-									</button>
-								</Popconfirm>
+								{s.status && (
+									<span
+										title={statusText[s.status] ?? s.status}
+										role="img"
+										aria-label={statusText[s.status] ?? s.status}
+										className={`threadStatus ${s.status}`}
+									/>
+								)}
+								<ThreadMenu
+									session={s}
+									remove={() => void remove(s.id)}
+									refresh={() =>
+										void client.invalidateQueries({ queryKey: ["sessions"] })
+									}
+								/>
 							</div>
 						))}
-					{sessions.isError && <p role="alert">{sessions.error.message}</p>}
-				</nav>
-				<a href="/dev">
-					<Terminal />
-					开发者工作台{" "}
-					<span
-						className={health.isSuccess ? "connected" : ""}
-						title={health.isSuccess ? "服务已连接" : "检查服务连接"}
-					/>
-				</a>
-			</aside>
-			<section className="workspace">
-				<div className="top">
+						{sessions.isError && <p role="alert">{sessions.error.message}</p>}
+					</nav>
 					<button
 						type="button"
-						className="mobileNav"
-						aria-label="打开导航"
-						onClick={() => setNav(true)}
+						className={page === "usage" ? "chosen" : ""}
+						onClick={() => go("usage")}
 					>
-						<Menu size={18} />
+						<ChartNoAxesColumn />
+						使用情况
 					</button>
-					<strong>
-						{shelf
-							? "书籍管理"
-							: sessions.data?.find((s) => s.id === page)?.title || "新对话"}
-					</strong>
-				</div>
-				{error && <p role="alert">{error}</p>}
-				{shelf ? (
-					<Shelf start={start} />
-				) : page ? (
-					<Conversation key={page} id={page} product />
-				) : (
-					<Welcome
-						key={generation}
-						initial={initial}
-						created={(id) => {
-							go(id);
-							void sessions.refetch();
-						}}
-					/>
-				)}
-			</section>
-		</div>
+					<PreferencesButton />
+					<a href="/dev">
+						<Terminal />
+						开发者工作台{" "}
+						<span
+							className={health.isSuccess ? "connected" : ""}
+							title={health.isSuccess ? "服务已连接" : "检查服务连接"}
+						/>
+					</a>
+				</aside>
+				<section className="workspace">
+					<div className="top">
+						<button
+							type="button"
+							className="mobileNav"
+							aria-label="打开导航"
+							onClick={() => setNav(true)}
+						>
+							<Menu size={18} />
+						</button>
+						<strong>
+							{page === "usage"
+								? "使用情况"
+								: shelf
+									? "书籍管理"
+									: sessions.data?.find((s) => s.id === page)?.title ||
+										"新对话"}
+						</strong>
+					</div>
+					{error && <p role="alert">{error}</p>}
+					{page === "usage" ? (
+						<Usage go={go} />
+					) : shelf ? (
+						<Shelf start={start} />
+					) : page ? (
+						<Conversation key={page} id={page} product />
+					) : (
+						<Welcome
+							key={generation}
+							initial={initial}
+							created={(id) => {
+								go(id);
+								setQuery("");
+								void client.invalidateQueries({ queryKey: ["sessions"] });
+							}}
+						/>
+					)}
+				</section>
+			</div>
+		</ConfigProvider>
 	);
 }

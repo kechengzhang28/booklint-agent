@@ -245,19 +245,26 @@ function Versions({ book, base, target }: Props) {
 	);
 }
 
-export function HistoryButton(props: Props) {
-	const [open, setOpen] = useState(false);
+export function HistoryButton(props: Props & { dismiss?: () => void }) {
+	const [open, setOpen] = useState(!!props.dismiss);
 	return (
 		<>
-			<Button icon={<History size={15} />} onClick={() => setOpen(true)}>
-				{props.target && props.base !== props.target ? "查看修改" : "版本历史"}
-			</Button>
+			{!props.dismiss && (
+				<Button icon={<History size={15} />} onClick={() => setOpen(true)}>
+					{props.target && props.base !== props.target
+						? "查看修改"
+						: "版本历史"}
+				</Button>
+			)}
 			<Modal
 				width={790}
 				title="版本历史与比较"
 				footer={null}
 				open={open}
-				onCancel={() => setOpen(false)}
+				onCancel={() => {
+					setOpen(false);
+					props.dismiss?.();
+				}}
 				destroyOnHidden
 			>
 				{open && <Versions {...props} />}

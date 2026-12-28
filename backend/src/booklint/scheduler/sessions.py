@@ -32,6 +32,7 @@ class Run:
     subagent_model_id: str | None = None
     book_ids: list[str] | None = None
     deliveries: dict | None = None
+    preferences: str = ""
 
 
 class Sessions:
@@ -52,11 +53,18 @@ class Sessions:
             )
         return key
 
-    def sessions(self):
+    def sessions(self, query=""):
         with self.cursor() as cur:
             return cur.execute(
-                "SELECT id,title,created_at FROM agent_sessions WHERE tenant_id=%s ORDER BY created_at DESC",
-                (self.tenant,),
+                """SELECT s.id,s.title,s.created_at,s.pinned,COALESCE(latest.created_at,s.created_at) AS activity,latest.status
+                   FROM agent_sessions s LEFT JOIN LATERAL (
+                   SELECT status,created_at FROM agent_runs r WHERE r.tenant_id=s.tenant_id AND r.session_id=s.id
+                   ORDER BY ordinal DESC LIMIT 1) latest ON true
+                   WHERE s.tenant_id=%s AND (strpos(lower(s.title),lower(%s))>0 OR EXISTS(
+                   SELECT 1 FROM agent_runs r WHERE r.tenant_id=s.tenant_id AND r.session_id=s.id
+                   AND strpos(lower(concat_ws(' ',r.prompt,r.result->'decision'->>'summary',r.instructions::text)),lower(%s))>0))
+                   ORDER BY s.pinned DESC,activity DESC""",
+                (self.tenant, query, query),
             ).fetchall()
 
     def history(self, key):
@@ -105,6 +113,7 @@ class Sessions:
         request_id=None,
         subagent_model_id=None,
         book_ids=None,
+        preferences="",
     ):
         run_id = uuid4()
         with self.cursor() as cur:
@@ -125,7 +134,7 @@ class Sessions:
             book_id = ids[0] if ids else None
             if request_id:
                 existing = cur.execute(
-                    "SELECT id,sent_books,prompt,mode,autonomy FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
+                    "SELECT id,sent_books,prompt,mode,autonomy,preferences FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
                     (self.tenant, key, request_id),
                 ).fetchone()
                 if existing:
@@ -134,15 +143,16 @@ class Sessions:
                         existing["prompt"],
                         existing["mode"],
                         existing["autonomy"],
-                    ) != (ids, prompt, mode, autonomy):
+                        existing["preferences"],
+                    ) != (ids, prompt, mode, autonomy, preferences):
                         raise LookupError
                     return existing["id"]
             from .scope import select_books
 
             select_books(cur, self.tenant, key, ids)
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id,sent_books,book_ids)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id,sent_books,book_ids,preferences)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.tenant,
                     run_id,
@@ -157,6 +167,7 @@ class Sessions:
                     subagent_model_id,
                     ids,
                     ids,
+                    preferences,
                 ),
             )
         return run_id
@@ -221,7 +232,7 @@ class Sessions:
                 UPDATE agent_runs SET status='running',started=true,lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id,book_ids,deliveries""",
+                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id,book_ids,deliveries,preferences""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None

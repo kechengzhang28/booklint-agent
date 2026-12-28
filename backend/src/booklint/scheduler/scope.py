@@ -14,7 +14,7 @@ REQUEST_LIFETIME = 1800
 
 def select_books(cur, tenant, key, ids):
     rows = cur.execute(
-        "SELECT book_id FROM books WHERE tenant_id=%s AND book_id=ANY(%s)",
+        "SELECT book_id FROM books WHERE tenant_id=%s AND book_id=ANY(%s) ORDER BY book_id FOR KEY SHARE",
         (tenant, ids),
     ).fetchall()
     if len(rows) != len(ids):

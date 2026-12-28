@@ -1,0 +1,130 @@
+.product .toolbar,
+.selection,
+.prefFoot,
+.messageOps,
+.replyOps,
+.trace li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.product .toolbar {
+	margin-bottom: 14px;
+}
+.product nav > div {
+	align-items: center;
+	gap: 4px;
+}
+.threadStatus {
+	width: 7px;
+	height: 7px;
+	border-radius: 100%;
+	background: #bbb;
+	flex-shrink: 0;
+}
+.threadStatus.completed {
+	background: #3fa77c;
+}
+.threadStatus.running,
+.threadStatus.queued {
+	background: #3789ed;
+	box-shadow: 0 0 0 3px #3893fd19;
+}
+.threadStatus.waiting,
+.threadStatus.paused {
+	background: #dc912d;
+}
+.product .profile {
+	margin: 4px 0;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.profile span {
+	display: grid;
+	place-items: center;
+	min-width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	font-size: 13px;
+	background: #242424;
+	color: white;
+}
+.profile svg {
+	margin-left: auto;
+	flex-shrink: 0;
+}
+.selection {
+	margin-bottom: 10px;
+	min-height: 32px;
+}
+.shelves .bookitem {
+	position: relative;
+}
+.bookitem.picked {
+	background: #f6f8fc;
+}
+.product .bookrows .bookitem {
+	padding: 12px 10px;
+	border-radius: 9px;
+	border-bottom: 0;
+	box-shadow: 0 1px #f1f1f1;
+}
+.product .bookrows .bookitem:hover {
+	background: #f6f6f6;
+}
+
+.shelves .bookitem > .ant-checkbox-wrapper {
+	position: absolute;
+	top: 21px;
+	left: 21px;
+	z-index: 2;
+	background: white;
+	padding: 3px;
+	border-radius: 6px;
+}
+.product .shelves .bookitem .cover:has(img),
+.product .bookrows .bookitem .cover:has(img) {
+	padding: 0;
+	overflow: hidden;
+}
+.cover img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.shelves .cover img {
+	object-fit: contain;
+}
+.product .shelves .bookitem button.cover:has(img) {
+	background-color: #f6f6f6;
+}
+.shelves .bktools {
+	width: 100%;
+	justify-content: flex-end;
+}
+.product .shelves {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 195px), 1fr));
+}
+.product .bktools {
+	margin-left: auto;
+}
+.product .messageOps {
+	justify-content: flex-end;
+	margin: -11px 0 20px;
+	color: #777;
+}
+.replyOps {
+	margin: -4px 0 12px;
+}
+.product .trace {
+	padding: 0 10px;
+	list-style: none;
+	max-height: 245px;
+	overflow: auto;
+}
+.trace li {
+	justify-content: space-between;
+	padding: 6px 0;
+	border-bottom: 1px solid #8882;
+}

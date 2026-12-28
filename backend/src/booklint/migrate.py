@@ -68,6 +68,15 @@ def migrate_schema(conn: psycopg.Connection):
         )
         conn.execute("INSERT INTO booklint_migrations VALUES (7)")
 
+    if not conn.execute("SELECT 1 FROM booklint_migrations WHERE version=8").fetchone():
+        conn.execute(
+            "ALTER TABLE agent_sessions ADD COLUMN pinned boolean NOT NULL DEFAULT false"
+        )
+        conn.execute(
+            "ALTER TABLE agent_runs ADD COLUMN preferences text NOT NULL DEFAULT ''"
+        )
+        conn.execute("INSERT INTO booklint_migrations VALUES (8)")
+
 
 def migrate():
     secret = Path("/data/.booklint-db")
@@ -89,6 +98,7 @@ def migrate():
         conn.execute(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON agent_sessions,agent_runs,book_notes,note_operations,agent_events,agent_limits,child_checkpoints TO booklint_app"
         )
+        conn.execute("GRANT DELETE ON books TO booklint_app")
         conn.execute("GRANT USAGE ON SCHEMA public TO booklint_app")
         conn.execute("GRANT SELECT,INSERT ON books,book_versions TO booklint_app")
         conn.execute(

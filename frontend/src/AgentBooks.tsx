@@ -4,6 +4,9 @@ import { useState } from "react";
 import { Download, HistoryButton } from "./History";
 
 export type Book = {
+	current_version: string;
+	size_bytes: number;
+	last_used?: string;
 	book_id: string;
 	title: string;
 	author?: string;
@@ -180,11 +183,19 @@ const states: Record<string, string> = {
 };
 export function Delivery({ id, report }: { id: string; report: Report }) {
 	const base = `/api/sessions/runs/${id}`;
+	const library = useQuery({
+		queryKey: ["catalog"],
+		queryFn: catalog,
+		retry: false,
+	});
+	const exists = (key: string) =>
+		!library.data || library.data.some((b) => b.book_id === key);
 	const [ids, setIds] = useState(() =>
 		report.books.filter((b) => b.eligible).map((b) => b.book_id),
 	);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState(false);
+	const available = ids.filter(exists);
 	async function download() {
 		setBusy(true);
 		setError(false);
@@ -192,7 +203,7 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 			const res = await fetch(`${base}/bundle`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ book_ids: ids }),
+				body: JSON.stringify({ book_ids: available }),
 			});
 			if (!res.ok) throw new Error();
 			const link = document.createElement("a");
@@ -211,8 +222,8 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 			{report.books.map((b) => (
 				<div key={b.book_id}>
 					<Checkbox
-						disabled={!b.eligible}
-						checked={ids.includes(b.book_id)}
+						disabled={!b.eligible || !exists(b.book_id)}
+						checked={available.includes(b.book_id)}
 						onChange={(e) =>
 							setIds(
 								e.target.checked
@@ -232,12 +243,20 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 							存疑 · {d.location}　{d.reason}
 						</p>
 					))}
-					<div className="deliveryActions">
-						{b.eligible && b.version && (
-							<Download book={b.book_id} version={b.version} />
-						)}
-						<HistoryButton book={b.book_id} base={b.base} target={b.version} />
-					</div>
+					{!exists(b.book_id) ? (
+						<small>书籍已删除，历史记录仅供查阅</small>
+					) : (
+						<div className="deliveryActions">
+							{b.eligible && b.version && (
+								<Download book={b.book_id} version={b.version} />
+							)}
+							<HistoryButton
+								book={b.book_id}
+								base={b.base}
+								target={b.version}
+							/>
+						</div>
+					)}
 					{b.format && Object.keys(b.format).length > 0 && (
 						<small>
 							检查时 · 严重 {b.format.fatal ?? 0} · 错误 {b.format.error ?? 0} ·
@@ -274,8 +293,8 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 			</small>
 			<Space wrap>
 				<a href={`${base}/report.md`}>下载 Markdown 报告</a>
-				<Button disabled={!ids.length} loading={busy} onClick={download}>
-					下载交付包（{ids.length}）
+				<Button disabled={!available.length} loading={busy} onClick={download}>
+					下载交付包（{available.length}）
 				</Button>
 			</Space>
 			{error && <div role="alert">下载失败，请重试。</div>}

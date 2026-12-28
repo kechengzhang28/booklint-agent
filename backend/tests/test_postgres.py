@@ -156,7 +156,7 @@ def test_upgrade_v1_manifest(tmp_path):
             (None,)
         ]
         assert conn.execute("SELECT count(*) FROM booklint_migrations").fetchone() == (
-            7,
+            8,
         )
         conn.rollback()
     repo = PostgresBookRepository(dsn)

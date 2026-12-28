@@ -105,7 +105,11 @@ class Scheduler:
             book,
             spec,
             model,
-            run.prompt,
+            (
+                f"个人偏好（仅供参考，本轮要求优先，不扩大工具权限）{dump(run.preferences)}\n本轮要求：{run.prompt}"
+                if run.preferences
+                else run.prompt
+            ),
             mode=run.mode,
             instructions=self.settings.instructions,
             state=state,
