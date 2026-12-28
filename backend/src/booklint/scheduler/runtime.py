@@ -5,14 +5,16 @@ import logging
 from contextlib import suppress
 
 import psycopg
-from langchain.agents.middleware import wrap_model_call
 
 from ..agent.models import Settings, create_model
 from ..agent.review import Review, review_book
 from ..tools.revisions import BookContext
 from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
+from .notes import Notes
+from .policy import context_policy, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
+from .task_tools import task_tools
 
 SCAN_INTERVAL = 2
 HEARTBEAT = LEASE_SECONDS // 3
@@ -56,7 +58,10 @@ class Scheduler:
             state.save(outcome.decision.preview_id, publish_changes)
 
     async def execute(self, run: Run):
-        spec = self.settings.resolve(main=run.model_id).main
+        selection = self.settings.resolve(
+            main=run.model_id, compression=run.compression_model_id
+        )
+        spec = selection.main
         book = BookContext(self.space, self.store.tenant, run.book_id)
         current = await asyncio.to_thread(book.load)
         state = Review(
@@ -75,13 +80,8 @@ class Scheduler:
                 ]
             )
 
-        @wrap_model_call
-        async def limit_model(request, handler):
-            async with self.slots[spec.id]:
-                await asyncio.to_thread(self.store.heartbeat, run)
-                return await handler(request)
-
         model = await asyncio.to_thread(self.model_factory, spec)
+        tools = task_tools(Notes(self.store, run), state.context)
         outcome = await review_book(
             book,
             spec,
@@ -92,7 +92,11 @@ class Scheduler:
             state=state,
             saver=saver,
             history=history,
-            middleware=[limit_model],
+            middleware=[
+                context_policy(self, run, state, selection),
+                task_audit(state, tools),
+            ],
+            extra_tools=tools,
         )
         await asyncio.to_thread(self.publish, run, state, outcome)
 

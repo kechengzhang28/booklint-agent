@@ -25,6 +25,7 @@ class Run:
     model_id: str
     lease: UUID
     checkpoint: dict | None
+    compression_model_id: str | None = None
 
 
 class Sessions:
@@ -59,7 +60,7 @@ class Sessions:
             ).fetchone():
                 raise LookupError
             return cur.execute(
-                """SELECT id,book_id,prompt,mode,model_id,status,result,error,created_at
+                """SELECT id,book_id,prompt,mode,model_id,compression_model_id,COALESCE(checkpoint->'context'->'plan', result->'plan', '[]'::jsonb) AS plan,status,result,error,created_at
                 FROM agent_runs WHERE tenant_id=%s AND session_id=%s ORDER BY ordinal""",
                 (self.tenant, key),
             ).fetchall()
@@ -72,7 +73,7 @@ class Sessions:
             ).rowcount:
                 raise LookupError
 
-    def submit(self, key, book_id, prompt, mode, model_id):
+    def submit(self, key, book_id, prompt, mode, model_id, compression_model_id=None):
         run_id = uuid4()
         with self.cursor() as cur:
             # Serialize concurrent submissions before allocating their sequence numbers.
@@ -87,9 +88,18 @@ class Sessions:
             ).fetchone():
                 raise LookupError
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id)
-                VALUES(%s,%s,%s,%s,%s,%s,%s)""",
-                (self.tenant, run_id, key, book_id, prompt, mode, model_id),
+                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    self.tenant,
+                    run_id,
+                    key,
+                    book_id,
+                    prompt,
+                    mode,
+                    model_id,
+                    compression_model_id,
+                ),
             )
         return run_id
 
@@ -126,7 +136,7 @@ class Sessions:
                 UPDATE agent_runs SET status='running',lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint""",
+                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None

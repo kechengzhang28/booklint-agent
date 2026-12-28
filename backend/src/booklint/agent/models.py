@@ -31,6 +31,7 @@ class ModelSpec(BaseModel):
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     base_url: HttpUrl | None = None
     max_concurrency_per_tenant: int = Field(gt=0, strict=True)
+    context_window: int = Field(default=32768, ge=4096, strict=True)
     input_usd_per_million: Decimal | None = Field(default=None, ge=0)
     output_usd_per_million: Decimal | None = Field(default=None, ge=0)
 

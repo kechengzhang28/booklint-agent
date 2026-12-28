@@ -56,6 +56,7 @@ class Submit(BaseModel):
     prompt: str = Field(min_length=1, max_length=16000)
     mode: Literal["report", "repair"] = "report"
     model_id: str | None = None
+    compression_model_id: str | None = None
 
 
 @router.post("", status_code=201)
@@ -88,9 +89,17 @@ def delete(key: UUID, runtime: Runtime):
 @router.post("/{key}/runs", status_code=202)
 async def submit(key: UUID, body: Submit, runtime: Runtime):
     try:
-        spec = runtime.settings.resolve(main=body.model_id).main
+        selection = runtime.settings.resolve(
+            main=body.model_id, compression=body.compression_model_id
+        )
         run = await asyncio.to_thread(
-            runtime.store.submit, key, body.book_id, body.prompt, body.mode, spec.id
+            runtime.store.submit,
+            key,
+            body.book_id,
+            body.prompt,
+            body.mode,
+            selection.main.id,
+            selection.compression.id,
         )
     except ConfigurationError as exc:
         raise HTTPException(422, str(exc)) from exc

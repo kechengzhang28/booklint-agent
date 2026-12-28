@@ -188,3 +188,184 @@ def test_expired_lease_limit(job):
         )
     assert store.claim() is None
     assert store.history(session)[0]["error"] == "restart_limit"
+
+
+def test_note_races_and_replay(job):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from booklint.scheduler.notes import Change, Notes
+
+    sched, book = job
+    store = sched.store
+    sessions = [store.create("notes") for _ in range(2)]
+    for key in sessions:
+        store.submit(key, book.book_id, "notes", "report", "script")
+    first, second = [Notes(store, store.claim()) for _ in sessions]
+    assert first.read() == {"content": "", "revision": 0}
+    assert first.update("create", expected_revision=0, content="正文") == {
+        "revision": 1
+    }
+
+    def append(notes, word):
+        return notes.update("append", changes=[Change(original=None, replacement=word)])
+
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(append, [first, second, first], ["甲", "乙", "甲"]))
+    assert results[0] == results[2]
+    assert first.read()["content"] in {"正文甲乙", "正文乙甲"}
+    assert (
+        second.update("stale", expected_revision=1, content="替换")["error"]
+        == "revision_conflict"
+    )
+    assert (
+        second.update(
+            "batch",
+            changes=[
+                Change(original="正文", replacement=""),
+                Change(original="不存在", replacement=""),
+            ],
+        )["index"]
+        == 1
+    )
+    assert second.read()["revision"] == 3
+    other = Sessions(store.repo, uuid4().hex)
+    with other.cursor() as cur:
+        assert not cur.execute("SELECT * FROM book_notes").fetchall()
+    store.delete(sessions[0])
+    assert second.read()["revision"] == 3
+    with pytest.raises(LostLeaseError):
+        append(first, "丙")
+
+
+def test_task_context_graph(job, monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from booklint.scheduler.notes import Notes
+
+    sched, book = job
+    store = sched.store
+    session = store.create("任务")
+    store.submit(session, book.book_id, "只读，不要改正文", "report", "script")
+    run = store.claim()
+    plan = [{"description": "查证地名", "status": "in_progress"}]
+    args = {"book_id": book.book_id}
+    calls = [
+        ("update_plan", {"steps": plan}),
+        ("load_skill", {"name": "proofreading"}),
+        ("write_notes", {**args, "expected_revision": 0, "content": "白沙港" * 600}),
+        ("edit_notes", {**args, "changes": [{"original": None, "replacement": "!"}]}),
+        ("read_notes", args),
+        ("read_evidence", {"ref": 10, "offset": 1200}),
+        ("read_notes", {"book_id": "outside"}),
+        ("check", {}),
+    ]
+    observed = []
+
+    def respond(self, messages, *a, **kw):
+        i = len(observed)
+        if i:
+            observed.append(json.loads(messages[-1].text))
+            assert "查证地名" in messages[0].text
+        else:
+            observed.append(None)
+            assert "中文校对" not in messages[0].text
+        if i < len(calls):
+            name, params = calls[i]
+            answer = AIMessage(
+                content="", tool_calls=[dict(name=name, args=params, id=str(i))]
+            )
+        else:
+            answer = AIMessage(
+                content=json.dumps(dict(summary="完成", preview_id=None))
+            )
+        return ChatResult(generations=[ChatGeneration(message=answer)])
+
+    monkeypatch.setattr(Script, "_generate", respond)
+    asyncio.run(sched.execute(run))
+    assert observed[2]["body"] and observed[4]["revision"] == 2
+    assert observed[5]["next"] == 1200 and observed[6]["offset"] == 1200
+    assert observed[7]["error"] == "book_out_of_scope"
+    assert Notes(store, run).read()["content"].endswith("!")
+    row = store.history(session)[0]
+    assert row["plan"] == plan
+    assert [event["name"] for event in row["result"]["events"]] == [
+        name for name, _ in calls
+    ]
+    assert row["result"]["events"][-2]["error"] == "book_out_of_scope"
+    other = sched.space.import_book(
+        store.tenant, make_book(Case("other", "新书", [["第二本。"]], "", 0, []))
+    )
+    store.submit(session, other.book_id, "another book", "report", "script")
+    assert Notes(store, store.claim()).read() == {"content": "", "revision": 0}
+
+
+def test_compressed_checkpoint_resume(job, monkeypatch):
+    import json
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    sched, book = job
+    compact = MODEL.model_copy(update={"id": "compact", "context_window": 8192})
+    settings = Settings(default_model="script", models=[MODEL, compact])
+    calls = []
+    plan = [{"description": "核对外文", "status": "pending"}]
+
+    def generate(self, messages, *a, **kw):
+        if self.version == "compact":
+            calls.append("compact")
+            answer = AIMessage(content="仅核对外文")
+        else:
+            assert any(m.type == "human" and m.text == "不要改人名" for m in messages)
+            assert any("history_summary" in m.text for m in messages)
+            calls.append("main")
+            if calls.count("main") == 1:
+                answer = AIMessage(
+                    content="",
+                    tool_calls=[
+                        dict(name="update_plan", args=dict(steps=plan), id="1")
+                    ],
+                )
+            elif calls.count("main") == 2:
+                raise RuntimeError("disconnect")
+            elif calls.count("main") == 3:
+                assert "核对外文" in messages[0].text
+                answer = AIMessage(
+                    content="", tool_calls=[dict(name="check", args={}, id="2")]
+                )
+            else:
+                answer = AIMessage(
+                    content=json.dumps(dict(summary="ok", preview_id=None))
+                )
+        return ChatResult(generations=[ChatGeneration(message=answer)])
+
+    monkeypatch.setattr(Script, "_generate", generate)
+    scheduler = Scheduler(
+        sched.space, sched.store.tenant, settings, lambda spec: Script(version=spec.id)
+    )
+    store = scheduler.store
+    session = store.create("长任务")
+    for _ in range(3):
+        key = store.submit(session, book.book_id, "校对" * 6000, "report", "script")
+        with store.cursor() as cur:
+            cur.execute(
+                """UPDATE agent_runs SET status='completed',result='{"decision":{"summary":"完成"}}' WHERE id=%s""",
+                (key,),
+            )
+    key = store.submit(
+        session, book.book_id, "不要改人名", "report", "script", "compact"
+    )
+    asyncio.run(scheduler.supervise(store.claim()))
+    row = store.history(session)[-1]
+    assert row["status"] == "paused" and row["plan"] == plan, row
+    count = calls.count("compact")
+    assert count > 1
+    store.control(key, "resume")
+    asyncio.run(scheduler.execute(store.claim()))
+    row = store.history(session)[-1]
+    assert row["result"]["plan"] == plan
+    assert count == calls.count("compact") == len(row["result"]["compression_calls"])
+    assert store.history(session)[0]["prompt"] == "校对" * 6000

@@ -5,6 +5,7 @@ from base64 import b64decode, b64encode
 
 from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 
+from ..agent.context import Context
 from ..agent.review import Event, Review
 from ..tools.revisions import Batch
 from .sessions import Run, Sessions
@@ -18,6 +19,7 @@ class RunSaver(BaseCheckpointSaver):
         self.state = state
         self.latest = run.checkpoint
         if self.latest:
+            state.context = Context.model_validate(self.latest.get("context", {}))
             state.events = [Event.model_validate(e) for e in self.latest["events"]]
             state.proposals = {
                 key: Batch.model_validate(b)
@@ -50,6 +52,7 @@ class RunSaver(BaseCheckpointSaver):
         kind, blob = self.serde.dumps_typed(checkpoint)
         snapshot = dict(
             base=self.state.base,
+            context=self.state.context.model_dump(mode="json"),
             graph=[kind, b64encode(blob).decode("ascii")],
             metadata=metadata,
             events=[e.model_dump() for e in self.state.events],
@@ -63,6 +66,6 @@ class RunSaver(BaseCheckpointSaver):
         return self.config(checkpoint["id"])
 
     async def aput_writes(self, config, writes, task_id, task_path=""):
-        # The graph only reads or previews. Incomplete steps can replay; publication
-        # occurs outside the graph in the transaction that closes the run.
+        # Incomplete steps can replay. Note writes use durable operation IDs.
+        # EPUB publication happens in the transaction that closes the run.
         pass

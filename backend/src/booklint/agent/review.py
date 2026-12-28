@@ -18,6 +18,7 @@ from ..storage import VersionConflictError
 from ..tools.agent import AGENT_TOOLS, READ_NAMES, run_agent_tool
 from ..tools.anchors import resolve_batch
 from ..tools.revisions import Batch, BookContext
+from .context import Context
 from .models import ModelSpec
 from .probe import Usage, usage
 
@@ -51,6 +52,8 @@ class Outcome(BaseModel):
     decision: Decision
     events: list[Event]
     calls: list[Usage]
+    plan: list[dict] = Field(default_factory=list)
+    compression_calls: list[Usage] = Field(default_factory=list)
     version: str | None = None
     paths: list[str] = Field(default_factory=list)
 
@@ -67,6 +70,7 @@ class Review:
     events: list[Event] = field(default_factory=list)
     proposals: dict[str, Batch] = field(default_factory=dict)
     checked: bool = False
+    context: Context = field(default_factory=Context)
 
     def current(self):
         current = self.book.load()
@@ -137,12 +141,13 @@ async def review_book(
     saver=None,
     history=(),
     middleware=(),
+    extra_tools=(),
 ) -> Outcome:
     state = state or Review(book, book.load().version, mode)
     prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止采用预览。"
     graph = create_agent(
         model=model,
-        tools=[state.tool(name) for name in AGENT_TOOLS],
+        tools=[state.tool(name) for name in AGENT_TOOLS] + list(extra_tools),
         system_prompt=prompt,
         checkpointer=saver,
         middleware=middleware,
@@ -167,6 +172,8 @@ async def review_book(
         base=state.base,
         decision=decision,
         events=state.events,
+        plan=state.context.plan,
+        compression_calls=state.context.calls,
         calls=[
             usage(m, spec) for m in messages[len(history) :] if isinstance(m, AIMessage)
         ],
