@@ -365,6 +365,11 @@ def test_search_to_edit_and_diff_views(tmp_path):
     args = dict(expected_version=book.current_version, changes=changes)
     assert call("edit", **args)["changes"][0]["spine_index"] == 1
     commit_edits(context, TOOLS["edit"][0].model_validate(args))
+    source = call("diff", view="source")["items"]
+    assert any(
+        item["line"] >= 1 and "风" in item["original"] and "白云" in item["replacement"]
+        for item in source
+    )
     assert call("diff", view="resource")["total"] == 1
     assert call("diff", view="paragraph")["total"] == 1
     page = call("diff", view="patch", limit=1)

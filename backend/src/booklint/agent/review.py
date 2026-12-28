@@ -45,12 +45,19 @@ class Declaration(BaseModel):
     child_runs: list[str] = Field(default_factory=list)
 
 
+class Doubt(BaseModel):
+    book_id: str
+    location: str = Field(min_length=1, max_length=512)
+    reason: str = Field(min_length=1, max_length=1200)
+
+
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     summary: str = Field(min_length=1)
     preview_id: str | None = None
     previews: dict[str, str | None] = Field(default_factory=dict)
     coverage: list[Declaration] = Field(default_factory=list)
+    doubts: list[Doubt] = Field(default_factory=list)
     keep_draft: bool | None = Field(default=None, strict=True)
 
 

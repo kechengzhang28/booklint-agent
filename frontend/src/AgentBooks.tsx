@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button, Checkbox, Select, Space, Tag } from "antd";
 import { useState } from "react";
+import { Download, HistoryButton } from "./History";
 
-type Book = {
+export type Book = {
 	book_id: string;
 	title: string;
 	author?: string;
@@ -16,6 +17,9 @@ type Goal = {
 	reasons: string[];
 };
 type Entry = {
+	format?: Record<string, number>;
+	base?: string;
+	doubts?: { location: string; reason: string }[];
 	book_id: string;
 	title?: string;
 	version?: string;
@@ -36,11 +40,11 @@ export type Report = {
 	usage: Record<string, number | string | null>;
 };
 
-async function catalog() {
+export async function catalog() {
 	const books: Book[] = [];
 	let offset: number | null = 0;
 	while (offset !== null) {
-		const res = await fetch(`/api/sessions/library/search?offset=${offset}`);
+		const res = await fetch(`/api/books?offset=${offset}`);
 		if (!res.ok) throw new Error("书库加载失败");
 		const page: { items: Book[]; next_offset: number | null } =
 			await res.json();
@@ -223,6 +227,23 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 						{states[b.status]} {b.error}
 					</Tag>
 					{!b.eligible && <small>未交付</small>}
+					{b.doubts?.map((d) => (
+						<p key={d.location + d.reason}>
+							存疑 · {d.location}　{d.reason}
+						</p>
+					))}
+					<div className="deliveryActions">
+						{b.eligible && b.version && (
+							<Download book={b.book_id} version={b.version} />
+						)}
+						<HistoryButton book={b.book_id} base={b.base} target={b.version} />
+					</div>
+					{b.format && Object.keys(b.format).length > 0 && (
+						<small>
+							检查时 · 严重 {b.format.fatal ?? 0} · 错误 {b.format.error ?? 0} ·
+							警告 {b.format.warning ?? 0}
+						</small>
+					)}
 					{b.paths?.length ? <div>涉及文件 · {b.paths.join("、")}</div> : null}
 					{b.coverage &&
 						Object.entries(b.coverage.goals).map(([goal, g]) => (
@@ -236,6 +257,12 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 					{b.coverage && !Object.keys(b.coverage.goals).length && (
 						<small>未声明章节覆盖</small>
 					)}
+					<details>
+						<summary>查看检查证据与版本</summary>
+						<pre style={{ whiteSpace: "pre-wrap" }}>
+							{JSON.stringify(b, null, 2)}
+						</pre>
+					</details>
 				</div>
 			))}
 			<small>
@@ -248,7 +275,7 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 			<Space wrap>
 				<a href={`${base}/report.md`}>下载 Markdown 报告</a>
 				<Button disabled={!ids.length} loading={busy} onClick={download}>
-					批量下载（{ids.length}）
+					下载交付包（{ids.length}）
 				</Button>
 			</Space>
 			{error && <div role="alert">下载失败，请重试。</div>}

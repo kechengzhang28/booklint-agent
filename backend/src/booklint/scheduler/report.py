@@ -123,13 +123,26 @@ def feedback(state, text):
             {"invalid_final_json": e["loc"], "expected": e["type"]}
             for e in exc.errors(include_input=False)[:6]
         ]
+    requested = {key for key, ticket in decision.previews.items() if ticket}
+    if decision.preview_id:
+        requested.add(state.owners.get(decision.preview_id))
+    requested.update(
+        key for key, draft in state.team.drafts.items() if len(draft.frames) > 1
+    )
+    checked = {
+        event.book_id for event in state.events if event.name == "check" and event.ok
+    }
+    gaps = [
+        dict(book_id=k, missing_check=True)
+        for k in state.team.drafts
+        if k in requested - checked
+    ]
     if not decision.coverage:
-        return []
+        return gaps[:16]
     data = state.team.ledger.read()
     outcome = Outcome(
         model_id="", base=state.base, decision=decision, calls=[], events=state.events
     )
-    gaps = []
     for key, draft in state.team.drafts.items():
         record = coverage(key, draft.frames[-1], outcome, data)
         for goal, detail in record["goals"].items():
@@ -181,6 +194,11 @@ def row_for(key, draft, outcome, team):
         format=summary,
         coverage=coverage(key, frame, outcome, team),
         proposals=dict(counts),
+        doubts=[
+            dict(location=d.location, reason=d.reason)
+            for d in outcome.decision.doubts
+            if d.book_id == key
+        ],
         status="checked" if latest else "unchecked",
         paths=[],
         eligible=bool(summary)
@@ -338,6 +356,8 @@ def markdown(report):
             lines.append("对应版本 `" + row["version"] + "`")
         if row.get("paths"):
             lines.append("涉及文件 " + "、".join(row["paths"]))
+        for doubt in row.get("doubts", []):
+            lines.append(f"存疑 · {doubt['location']} · {doubt['reason']}")
         record = row.get("coverage", {})
         if not record.get("goals"):
             lines.append("未声明章节检查范围。")

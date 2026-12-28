@@ -9,6 +9,7 @@ import {
 	type SourceHit,
 	toolDefaults,
 } from "./playgroundTools";
+import { Reader } from "./Reader";
 import "./playground.css";
 
 type Book = {
@@ -212,9 +213,13 @@ export function Playground() {
 					BookLint <span>Agent</span>
 				</header>
 				<AgentPanel book={book?.book_id} />
-				<a href="/">← 返回阅读页</a>
+				<a href="/">← 返回首页</a>
 			</div>
 			<h1>工具工作台</h1>
+			<details>
+				<summary>临时阅读与搜索（不入库）</summary>
+				<Reader />
+			</details>
 			<div className="grid">
 				<section>
 					<small>01　/　工作文件</small>

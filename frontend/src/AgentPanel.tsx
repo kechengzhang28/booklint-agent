@@ -18,6 +18,7 @@ import {
 	type Report,
 } from "./AgentBooks";
 import { appendDelta, sendAction } from "./agentEvents";
+import { Composer } from "./Composer";
 
 type Question = {
 	id: string;
@@ -60,7 +61,7 @@ type Run = {
 	};
 };
 type Snapshot = { selected: string[]; cursor: number; runs: Run[] };
-type Session = { id: string; title: string };
+export type Session = { id: string; title: string };
 type Action = (
 	path: string,
 	body?: object,
@@ -80,12 +81,17 @@ const labels: Record<string, string> = {
 	pending: "待处理",
 	in_progress: "进行中",
 };
-async function api<T>(path: string, body?: object, method = "GET"): Promise<T> {
+export async function api<T>(
+	path: string,
+	body?: object,
+	method = "GET",
+): Promise<T> {
 	const res = await fetch(`/api/sessions${path}`, {
 		method,
 		headers: { "Content-Type": "application/json" },
 		body: body ? JSON.stringify(body) : undefined,
 	});
+	if (res.status === 204) return undefined as T;
 	if (!res.ok)
 		throw new Error(
 			res.status === 503
@@ -106,16 +112,33 @@ function useSession(id: string) {
 	});
 	const [activity, setActivity] = useState("");
 	const [offline, setOffline] = useState(false);
+	const [network, setNetwork] = useState(navigator.onLine);
+	const reload = snapshot.refetch;
+	useEffect(() => {
+		const update = () => {
+			setNetwork(navigator.onLine);
+			if (navigator.onLine) void reload();
+			else setOffline(true);
+		};
+		window.addEventListener("online", update);
+		window.addEventListener("offline", update);
+		return () => {
+			window.removeEventListener("online", update);
+			window.removeEventListener("offline", update);
+		};
+	}, [reload]);
 	const [draft, setDraft] = useState({ id: "", text: "" });
 	const cursor = snapshot.data?.cursor;
 	const refresh = snapshot.refetch;
 	useEffect(() => {
-		if (!id || cursor === undefined) return;
+		if (!id || cursor === undefined || !network) return;
 		const source = new EventSource(
 			`/api/sessions/${id}/events?after=${cursor}`,
 		);
 		let last = cursor;
-		source.onopen = () => setOffline(false);
+		source.onopen = () => {
+			setOffline(false);
+		};
 		source.onerror = () => setOffline(true);
 		function receive(e: MessageEvent) {
 			const event = JSON.parse(e.data);
@@ -163,8 +186,13 @@ function useSession(id: string) {
 			source.addEventListener(name, receive as EventListener);
 		}
 		return () => source.close();
-	}, [id, cursor, refresh]);
-	return { snapshot, activity, offline, draft: draft.text };
+	}, [id, cursor, refresh, network]);
+	return {
+		snapshot,
+		activity,
+		offline: offline || !network,
+		draft: draft.text,
+	};
 }
 
 function Reply({
@@ -213,7 +241,8 @@ function Reply({
 	);
 }
 
-function Conversation({
+export function Conversation({
+	product = false,
 	id,
 	book,
 	childModel,
@@ -221,17 +250,26 @@ function Conversation({
 	id: string;
 	book?: string;
 	childModel?: string;
+	product?: boolean;
 }) {
 	const { snapshot, activity, offline, draft } = useSession(id);
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
-	const [mode, setMode] = useState("standard");
-	const [repair, setRepair] = useState(false);
+	const [choice, setMode] = useState<string>();
+	const [permission, setRepair] = useState<boolean>();
 	const [queue, setQueue] = useState(false);
 	const [edit, setEdit] = useState("");
 	const [replacement, setReplacement] = useState("");
 	const sending = useRef(false);
+	const bottom = useRef<HTMLDivElement>(null);
+	const last = snapshot.data?.runs.at(-1);
+	const mode = choice ?? (product ? last?.autonomy : undefined) ?? "standard";
+	const repair = permission ?? (product && (!last || last.mode === "repair"));
+	const scrollKey = last?.id + String(last?.status);
+	useEffect(() => {
+		if (product && scrollKey) bottom.current?.scrollIntoView({ block: "end" });
+	}, [scrollKey, product]);
 	const runs = snapshot.data?.runs ?? [];
 	const active = runs.find(
 		(r) => r.started && !["completed", "cancelled"].includes(r.status),
@@ -292,7 +330,7 @@ function Conversation({
 								引用 {r.sent_books.length} 本 · 授权 {r.book_ids.length} 本
 							</small>
 						</Space>
-						<p>{r.prompt}</p>
+						<p className="requestText">{r.prompt}</p>
 						{r.access_request && r.status !== "cancelled" && (
 							<ConfirmBooks
 								key={r.access_request.id}
@@ -403,7 +441,7 @@ function Conversation({
 					</div>
 				))}
 			{error && <Alert type="error" message={error} />}
-			<div className="agent-compose">
+			<div className="agent-compose" ref={bottom}>
 				{waiting.map((r) => (
 					<div key={r.id}>
 						{edit === r.id ? (
@@ -463,77 +501,103 @@ function Conversation({
 						)}
 					</div>
 				))}
-				<References
-					book={book}
-					value={selected}
-					disabled={busy || !snapshot.data}
-					onChange={(ids) => act(`/${id}/references`, { book_ids: ids }, "PUT")}
-				/>
-				<Input.TextArea
-					value={text}
-					maxLength={16000}
-					disabled={busy}
-					autoSize={{ minRows: 3, maxRows: 8 }}
-					onChange={(e) => setText(e.target.value)}
-					placeholder={
-						active ? "补充要求，或 Alt + Enter 排队" : "输入检查或修复要求"
-					}
-					onKeyDown={(e) => {
-						const action = sendAction(
-							e.shiftKey,
-							e.altKey,
-							e.nativeEvent.isComposing,
-							queue,
-						);
-						if (e.key === "Enter" && action !== "newline") {
-							e.preventDefault();
-							void submit(action === "queue");
+				{product ? (
+					<Composer
+						ids={selected}
+						select={(ids) =>
+							void act(`/${id}/references`, { book_ids: ids }, "PUT")
 						}
-					}}
-				/>
-				<Space wrap>
-					{active && !queue && (
-						<span>引导当前任务 · {active.book_ids.length} 本</span>
-					)}
-					{
-						<>
-							<Select
-								aria-label="自主模式"
-								value={mode}
-								onChange={setMode}
-								options={["writing", "standard", "automatic"].map((value) => ({
-									value,
-									label: labels[value],
-								}))}
-							/>
-							<Checkbox
-								checked={repair}
-								onChange={(e) => setRepair(e.target.checked)}
-							>
-								允许保存修复
-							</Checkbox>
-						</>
-					}
-					{active && (
-						<Select
-							aria-label="发送方式"
-							value={queue ? "queue" : "steer"}
-							onChange={(v) => setQueue(v === "queue")}
-							options={[
-								{ value: "steer", label: "引导当前任务" },
-								{ value: "queue", label: "完成后发送" },
-							]}
+						text={text}
+						write={setText}
+						busy={busy || !snapshot.data}
+						send={(later) => void submit(later)}
+						mode={mode}
+						change={setMode}
+						repair={repair}
+						permit={setRepair}
+						active={!!active}
+						queue={queue}
+						later={setQueue}
+					/>
+				) : (
+					<>
+						<References
+							book={book}
+							value={selected}
+							disabled={busy || !snapshot.data}
+							onChange={(ids) =>
+								act(`/${id}/references`, { book_ids: ids }, "PUT")
+							}
 						/>
-					)}
-					<Button
-						type="primary"
-						loading={busy}
-						disabled={!text.trim() || !snapshot.data}
-						onClick={() => submit(queue)}
-					>
-						发送
-					</Button>
-				</Space>
+						<Input.TextArea
+							value={text}
+							maxLength={16000}
+							disabled={busy}
+							autoSize={{ minRows: 3, maxRows: 8 }}
+							onChange={(e) => setText(e.target.value)}
+							placeholder={
+								active ? "补充要求，或 Alt + Enter 排队" : "输入检查或修复要求"
+							}
+							onKeyDown={(e) => {
+								const action = sendAction(
+									e.shiftKey,
+									e.altKey,
+									e.nativeEvent.isComposing,
+									queue,
+								);
+								if (e.key === "Enter" && action !== "newline") {
+									e.preventDefault();
+									void submit(action === "queue");
+								}
+							}}
+						/>
+						<Space wrap>
+							{active && !queue && (
+								<span>引导当前任务 · {active.book_ids.length} 本</span>
+							)}
+							{
+								<>
+									<Select
+										aria-label="自主模式"
+										value={mode}
+										onChange={setMode}
+										options={["writing", "standard", "automatic"].map(
+											(value) => ({
+												value,
+												label: labels[value],
+											}),
+										)}
+									/>
+									<Checkbox
+										checked={repair}
+										onChange={(e) => setRepair(e.target.checked)}
+									>
+										允许保存修复
+									</Checkbox>
+								</>
+							}
+							{active && (
+								<Select
+									aria-label="发送方式"
+									value={queue ? "queue" : "steer"}
+									onChange={(v) => setQueue(v === "queue")}
+									options={[
+										{ value: "steer", label: "引导当前任务" },
+										{ value: "queue", label: "完成后发送" },
+									]}
+								/>
+							)}
+							<Button
+								type="primary"
+								loading={busy}
+								disabled={!text.trim() || !snapshot.data}
+								onClick={() => submit(queue)}
+							>
+								发送
+							</Button>
+						</Space>
+					</>
+				)}
 			</div>
 		</div>
 	);

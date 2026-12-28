@@ -122,6 +122,11 @@ def test_batch_and_delivery(job, monkeypatch):
                 content=json.dumps(
                     dict(
                         summary="修订",
+                        doubts=[
+                            dict(
+                                book_id=ids[0], location="第 1 章", reason="译名待核对"
+                            )
+                        ],
                         previews={
                             ids[0]: results[-1]["preview_id"],
                             ids[1]: results[-1]["preview_id"],
@@ -152,6 +157,7 @@ def test_batch_and_delivery(job, monkeypatch):
         url = f"/api/sessions/runs/{key}"
         md = client.get(url + "/report.md")
         assert md.status_code == 200 and a["version"] in md.text
+        assert "译名待核对" in md.text and a["doubts"] and not b["doubts"]
         assert (
             client.post(url + "/bundle", json={"book_ids": ["outside"]}).status_code
             == 409
@@ -281,3 +287,40 @@ def test_search_is_goal_specific():
     )
     assert ranges([event], {1, 2}, "查找不存在") == {1, 2}
     assert not ranges([event], {1, 2}, "校对")
+
+
+def test_feedback_round_ends_in_request():
+    from langchain_core.messages import HumanMessage
+
+    from booklint.scheduler.policy import compose
+
+    original = [HumanMessage(content="check"), AIMessage(content="{}")]
+    result = compose(original, [], True, [])
+    assert isinstance(result[-1], HumanMessage)
+    assert len(original) == 2
+
+    later = compose(
+        [
+            *original,
+            AIMessage(content="", tool_calls=[dict(name="check", args={}, id="1")]),
+        ],
+        [],
+        True,
+        [],
+    )
+    assert isinstance(later[-2], HumanMessage)
+
+
+def test_missing_check_feedback():
+    from types import SimpleNamespace
+
+    from booklint.scheduler.report import feedback
+
+    state = SimpleNamespace(
+        owners={"ticket": "book"},
+        team=SimpleNamespace(drafts={"book": SimpleNamespace(frames=[1])}),
+        events=[],
+    )
+    assert feedback(state, '{"summary":"ok","preview_id":"ticket"}') == [
+        {"book_id": "book", "missing_check": True}
+    ]

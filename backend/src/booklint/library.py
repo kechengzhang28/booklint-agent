@@ -99,6 +99,14 @@ def guarded(operation, *args, **kwargs):
         raise HTTPException(422, "无法解析 EPUB 或安全应用修改") from exc
 
 
+@router.get("")
+def books(tenant: Tenant, space: Space, offset: int = 0):
+    from .scheduler.scope import catalog
+    from .scheduler.sessions import Sessions
+
+    return catalog(Sessions(space.repository, tenant), offset=offset)
+
+
 @router.post("")
 async def create(request: Request, tenant: Tenant, space: Space):
     if request.headers.get("content-type") not in {
@@ -126,8 +134,10 @@ def inspect_version(
 
 @router.get("/{book_id}/versions")
 def history(book_id: str, tenant: Tenant, space: Space):
+    current = guarded(space.repository.get_book, tenant, book_id).current_version
     return [
         dict(
+            current=v.version == current,
             version=v.version,
             parent_version=v.parent_version,
             kind=v.kind,

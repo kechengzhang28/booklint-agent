@@ -137,3 +137,11 @@
 ## 无进展暂停
 
 主任务的 status 为 paused 且 error 为 NoProgressError 时，服务重启不会自动重试。用户可以取消，或通过已有 resume 请求从检查点继续。手动恢复清空循环计数，保留已记录的执行结果。子任务触发相同保护时，当前轮状态为 failed，error 为 NoProgressError，summary 标明未完成范围。该轮已记录的模型调用仍计入父任务报告。
+
+
+## 单书工作区
+
+- GET /api/books 按 offset 分页列出当前租户书目，每页 30 本，返回 items 和 next_offset。未启用 Agent 时也能使用。
+- GET /api/books/{book_id}/versions 各条目的 current 表示当前工作版本。恢复时须带 expected_version 防止覆盖并发修改。
+- POST /api/books/{book_id}/tools/diff 允许 view 为 source，指定 base、target 和 offset。文本按行对比，长差异分为每段最多 512 个字符。行号从 1 开始，字符偏移从 0 开始。无法读取的资源给出 warning。超大行数采用顺序配对，插入或删除可能使后续多行显示为变动。
+- 逐书报告的 doubts 保存模型主动标注的存疑位置和原因。未提供此字段的旧报告仍可打开。

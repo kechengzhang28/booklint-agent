@@ -1,0 +1,429 @@
+.product {
+	display: grid;
+	grid-template-columns: 250px minmax(0, 1fr);
+	background: #fff;
+	color: #171717;
+	height: 100dvh;
+	font:
+		14px / 1.6 system-ui,
+		"Microsoft Yahei",
+		sans-serif;
+	isolation: isolate;
+}
+.product * {
+	box-sizing: border-box;
+}
+.product small,
+.hint,
+.blank {
+	color: #757575;
+	font-size: 12px;
+	letter-spacing: normal;
+}
+.product :where(button:not(.ant-btn)),
+.product :where(aside a),
+.dropbook {
+	cursor: pointer;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	border: none;
+	text-decoration: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	border-radius: 8px;
+	padding: 7px 10px;
+}
+.product :where(button:not(.ant-btn)):hover,
+.product .chosen,
+.product :where(aside a:hover),
+.product :where(button[aria-pressed="true"]) {
+	background: #ededed;
+}
+.product button:disabled {
+	cursor: not-allowed;
+}
+.product aside {
+	display: flex;
+	flex-direction: column;
+	padding: 12px;
+	background: #fafafa;
+	border-right: 1px solid #eaeaea;
+	gap: 3px;
+	min-height: 0;
+}
+.brand,
+.top,
+.toolbar,
+.actions,
+.bookitem,
+.bktools,
+.chips,
+.deliveryActions {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+.brand {
+	font-size: 21px;
+	letter-spacing: -0.8px;
+	font-weight: 600;
+	padding: 7px 10px 22px;
+}
+.product aside svg:not(.brand svg) {
+	width: 16px;
+	height: 16px;
+}
+.product aside .ant-input-affix-wrapper {
+	margin-block: 20px 4px;
+	background: #fff;
+	border: 1px solid #eee;
+}
+.product nav {
+	flex: 1;
+	overflow: auto;
+	min-height: 0;
+}
+.product nav > div {
+	display: flex;
+	border-radius: 8px;
+	margin-block: 2px;
+}
+.product nav .threadName,
+.top strong {
+	display: block;
+	flex: 1;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: left;
+}
+.product nav .deleteThread {
+	opacity: 0;
+}
+.product nav > :where(div):hover .deleteThread,
+.product nav .deleteThread:focus-visible {
+	opacity: 1;
+}
+.product aside a {
+	color: #666;
+	border-top: 1px solid #eee;
+	font-size: 13px;
+}
+.connected {
+	margin-left: auto;
+	width: 7px;
+	height: 7px;
+	background: #28a86a;
+	border-radius: 50%;
+}
+.workspace {
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.top {
+	position: sticky;
+	top: 0;
+	background: #fffffffa;
+	padding: 0 24px;
+	min-height: 60px;
+	border-bottom: 1px solid #f3f3f3;
+	z-index: 5;
+}
+.product .top .mobileNav {
+	display: none;
+}
+.welcome,
+.product .agent-pane {
+	width: min(740px, 92%);
+	margin: auto;
+	min-width: 0;
+}
+.welcome {
+	padding: 4vh 0 13vh;
+}
+.orb {
+	width: 40px;
+	height: 40px;
+	border-radius: 50%;
+	margin: auto;
+	background:
+		radial-gradient(at 20% 18%, #64f9ee, transparent 50%),
+		radial-gradient(at 80% 90%, #ff80bd, transparent 60%),
+		linear-gradient(135deg, #007cf0, #7928ca 60%, #ff0080);
+}
+.welcome h1 {
+	text-align: center;
+	font-size: clamp(23px, 4vw, 30px);
+	font-weight: 600;
+	letter-spacing: -1px;
+	margin: 14px 0 28px;
+}
+.hint {
+	text-align: center;
+	margin: 12px 0;
+}
+.writebox {
+	border: 1px solid #dedede;
+	border-radius: 16px;
+	padding: 14px 16px;
+	background: white;
+	box-shadow: 0 2px 7px #00000009;
+}
+.writebox:focus-within {
+	border-color: #a7a7a7;
+}
+.writebox textarea {
+	font-family: inherit;
+	font-size: 16px;
+	line-height: 1.6;
+	display: block;
+	border: 0;
+	outline: none;
+	resize: vertical;
+	width: 100%;
+	min-height: 65px;
+	max-height: 32vh;
+}
+.actions,
+.chips,
+.deliveryActions,
+.bktools {
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.actions {
+	margin-top: 8px;
+	color: #555;
+	font-size: 13px;
+}
+.product .actions button:not(.ant-btn) {
+	padding: 6px;
+}
+.actions > .ant-btn {
+	margin-left: auto;
+}
+.chips {
+	margin-bottom: 8px;
+	max-height: 110px;
+	overflow: auto;
+}
+.product .chips button:not(.ant-btn) {
+	font-size: 12px;
+	background: #f5f5f5;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+.product .agent-pane {
+	margin: 16px auto 0;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	overflow-wrap: anywhere;
+}
+.product .agent-turn {
+	padding: 12px 0;
+	line-height: 1.8;
+}
+.product .agent-turn p {
+	white-space: pre-wrap;
+	margin: 14px 0;
+}
+.product .agent-turn .requestText {
+	background: #f4f4f4;
+	border-radius: 16px 16px 4px 16px;
+	margin: 14px 0 22px auto;
+	padding: 12px 17px;
+	width: fit-content;
+	max-width: 86%;
+}
+.product .agent-question {
+	padding: 15px;
+	border: 1px solid #e7e7e7;
+	border-radius: 12px;
+	display: grid;
+	gap: 8px;
+	margin: 12px 0;
+}
+.product summary {
+	cursor: pointer;
+	color: #666;
+}
+.product .agent-question > div {
+	min-width: 0;
+}
+.product .agent-compose {
+	position: sticky;
+	z-index: 3;
+	bottom: 0;
+	margin-top: auto;
+	display: grid;
+	gap: 8px;
+	padding: 12px 0 22px;
+	background: #fff;
+}
+.deliveryActions {
+	margin-block: 12px;
+}
+.product .workspace a {
+	color: #333;
+}
+.shelf4 {
+	padding: 24px clamp(14px, 4vw, 50px);
+	width: min(1180px, 100%);
+	margin: 0 auto;
+}
+.toolbar {
+	margin-bottom: 26px;
+}
+.toolbar > span:first-child {
+	margin-right: auto;
+}
+.blank {
+	text-align: center;
+	margin: 15vh auto;
+}
+.bookitem {
+	padding: 13px 0;
+	border-bottom: 1px solid #eee;
+	gap: 16px;
+}
+.bookname {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.bookname small {
+	display: block;
+	margin-top: 5px;
+}
+.product button.cover:not(.ant-btn) {
+	flex-shrink: 0;
+	justify-content: center;
+	width: 48px;
+	height: 64px;
+	background: linear-gradient(105deg, #eae6da, #f6f3ed);
+	border: 1px solid #0001;
+	border-radius: 3px 6px 6px 3px;
+	box-shadow:
+		inset 4px 0 #0001,
+		0 2px 3px #0001;
+	font: 600 10px / 1.5 serif;
+	padding: 8px;
+}
+.product .bookitem:nth-child(3n + 2) .cover:not(.ant-btn) {
+	background: #e4ecf2;
+}
+.product .bookitem:nth-child(3n + 3) .cover:not(.ant-btn) {
+	background: #f2e4df;
+}
+.bookitem .cover span {
+	overflow: hidden;
+	max-height: 100%;
+	overflow-wrap: anywhere;
+}
+.shelves {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 266px), 1fr));
+	gap: 18px;
+}
+.shelves .bookitem {
+	flex-direction: column;
+	padding: 14px;
+	border: 1px solid #eee;
+	border-radius: 14px;
+	align-items: stretch;
+}
+.shelves .bookitem:hover {
+	border-color: #ccc;
+	background: #fafafa;
+}
+.product .shelves button.cover:not(.ant-btn) {
+	width: 100%;
+	height: 208px;
+	font-size: 20px;
+	padding: 24px;
+}
+.pickbooks,
+.revisions {
+	display: grid;
+	gap: 14px;
+	overflow-wrap: anywhere;
+}
+.pickbooks {
+	max-height: 45vh;
+	overflow: auto;
+}
+.dropbook {
+	border: 1px dashed #ccc;
+	flex-direction: column;
+	justify-content: center;
+	padding: 50px 12px;
+	width: 100%;
+}
+.delta {
+	font-size: 13px;
+	border-top: 1px solid #eee;
+	padding: 10px 0;
+}
+.delta del,
+.delta ins {
+	display: block;
+	white-space: pre-wrap;
+	text-decoration: none;
+	padding: 6px 12px;
+	background: #fff1f1;
+	color: #972528;
+}
+.delta ins {
+	background: #ebfaf0;
+	color: #216437;
+}
+@media (max-width: 800px) {
+	.product {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.product aside {
+		display: none;
+	}
+	.product.expanded aside {
+		display: flex;
+		position: fixed;
+		z-index: 10;
+		inset: 0 auto 0 0;
+		width: min(280px, 85%);
+	}
+	.product button.shade:where(:not(.ant-btn)) {
+		position: fixed;
+		inset: 0;
+		background: #0005;
+		z-index: 9;
+	}
+	.product .top .mobileNav {
+		display: flex;
+	}
+	.product nav .deleteThread {
+		opacity: 1;
+	}
+	.top {
+		padding: 0 10px;
+	}
+	.bookitem {
+		flex-wrap: wrap;
+	}
+	.bookrows .bktools {
+		width: 100%;
+	}
+	.actions {
+		gap: 2px;
+		font-size: 12px;
+	}
+	.writebox {
+		padding: 11px;
+	}
+}
