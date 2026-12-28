@@ -4,6 +4,8 @@ CREATE TABLE IF NOT EXISTS books (
     tenant_id TEXT NOT NULL,
     book_id TEXT NOT NULL,
     title TEXT NOT NULL,
+    author TEXT,
+    language TEXT,
     original_version CHAR(64) NOT NULL,
     current_version CHAR(64) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

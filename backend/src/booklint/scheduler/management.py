@@ -75,9 +75,15 @@ def management(team, state):
         )
         page = describe(proposal, offset, limit, status, items)
         if items:
-            expand_details(page, team.draft.frames[proposal["frame"]])
+            expand_details(
+                page,
+                team.drafts[proposal.get("book_id", team.run.book_id)].frames[
+                    proposal["frame"]
+                ],
+            )
         return dict(
             page,
+            book_id=proposal.get("book_id", team.run.book_id),
             evidence=record["summary"],
             scope=record["scope"],
             instruction_seq=proposal["seen"],
@@ -92,7 +98,13 @@ def management(team, state):
         defer: list[str] | None = None,
     ):
         """批量决策条目或组。accept=all 跨页接受全部待决项，扣除 reject 和 defer。接受项立即进入草稿，结束时复检保存。"""
-        return team.draft.review(
+        proposal = team.ledger.read().get("proposals", {}).get(proposal_id)
+        if not proposal:
+            return failure("unknown_proposal")
+        draft = team.drafts.get(proposal.get("book_id", team.run.book_id))
+        if not draft:
+            return failure("stale_book")
+        return draft.review(
             operation(runtime),
             proposal_id,
             state.context.seen,

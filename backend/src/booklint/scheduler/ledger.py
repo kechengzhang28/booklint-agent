@@ -46,7 +46,9 @@ def compact(team):
                         "run_id",
                         "status",
                         "scope",
+                        "book_ids",
                         "summary",
+                        "coverage",
                         "error",
                         "snapshot",
                         "proposals",
@@ -62,6 +64,7 @@ def compact(team):
             pending.append(
                 dict(
                     proposal_id=key,
+                    book_id=p.get("book_id"),
                     count=count,
                     task_id=p["task_id"],
                     run_id=p["run_id"],
@@ -88,13 +91,13 @@ class Ledger:
             return row["team"]
 
     @contextmanager
-    def change(self, *, check_book=False):
+    def change(self, *, check_book=None):
         with self.store.cursor() as cur:
             parent = self.store.inbox.owned(cur, self.run)
             if check_book:
                 parent["library_version"] = cur.execute(
                     "SELECT current_version FROM books WHERE tenant_id=%s AND book_id=%s FOR SHARE",
-                    (self.store.tenant, self.run.book_id),
+                    (self.store.tenant, check_book),
                 ).fetchone()["current_version"]
             team = cur.execute(
                 "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s", self.key
@@ -148,7 +151,9 @@ class Ledger:
             if op in team["ops"]:
                 return team["ops"][op]
             if action == "delegate":
-                if book_ids != [self.run.book_id]:
+                if not book_ids or not set(book_ids) <= set(
+                    self.run.book_ids or [self.run.book_id]
+                ):
                     return failure("book_out_of_scope")
                 if not enabled:
                     return failure("delegation_disabled")
@@ -173,9 +178,11 @@ class Ledger:
                     latest["messages"].append(goal)
                     return remember(team, op, task_id, latest)
                 scope = latest["scope"]
+                book_ids = latest.get("book_ids", [self.run.book_id])
             item = dict(
                 run_id=identifier(),
                 goal=goal,
+                book_ids=list(dict.fromkeys(book_ids)),
                 scope=scope,
                 context=context,
                 status="queued",

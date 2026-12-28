@@ -17,7 +17,7 @@ from .storage import (
     VersionConflictError,
 )
 from .storage.cas import ObjectStore
-from .storage.postgres import VersionKind
+from .storage.postgres import PostgresBookRepository, VersionKind
 
 
 class BookRepository(Protocol):
@@ -91,6 +91,11 @@ class BookWorkspace:
             tenant_id=tenant_id,
             book_id=resolved_id,
             title=resolved_title,
+            **(
+                dict(author=metadata.get("author"), language=metadata.get("language"))
+                if isinstance(self.repository, PostgresBookRepository)
+                else {}
+            ),
             stored=stored,
         )
 

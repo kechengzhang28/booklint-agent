@@ -48,23 +48,9 @@ class Scheduler:
         self.stopping = False
 
     def publish(self, run, state, outcome):
-        def complete(cur, version):
-            self.store.inbox.guard(cur, run, state.context.seen)
-            outcome.version = version
-            self.store.finish(cur, run, outcome)
+        from .report import publish
 
-        if state.team and len(state.team.draft.frames) > 1:
-            state.team.draft.publish(state, outcome, complete)
-        elif outcome.decision.preview_id is None:
-            with self.store.cursor() as cur:
-                complete(cur, None)
-        else:
-
-            def publish_changes(cur, version, paths):
-                outcome.paths = paths
-                complete(cur, version)
-
-            state.save(outcome.decision.preview_id, publish_changes)
+        publish(self, run, state, outcome)
 
     async def execute(self, run: Run):
         selection = self.settings.resolve(
@@ -73,16 +59,15 @@ class Scheduler:
             subagent=run.subagent_model_id,
         )
         book = BookContext(self.space, self.store.tenant, run.book_id)
-        current = await asyncio.to_thread(book.load)
+        team = await asyncio.to_thread(Team, self, run, selection, book, None)
+        books = {k: d.book for k, d in team.drafts.items()}
         state = Review(
-            book,
-            run.checkpoint["base"] if run.checkpoint else current.version,
+            team.draft.book if team.draft else book,
+            team.draft.frames[0].version if team.draft else "",
             run.mode,
+            team=team,
+            books=books,
         )
-        await asyncio.to_thread(state.current)
-        team = await asyncio.to_thread(Team, self, run, selection, book, current)
-        state.team = team
-        state.book = team.draft.book
         try:
             await team.start()
             await self.run_parent(run, state, selection)
@@ -109,6 +94,9 @@ class Scheduler:
 
         model = await asyncio.to_thread(self.model_factory, spec)
         tools = task_tools(Notes(self.store, run), state.context)
+        from .scope import library_tool
+
+        tools.append(library_tool(self.store, run))
         tools.extend(management(state.team, state))
         if run.autonomy != "automatic":
             tools.append(question_tool(self.store, run))

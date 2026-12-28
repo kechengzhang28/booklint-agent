@@ -10,12 +10,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent.models import ConfigurationError, load_settings
 from .library import Tenant, current_tenant, workspace
 from .scheduler.ledger import limit
+from .scheduler.report import bundle, markdown
 from .scheduler.runtime import Scheduler
+from .scheduler.scope import catalog, confirm, select_books
 
 router = APIRouter(prefix="/api/sessions")
 
@@ -55,7 +58,8 @@ class NewSession(BaseModel):
 
 class Submit(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    book_id: str = Field(min_length=1, max_length=128)
+    book_id: str | None = Field(default=None, min_length=1, max_length=128)
+    book_ids: list[str] | None = None
     prompt: str = Field(min_length=1, max_length=16000)
     mode: Literal["report", "repair"] = "report"
     autonomy: Literal["writing", "standard", "automatic"] = "standard"
@@ -112,6 +116,8 @@ def delete(key: UUID, runtime: Runtime):
 @router.post("/{key}/runs", status_code=202)
 async def submit(key: UUID, body: Submit, runtime: Runtime):
     try:
+        if body.book_ids is not None and body.book_id is not None:
+            raise HTTPException(422, "请只使用 book_ids 或 book_id")
         selection = runtime.settings.resolve(
             main=body.model_id,
             compression=body.compression_model_id,
@@ -128,6 +134,7 @@ async def submit(key: UUID, body: Submit, runtime: Runtime):
             body.autonomy,
             body.request_id,
             selection.subagent.id,
+            body.book_ids,
         )
     except ConfigurationError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -225,6 +232,87 @@ async def events(
         event_stream(runtime.store, key, cursor, first),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    book_ids: list[str]
+
+
+@router.get("/library/search")
+def search(
+    runtime: Runtime,
+    query: str = "",
+    author: str = "",
+    language: str = "",
+    offset: int = 0,
+):
+    return catalog(runtime.store, query, author, language, offset)
+
+
+@router.put("/{key}/references")
+def references(key: UUID, body: Selection, runtime: Runtime):
+    ids = list(dict.fromkeys(body.book_ids))
+    try:
+        with runtime.store.cursor() as cur:
+            select_books(cur, runtime.store.tenant, key, ids)
+            cur.execute(
+                "SELECT agent_emit(%s,%s,%s,'references',%s)",
+                (runtime.store.tenant, key, key, Jsonb(dict(selected=ids))),
+            )
+        return {"selected": ids}
+    except LookupError as exc:
+        raise HTTPException(404, "书籍或会话不可用") from exc
+
+
+@router.post("/runs/{key}/references/{token}")
+async def authorize(key: UUID, token: UUID, body: Selection, runtime: Runtime):
+    try:
+        ids = await asyncio.to_thread(confirm, runtime.store, key, token, body.book_ids)
+    except LookupError as exc:
+        raise HTTPException(409, "候选已失效或所选书籍不在候选范围内") from exc
+    runtime.wake.set()
+    return {"book_ids": ids}
+
+
+def report_for(runtime, key):
+    with runtime.store.cursor() as cur:
+        row = cur.execute(
+            """SELECT result->'report' AS report FROM agent_runs
+            WHERE tenant_id=%s AND id=%s AND status='completed'""",
+            (runtime.store.tenant, key),
+        ).fetchone()
+    if not row or not row["report"]:
+        raise HTTPException(404, "报告不可用")
+    return row["report"]
+
+
+@router.get("/runs/{key}/report.md")
+def report_download(key: UUID, runtime: Runtime):
+    return Response(
+        markdown(report_for(runtime, key)),
+        media_type="text/markdown",
+        headers={
+            "Content-Disposition": "attachment; filename=report.md",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/runs/{key}/bundle")
+def deliver(key: UUID, body: Selection, runtime: Runtime):
+    try:
+        output = bundle(runtime, report_for(runtime, key), body.book_ids)
+    except LookupError as exc:
+        raise HTTPException(409, "请选择报告内的书籍") from exc
+    return Response(
+        output,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": "attachment; filename=delivery.zip",
+            "Cache-Control": "no-store",
+        },
     )
 
 

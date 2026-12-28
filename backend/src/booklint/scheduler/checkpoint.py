@@ -25,6 +25,7 @@ class RunSaver(BaseCheckpointSaver):
                 key: Batch.model_validate(b)
                 for key, b in self.latest["proposals"].items()
             }
+            state.owners = self.latest.get("owners", {})
             state.checked = self.latest["checked"]
 
     def config(self, key):
@@ -57,6 +58,10 @@ class RunSaver(BaseCheckpointSaver):
             metadata=metadata,
             events=[e.model_dump() for e in self.state.events],
             checked=self.state.checked,
+            owners=self.state.owners,
+            bases={k: d.frames[0].version for k, d in self.state.team.drafts.items()}
+            if self.state.team
+            else {},
             proposals={
                 k: v.model_dump(mode="json") for k, v in self.state.proposals.items()
             },

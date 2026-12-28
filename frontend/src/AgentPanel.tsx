@@ -10,6 +10,13 @@ import {
 	Tag,
 } from "antd";
 import { useEffect, useRef, useState } from "react";
+import {
+	type Access,
+	ConfirmBooks,
+	Delivery,
+	References,
+	type Report,
+} from "./AgentBooks";
 import { appendDelta, sendAction } from "./agentEvents";
 
 type Question = {
@@ -31,7 +38,9 @@ type ChildRound = {
 type Run = {
 	subtasks: Record<string, ChildRound[]>;
 	id: string;
-	book_id: string;
+	book_ids: string[];
+	sent_books: string[];
+	access_request?: Access;
 	started: boolean;
 	status: string;
 	mode: string;
@@ -43,13 +52,14 @@ type Run = {
 	plan: { description: string; status: string }[];
 	error?: string;
 	result?: {
+		report?: Report;
 		decision: { summary: string };
 		version?: string;
 		draft_discarded?: boolean;
 		events: { name: string; ok: boolean }[];
 	};
 };
-type Snapshot = { cursor: number; runs: Run[] };
+type Snapshot = { selected: string[]; cursor: number; runs: Run[] };
 type Session = { id: string; title: string };
 type Action = (
 	path: string,
@@ -137,6 +147,7 @@ function useSession(id: string) {
 		}
 		for (const name of [
 			"reset",
+			"references",
 			"subtask",
 			"tool_start",
 			"tool_result",
@@ -225,7 +236,7 @@ function Conversation({
 	const active = runs.find(
 		(r) => r.started && !["completed", "cancelled"].includes(r.status),
 	);
-	const bookId = book ?? runs.at(-1)?.book_id;
+	const selected = snapshot.data?.selected ?? [];
 	const waiting = runs.filter((r) => !r.started && r.status === "queued");
 	const act: Action = async (path, body, method = "POST") => {
 		if (sending.current) return false;
@@ -245,7 +256,7 @@ function Conversation({
 		}
 	};
 	async function submit(later: boolean) {
-		if (!text.trim() || busy || !bookId) return;
+		if (!text.trim() || busy || !snapshot.data) return;
 		const ok =
 			active && !later
 				? await act(`/runs/${active.id}/messages`, {
@@ -254,7 +265,7 @@ function Conversation({
 					})
 				: await act(`/${id}/runs`, {
 						request_id: crypto.randomUUID(),
-						book_id: bookId,
+						book_ids: selected,
 						prompt: text,
 						mode: repair ? "repair" : "report",
 						autonomy: mode,
@@ -277,9 +288,23 @@ function Conversation({
 								{labels[r.autonomy]} ·{" "}
 								{r.mode === "report" ? "仅检查" : "允许修复"}
 							</span>
-							<small>{r.book_id.slice(0, 10)}</small>
+							<small>
+								引用 {r.sent_books.length} 本 · 授权 {r.book_ids.length} 本
+							</small>
 						</Space>
 						<p>{r.prompt}</p>
+						{r.access_request && r.status !== "cancelled" && (
+							<ConfirmBooks
+								key={r.access_request.id}
+								request={r.access_request}
+								disabled={busy}
+								submit={(ids) =>
+									act(`/runs/${r.id}/references/${r.access_request?.id}`, {
+										book_ids: ids,
+									})
+								}
+							/>
+						)}
 						{Object.entries(r.subtasks).map(([key, rounds]) => (
 							<details key={key}>
 								<summary>
@@ -320,6 +345,9 @@ function Conversation({
 						{r.result && (
 							<>
 								<p>{r.result.decision.summary}</p>
+								{r.result.report && (
+									<Delivery id={r.id} report={r.result.report} />
+								)}
 								{r.result.draft_discarded && (
 									<Alert
 										type="info"
@@ -419,7 +447,7 @@ function Conversation({
 									撤回
 								</Button>
 								{active &&
-									active.book_id === r.book_id &&
+									active.book_ids.join() === r.book_ids.join() &&
 									active.mode === r.mode && (
 										<Button
 											size="small"
@@ -433,9 +461,12 @@ function Conversation({
 						)}
 					</div>
 				))}
-				<small>
-					{bookId ? `下一任务书籍 ${bookId}` : "请先在工作台将 EPUB 保存到书库"}
-				</small>
+				<References
+					book={book}
+					value={selected}
+					disabled={busy || !snapshot.data}
+					onChange={(ids) => act(`/${id}/references`, { book_ids: ids }, "PUT")}
+				/>
 				<Input.TextArea
 					value={text}
 					maxLength={16000}
@@ -460,7 +491,7 @@ function Conversation({
 				/>
 				<Space wrap>
 					{active && !queue && (
-						<span>引导当前任务 · {active.book_id.slice(0, 10)}</span>
+						<span>引导当前任务 · {active.book_ids.length} 本</span>
 					)}
 					{
 						<>
@@ -495,7 +526,7 @@ function Conversation({
 					<Button
 						type="primary"
 						loading={busy}
-						disabled={!bookId || !text.trim() || !snapshot.data}
+						disabled={!text.trim() || !snapshot.data}
 						onClick={() => submit(queue)}
 					>
 						发送

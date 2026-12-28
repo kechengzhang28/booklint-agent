@@ -3,9 +3,11 @@
 import asyncio
 import contextvars
 from contextlib import suppress
+from dataclasses import replace
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from ..storage import StorageError
 from .ledger import ACTIVE, Ledger, compact, failure, limit
 from .proposals import Draft
 from .sessions import LostLeaseError
@@ -18,7 +20,24 @@ class Team:
         self.run = run
         self.selection = selection
         self.ledger = Ledger(scheduler.store, run)
-        self.draft = Draft(self.ledger, book, current)
+        self.drafts = {}
+        self.failed = {}
+        self.draft = None
+        self.deliveries = run.deliveries or {}
+        self.bases = (run.checkpoint or {}).get("bases", {})
+        for key in run.book_ids if run.book_ids is not None else [run.book_id]:
+            if key in self.deliveries:
+                continue
+            target = replace(book, book_id=key)
+            try:
+                frame = current if current and key == book.book_id else target.load()
+                if frame.version != self.bases.get(key, frame.version):
+                    self.failed[key] = "version_changed"
+                    continue
+                self.drafts[key] = Draft(self.ledger, target, frame)
+            except (StorageError, OSError, ValueError) as exc:
+                self.failed[key] = type(exc).__name__
+        self.draft = next(iter(self.drafts.values()), None)
         self.jobs = {}
         self.deadline = None
         self.waiters = 0
@@ -54,12 +73,13 @@ class Team:
             if item["run_id"] != key or item["status"] not in ACTIVE:
                 raise LostLeaseError
             item["status"] = "running"
-            frame = item.setdefault("frame", len(data["draft"]))
-            item["snapshot"] = (
-                data["draft"][frame - 1]["version"]
-                if frame
-                else self.draft.frames[0].version
-            )
+            ids = item.get("book_ids", [self.run.book_id])
+            item.setdefault("frames", {k: len(self.drafts[k].frames) - 1 for k in ids})
+            item["snapshots"] = {
+                k: self.drafts[k].frames[index].version
+                for k, index in item["frames"].items()
+            }
+            item["snapshot"] = item["snapshots"][ids[0]]
             item["model_id"] = self.selection.subagent.id
             history = []
             for old in rounds[:-1]:
@@ -74,6 +94,14 @@ class Team:
             return item, history
 
     def finish(self, task, key, state, summary, calls):
+        from ..agent.review import Decision
+
+        try:
+            result = Decision.model_validate_json(summary)
+            summary = result.summary
+            declarations = [d.model_dump() for d in result.coverage]
+        except ValueError:
+            declarations = []
         with self.ledger.change() as (data, parent):
             item = data["tasks"][task][-1]
             if item["run_id"] != key or item["status"] != "running":
@@ -83,6 +111,7 @@ class Team:
             item.update(
                 status="completed",
                 summary=summary[:1600],
+                coverage=declarations,
                 calls=calls,
                 compression_calls=[
                     c.model_dump(mode="json") for c in state.context.calls
@@ -93,7 +122,8 @@ class Team:
                 data["proposals"][ticket] = dict(
                     task_id=task,
                     run_id=key,
-                    frame=item["frame"],
+                    frame=item["frames"][state.owners[ticket]],
+                    book_id=state.owners[ticket],
                     seen=item["seen"],
                     batch=batch.model_dump(),
                     states=["pending"] * len(batch.changes),

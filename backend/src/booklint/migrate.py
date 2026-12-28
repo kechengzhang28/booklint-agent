@@ -59,6 +59,15 @@ def migrate_schema(conn: psycopg.Connection):
         )
         conn.execute("INSERT INTO booklint_migrations VALUES (6)")
 
+    if not conn.execute("SELECT 1 FROM booklint_migrations WHERE version=7").fetchone():
+        conn.execute(
+            Path(__file__)
+            .with_name("storage")
+            .joinpath("scope.sql")
+            .read_text(encoding="utf8")
+        )
+        conn.execute("INSERT INTO booklint_migrations VALUES (7)")
+
 
 def migrate():
     secret = Path("/data/.booklint-db")

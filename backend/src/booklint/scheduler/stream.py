@@ -65,4 +65,13 @@ async def stream_graph(graph, inputs, config, saver):
 
         await asyncio.to_thread(saver.store.inbox.reconsider, saver.run)
         raise SuspendedError
+    if not saver.state.context.feedback:
+        from .report import feedback
+
+        gaps = await asyncio.to_thread(
+            feedback, saver.state, result["messages"][-1].text
+        )
+        if gaps:
+            saver.state.context.feedback = gaps
+            return await stream_graph(graph, {"messages": []}, config, saver)
     return result

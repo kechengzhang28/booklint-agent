@@ -20,7 +20,7 @@ class LostLeaseError(RuntimeError):
 class Run:
     id: UUID
     session_id: UUID
-    book_id: str
+    book_id: str | None
     prompt: str
     mode: str
     model_id: str
@@ -30,6 +30,8 @@ class Run:
     autonomy: str = "standard"
     reopen: bool = False
     subagent_model_id: str | None = None
+    book_ids: list[str] | None = None
+    deliveries: dict | None = None
 
 
 class Sessions:
@@ -63,13 +65,13 @@ class Sessions:
     def snapshot(self, key):
         with self.cursor() as cur:
             row = cur.execute(
-                "SELECT event_cursor FROM agent_sessions WHERE tenant_id=%s AND id=%s FOR SHARE",
+                "SELECT event_cursor,selected FROM agent_sessions WHERE tenant_id=%s AND id=%s FOR SHARE",
                 (self.tenant, key),
             ).fetchone()
             if not row:
                 raise LookupError
             runs = cur.execute(
-                """SELECT id,started,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
+                """SELECT id,started,book_ids,sent_books,access_request,grants,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
                 CASE WHEN status='completed' THEN jsonb_array_length(instructions)
                 ELSE COALESCE((checkpoint->'context'->>'seen')::int,0) END AS seen,
                 book_id,prompt,mode,model_id,compression_model_id,
@@ -77,7 +79,11 @@ class Sessions:
                 status,result,error,created_at FROM agent_runs WHERE tenant_id=%s AND session_id=%s ORDER BY ordinal""",
                 (self.tenant, key),
             ).fetchall()
-            return {"cursor": row["event_cursor"], "runs": runs}
+            return {
+                "selected": row["selected"],
+                "cursor": row["event_cursor"],
+                "runs": runs,
+            }
 
     def delete(self, key):
         with self.cursor() as cur:
@@ -98,37 +104,45 @@ class Sessions:
         autonomy="standard",
         request_id=None,
         subagent_model_id=None,
+        book_ids=None,
     ):
         run_id = uuid4()
         with self.cursor() as cur:
             # Serialize concurrent submissions before allocating their sequence numbers.
-            if not cur.execute(
-                "SELECT id FROM agent_sessions WHERE tenant_id=%s AND id=%s FOR UPDATE",
+            session = cur.execute(
+                "SELECT id,selected FROM agent_sessions WHERE tenant_id=%s AND id=%s FOR UPDATE",
                 (self.tenant, key),
-            ).fetchone():
+            ).fetchone()
+            if not session:
                 raise LookupError
+            ids = list(
+                dict.fromkeys(
+                    book_ids
+                    if book_ids is not None
+                    else ([book_id] if book_id else session["selected"])
+                )
+            )
+            book_id = ids[0] if ids else None
             if request_id:
                 existing = cur.execute(
-                    "SELECT id,book_id,prompt,mode,autonomy FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
+                    "SELECT id,sent_books,prompt,mode,autonomy FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
                     (self.tenant, key, request_id),
                 ).fetchone()
                 if existing:
                     if (
-                        existing["book_id"],
+                        existing["sent_books"],
                         existing["prompt"],
                         existing["mode"],
                         existing["autonomy"],
-                    ) != (book_id, prompt, mode, autonomy):
+                    ) != (ids, prompt, mode, autonomy):
                         raise LookupError
                     return existing["id"]
-            if not cur.execute(
-                "SELECT 1 FROM books WHERE tenant_id=%s AND book_id=%s",
-                (self.tenant, book_id),
-            ).fetchone():
-                raise LookupError
+            from .scope import select_books
+
+            select_books(cur, self.tenant, key, ids)
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id,sent_books,book_ids)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.tenant,
                     run_id,
@@ -141,6 +155,8 @@ class Sessions:
                     autonomy,
                     request_id,
                     subagent_model_id,
+                    ids,
+                    ids,
                 ),
             )
         return run_id
@@ -204,7 +220,7 @@ class Sessions:
                 UPDATE agent_runs SET status='running',started=true,lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id""",
+                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id,book_ids,deliveries""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None
@@ -257,7 +273,7 @@ class Sessions:
         with self.cursor() as cur:
             return cur.execute(
                 """SELECT prompt,instructions,result->'decision'->>'summary' AS summary FROM agent_runs
-                WHERE tenant_id=%s AND session_id=%s AND book_id=%s AND status='completed'
+                WHERE tenant_id=%s AND session_id=%s AND book_ids=%s AND status='completed'
                 ORDER BY ordinal""",
-                (self.tenant, run.session_id, run.book_id),
+                (self.tenant, run.session_id, run.book_ids),
             ).fetchall()

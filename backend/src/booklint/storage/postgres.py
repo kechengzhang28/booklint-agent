@@ -103,6 +103,8 @@ class PostgresBookRepository:
         book_id: str,
         title: str,
         stored: StoredObject,
+        author: str | None = None,
+        language: str | None = None,
     ) -> BookRecord:
         if stored.tenant_id != tenant_id:
             raise StorageError("文件对象与租户不匹配")
@@ -112,12 +114,20 @@ class PostgresBookRepository:
             cur.execute(
                 """
                 INSERT INTO books (
-                    tenant_id, book_id, title, original_version, current_version
+                    tenant_id, book_id, title, original_version, current_version,author,language
                 )
-                VALUES (%s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s,%s,%s)
                 ON CONFLICT (tenant_id, original_version) DO NOTHING
                 """,
-                (tenant_id, book_id, title[:256], stored.version, stored.version),
+                (
+                    tenant_id,
+                    book_id,
+                    title[:256],
+                    stored.version,
+                    stored.version,
+                    author,
+                    language,
+                ),
             )
             cur.execute(
                 """

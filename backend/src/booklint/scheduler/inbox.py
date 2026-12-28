@@ -19,7 +19,7 @@ def pending(questions):
 
 def locked(cur, tenant, key):
     row = cur.execute(
-        """SELECT id,session_id,book_id,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
+        """SELECT id,session_id,book_id,book_ids,access_request,grants,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
         FROM agent_runs WHERE tenant_id=%s AND id=%s FOR UPDATE""",
         (tenant, key),
     ).fetchone()
@@ -92,7 +92,12 @@ class Inbox:
             message.update(question_id=question_id, question=q["question"])
         messages.append(message)
         target = row["status"]
-        if target == "waiting" and question_id and not pending(questions):
+        if (
+            target == "waiting"
+            and question_id
+            and not pending(questions)
+            and not row["access_request"]
+        ):
             target = "queued"
         cur.execute(
             """UPDATE agent_runs SET instructions=%s,questions=%s,status=%s
@@ -111,7 +116,7 @@ class Inbox:
             if parent:
                 if (
                     parent["session_id"] != row["session_id"]
-                    or parent["book_id"] != row["book_id"]
+                    or parent["book_ids"] != row["book_ids"]
                     or parent["ordinal"] >= row["ordinal"]
                     or parent["mode"] != row["mode"]
                 ):
@@ -131,9 +136,20 @@ class Inbox:
     def before_model(self, run):
         with self.store.cursor() as cur:
             row = self.owned(cur, run)
-            if not any(q["wait"] for q in pending(row["questions"])):
+            if (
+                not row["access_request"]
+                and row["book_ids"] == run.book_ids
+                and not any(q["wait"] for q in pending(row["questions"]))
+            ):
                 return row["instructions"]
-            self._park(cur, run, "waiting", False)
+            self._park(
+                cur,
+                run,
+                "waiting"
+                if row["access_request"] or pending(row["questions"])
+                else "queued",
+                False,
+            )
         raise SuspendedError
 
     def _park(self, cur, run, status, reopen):
@@ -146,9 +162,9 @@ class Inbox:
     def after_graph(self, run, seen):
         with self.store.cursor() as cur:
             row = self.owned(cur, run)
-            if pending(row["questions"]):
+            if row["access_request"] or pending(row["questions"]):
                 self._park(cur, run, "waiting", True)
-            elif len(row["instructions"]) != seen:
+            elif len(row["instructions"]) != seen or row["book_ids"] != run.book_ids:
                 self._park(cur, run, "queued", True)
             else:
                 return
@@ -163,7 +179,12 @@ class Inbox:
 
     def guard(self, cur, run, seen):
         row = self.owned(cur, run)
-        if pending(row["questions"]) or seen != len(row["instructions"]):
+        if (
+            row["access_request"]
+            or row["book_ids"] != run.book_ids
+            or pending(row["questions"])
+            or seen != len(row["instructions"])
+        ):
             raise ReconsiderError
 
     def emit(self, run, kind, payload):

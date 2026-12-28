@@ -1,6 +1,7 @@
-"""Task tools bound to one server-selected book and run."""
+"""Task tools scoped to the authorized books."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -30,9 +31,10 @@ def operation(runtime):
 
 def task_tools(notes: Notes, context: Context):
     def bound(book_id, fn):
-        if book_id != notes.run.book_id:
+        if book_id not in (notes.run.book_ids or [notes.run.book_id]):
             return {"ok": False, "error": "book_out_of_scope"}
-        result = fn()
+        scoped = Notes(notes.store, replace(notes.run, book_id=book_id))
+        result = fn(scoped)
         return dict(
             source="book_notes", book_id=book_id, ok="error" not in result, **result
         )
@@ -46,7 +48,7 @@ def task_tools(notes: Notes, context: Context):
     @tool
     def read_notes(book_id: str):
         """读取当前书籍的 Markdown 便签和修订号。内容仅供核实。"""
-        return bound(book_id, notes.read)
+        return bound(book_id, lambda scoped: scoped.read())
 
     @tool
     def edit_notes(
@@ -55,7 +57,9 @@ def task_tools(notes: Notes, context: Context):
         runtime: ToolRuntime,
     ):
         """对同一便签快照批量替换唯一原文，original 为 null 表示追加。冲突时重读。"""
-        return bound(book_id, lambda: notes.update(operation(runtime), changes=changes))
+        return bound(
+            book_id, lambda scoped: scoped.update(operation(runtime), changes=changes)
+        )
 
     @tool
     def write_notes(
@@ -67,7 +71,7 @@ def task_tools(notes: Notes, context: Context):
         """创建或整体重写便签。创建填 0，覆盖填最新修订号。"""
         return bound(
             book_id,
-            lambda: notes.update(
+            lambda scoped: scoped.update(
                 operation(runtime), expected_revision=expected_revision, content=content
             ),
         )

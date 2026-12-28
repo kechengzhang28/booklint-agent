@@ -198,11 +198,18 @@ class Draft:
         self.lock = RLock()
         self.frames = [current]
         self.book = DraftBook(book.space, book.tenant, book.book_id, self.frames)
-        for record in ledger.read().get("draft", []):
+        for record in self.journal(ledger.read()):
             frame, _ = advance(self.frames[-1], Batch.model_validate(record["batch"]))
             if frame.version != record["version"]:
                 raise VersionConflictError("工作副本不一致")
             self.frames.append(frame)
+
+    def journal(self, data):
+        return [
+            r
+            for r in data.get("draft", [])
+            if r.get("book_id", self.ledger.run.book_id) == self.book.book_id
+        ]
 
     def review(self, op, key, seen, accept, reject, defer):
         with self.lock:
@@ -210,7 +217,10 @@ class Draft:
             if op in team.get("ops", {}):
                 return team["ops"][op]
             proposal = team.get("proposals", {}).get(key)
-            if not proposal:
+            if (
+                not proposal
+                or proposal.get("book_id", self.ledger.run.book_id) != self.book.book_id
+            ):
                 return failure("unknown_proposal")
             try:
                 yes, no = choose(proposal, accept, reject, defer)
@@ -225,10 +235,10 @@ class Draft:
                 )
             except ProposalError as exc:
                 return exc.result
-            with self.ledger.change(check_book=True) as (latest, parent):
+            with self.ledger.change(check_book=self.book.book_id) as (latest, parent):
                 if (
                     parent["library_version"] != self.frames[0].version
-                    or len(latest["draft"]) != len(self.frames) - 1
+                    or len(self.journal(latest)) != len(self.frames) - 1
                     or len(parent["instructions"]) != seen
                 ):
                     return failure("stale_decision")
@@ -236,7 +246,11 @@ class Draft:
                     return failure("question_pending")
                 if result:
                     frame, entry = result
-                    latest["draft"].append(dict(entry, proposal_id=key, seen=seen))
+                    latest["draft"].append(
+                        dict(
+                            entry, proposal_id=key, seen=seen, book_id=self.book.book_id
+                        )
+                    )
                 latest["proposals"][key] = proposal
                 counts = {
                     s: proposal["states"].count(s)
@@ -249,6 +263,7 @@ class Draft:
                 )
                 latest.setdefault("decisions", {})[op] = dict(
                     proposal_id=key,
+                    book_id=self.book.book_id,
                     accepted=sorted(yes),
                     rejected=sorted(no),
                     deferred=defer,
@@ -263,7 +278,7 @@ class Draft:
     def publish(self, state, outcome, complete):
         live = self.book.load()
         base = self.frames[0]
-        journal = self.ledger.read()["draft"]
+        journal = self.journal(self.ledger.read())
         superseded = any(entry["seen"] != state.context.seen for entry in journal)
         if outcome.decision.keep_draft is False or (
             superseded and outcome.decision.keep_draft is not True
