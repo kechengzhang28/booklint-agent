@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button, Input } from "antd";
 import { useMemo, useState } from "react";
+import { AgentPanel } from "./AgentPanel";
 import {
 	canCommit,
 	editFromHit,
@@ -210,6 +211,7 @@ export function Playground() {
 				<header>
 					BookLint <span>Agent</span>
 				</header>
+				<AgentPanel book={book?.book_id} />
 				<a href="/">← 返回阅读页</a>
 			</div>
 			<h1>工具工作台</h1>

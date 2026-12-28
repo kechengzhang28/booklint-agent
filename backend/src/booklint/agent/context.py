@@ -27,6 +27,7 @@ class Context(BaseModel):
     plan: list[dict] = Field(default_factory=list)
     summary: str = ""
     consumed: int = 0
+    seen: int = 0
     calls: list[Usage] = Field(default_factory=list)
     visible: set[str] = Field(default_factory=set, exclude=True)
 

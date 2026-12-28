@@ -139,15 +139,16 @@ def test_upgrade_v1_manifest(tmp_path):
     from booklint.workspace import BookWorkspace
 
     dsn = os.environ["TEST_DATABASE_URL"]
-    # Temp tables shadow existing tables without requiring CREATE SCHEMA.
+    # A transaction-local schema isolates both tables and trigger functions.
     with psycopg.connect(dsn) as conn:
-        conn.execute("SET LOCAL search_path=pg_temp")
+        conn.execute("CREATE SCHEMA test_upgrade_v1")
+        conn.execute("SET LOCAL search_path=test_upgrade_v1")
         conn.execute(
-            "CREATE TEMP TABLE books (tenant_id text, book_id text, PRIMARY KEY(tenant_id,book_id))"
+            "CREATE TABLE books (tenant_id text, book_id text, PRIMARY KEY(tenant_id,book_id))"
         )
-        conn.execute("CREATE TEMP TABLE book_versions (version char(64) PRIMARY KEY)")
+        conn.execute("CREATE TABLE book_versions (version char(64) PRIMARY KEY)")
         conn.execute("INSERT INTO book_versions VALUES (%s)", (VERSION_A,))
-        conn.execute("CREATE TEMP TABLE booklint_migrations(version int PRIMARY KEY)")
+        conn.execute("CREATE TABLE booklint_migrations(version int PRIMARY KEY)")
         conn.execute("INSERT INTO booklint_migrations VALUES (1)")
         migrate_schema(conn)
         migrate_schema(conn)
@@ -155,7 +156,7 @@ def test_upgrade_v1_manifest(tmp_path):
             (None,)
         ]
         assert conn.execute("SELECT count(*) FROM booklint_migrations").fetchone() == (
-            4,
+            5,
         )
         conn.rollback()
     repo = PostgresBookRepository(dsn)

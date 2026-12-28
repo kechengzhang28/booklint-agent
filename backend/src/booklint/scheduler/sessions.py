@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 
 from ..storage import PostgresBookRepository
+from .inbox import Inbox, locked, pending
 
 LEASE_SECONDS = 45
 MAX_ATTEMPTS = 3
@@ -26,12 +27,15 @@ class Run:
     lease: UUID
     checkpoint: dict | None
     compression_model_id: str | None = None
+    autonomy: str = "standard"
+    reopen: bool = False
 
 
 class Sessions:
     def __init__(self, repo: PostgresBookRepository, tenant: str):
         self.repo = repo
         self.tenant = tenant
+        self.inbox = Inbox(self)
 
     def cursor(self):
         return self.repo._tenant_cursor(self.tenant)
@@ -53,17 +57,26 @@ class Sessions:
             ).fetchall()
 
     def history(self, key):
+        return self.snapshot(key)["runs"]
+
+    def snapshot(self, key):
         with self.cursor() as cur:
-            if not cur.execute(
-                "SELECT id FROM agent_sessions WHERE tenant_id=%s AND id=%s",
+            row = cur.execute(
+                "SELECT event_cursor FROM agent_sessions WHERE tenant_id=%s AND id=%s FOR SHARE",
                 (self.tenant, key),
-            ).fetchone():
+            ).fetchone()
+            if not row:
                 raise LookupError
-            return cur.execute(
-                """SELECT id,book_id,prompt,mode,model_id,compression_model_id,COALESCE(checkpoint->'context'->'plan', result->'plan', '[]'::jsonb) AS plan,status,result,error,created_at
-                FROM agent_runs WHERE tenant_id=%s AND session_id=%s ORDER BY ordinal""",
+            runs = cur.execute(
+                """SELECT id,started,autonomy,questions,instructions,
+                CASE WHEN status='completed' THEN jsonb_array_length(instructions)
+                ELSE COALESCE((checkpoint->'context'->>'seen')::int,0) END AS seen,
+                book_id,prompt,mode,model_id,compression_model_id,
+                COALESCE(checkpoint->'context'->'plan', result->'plan', '[]'::jsonb) AS plan,
+                status,result,error,created_at FROM agent_runs WHERE tenant_id=%s AND session_id=%s ORDER BY ordinal""",
                 (self.tenant, key),
             ).fetchall()
+            return {"cursor": row["event_cursor"], "runs": runs}
 
     def delete(self, key):
         with self.cursor() as cur:
@@ -73,7 +86,17 @@ class Sessions:
             ).rowcount:
                 raise LookupError
 
-    def submit(self, key, book_id, prompt, mode, model_id, compression_model_id=None):
+    def submit(
+        self,
+        key,
+        book_id,
+        prompt,
+        mode,
+        model_id,
+        compression_model_id=None,
+        autonomy="standard",
+        request_id=None,
+    ):
         run_id = uuid4()
         with self.cursor() as cur:
             # Serialize concurrent submissions before allocating their sequence numbers.
@@ -82,14 +105,28 @@ class Sessions:
                 (self.tenant, key),
             ).fetchone():
                 raise LookupError
+            if request_id:
+                existing = cur.execute(
+                    "SELECT id,book_id,prompt,mode,autonomy FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
+                    (self.tenant, key, request_id),
+                ).fetchone()
+                if existing:
+                    if (
+                        existing["book_id"],
+                        existing["prompt"],
+                        existing["mode"],
+                        existing["autonomy"],
+                    ) != (book_id, prompt, mode, autonomy):
+                        raise LookupError
+                    return existing["id"]
             if not cur.execute(
                 "SELECT 1 FROM books WHERE tenant_id=%s AND book_id=%s",
                 (self.tenant, book_id),
             ).fetchone():
                 raise LookupError
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""",
+                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.tenant,
                     run_id,
@@ -99,23 +136,40 @@ class Sessions:
                     mode,
                     model_id,
                     compression_model_id,
+                    autonomy,
+                    request_id,
                 ),
             )
         return run_id
 
     def control(self, key, action):
         allowed, target = {
-            "pause": (["queued", "running"], "paused"),
+            "pause": (["queued", "running", "waiting"], "paused"),
             "resume": (["paused"], "queued"),
-            "cancel": (["paused", "running", "queued"], "cancelled"),
+            "cancel": (["queued", "running", "waiting", "paused"], "cancelled"),
         }[action]
         with self.cursor() as cur:
-            if not cur.execute(
-                """UPDATE agent_runs SET status=%s, lease=NULL, expires=NULL,attempts=0,error=NULL
-                WHERE tenant_id=%s AND id=%s AND status=ANY(%s)""",
-                (target, self.tenant, key, allowed),
-            ).rowcount:
+            row = locked(cur, self.tenant, key)
+            if row["status"] not in allowed:
                 raise LookupError
+            unanswered = pending(row["questions"])
+            if (
+                action == "resume"
+                and unanswered
+                and (row["reopen"] or any(q["wait"] for q in unanswered))
+            ):
+                target = "waiting"
+            cur.execute(
+                """UPDATE agent_runs SET status=%s, lease=NULL, expires=NULL,attempts=0,error=NULL
+                WHERE tenant_id=%s AND id=%s""",
+                (target, self.tenant, key),
+            )
+            if action == "cancel" and row["started"]:
+                cur.execute(
+                    """UPDATE agent_runs SET status='paused',error='predecessor_cancelled'
+                WHERE tenant_id=%s AND session_id=%s AND ordinal>%s AND status='queued' AND NOT started""",
+                    (self.tenant, row["session_id"], row["ordinal"]),
+                )
         return target
 
     def claim(self):
@@ -131,12 +185,12 @@ class Sessions:
                 AND (status='queued' OR (status='running' AND expires<=now()))
                 AND NOT EXISTS (SELECT 1 FROM agent_runs earlier
                     WHERE earlier.tenant_id=r.tenant_id AND earlier.session_id=r.session_id
-                    AND earlier.ordinal<r.ordinal AND earlier.status IN ('queued','running','paused'))
+                    AND earlier.ordinal<r.ordinal AND earlier.status IN ('queued','running','paused','waiting'))
                 ORDER BY ordinal LIMIT 1 FOR UPDATE SKIP LOCKED)
-                UPDATE agent_runs SET status='running',lease=%s,attempts=attempts+1,
+                UPDATE agent_runs SET status='running',started=true,lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id""",
+                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None
@@ -160,7 +214,7 @@ class Sessions:
 
     def save(self, run, checkpoint):
         with self.cursor() as cur:
-            self._owned(cur, run, "checkpoint=%s", Jsonb(checkpoint))
+            self._owned(cur, run, "checkpoint=%s,reopen=false", Jsonb(checkpoint))
 
     def finish(self, cur, run, outcome):
         self._owned(
@@ -188,7 +242,7 @@ class Sessions:
     def previous(self, run):
         with self.cursor() as cur:
             return cur.execute(
-                """SELECT prompt,result->'decision'->>'summary' AS summary FROM agent_runs
+                """SELECT prompt,instructions,result->'decision'->>'summary' AS summary FROM agent_runs
                 WHERE tenant_id=%s AND session_id=%s AND book_id=%s AND status='completed'
                 ORDER BY ordinal""",
                 (self.tenant, run.session_id, run.book_id),

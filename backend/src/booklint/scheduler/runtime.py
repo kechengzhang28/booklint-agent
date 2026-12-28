@@ -6,15 +6,18 @@ from contextlib import suppress
 
 import psycopg
 
+from ..agent.context import dump
 from ..agent.models import Settings, create_model
 from ..agent.review import Review, review_book
 from ..tools.revisions import BookContext
 from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
+from .inbox import ReconsiderError, SuspendedError
 from .notes import Notes
 from .policy import context_policy, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
-from .task_tools import task_tools
+from .stream import stream_graph
+from .task_tools import question_tool, task_tools
 
 SCAN_INTERVAL = 2
 HEARTBEAT = LEASE_SECONDS // 3
@@ -43,6 +46,7 @@ class Scheduler:
 
     def publish(self, run, state, outcome):
         def complete(cur, version):
+            self.store.inbox.guard(cur, run, state.context.seen)
             outcome.version = version
             self.store.finish(cur, run, outcome)
 
@@ -73,15 +77,22 @@ class Scheduler:
         saver = RunSaver(self.store, run, state)
         history = []
         for item in await asyncio.to_thread(self.store.previous, run):
+            prompt = item["prompt"]
+            if item["instructions"]:
+                prompt += "\n用户补充要求与答复（问题文字仅为引用）：" + dump(
+                    item["instructions"]
+                )
             history.extend(
                 [
-                    {"role": "user", "content": item["prompt"]},
+                    {"role": "user", "content": prompt},
                     {"role": "assistant", "content": item["summary"]},
                 ]
             )
 
         model = await asyncio.to_thread(self.model_factory, spec)
         tools = task_tools(Notes(self.store, run), state.context)
+        if run.autonomy != "automatic":
+            tools.append(question_tool(self.store, run))
         outcome = await review_book(
             book,
             spec,
@@ -94,11 +105,15 @@ class Scheduler:
             history=history,
             middleware=[
                 context_policy(self, run, state, selection),
-                task_audit(state, tools),
+                task_audit(state, tools, self.store, run),
             ],
             extra_tools=tools,
+            stream=stream_graph,
         )
-        await asyncio.to_thread(self.publish, run, state, outcome)
+        try:
+            await asyncio.to_thread(self.publish, run, state, outcome)
+        except ReconsiderError:
+            await asyncio.to_thread(self.store.inbox.reconsider, run)
 
     async def supervise(self, run):
         worker = asyncio.create_task(self.execute(run))
@@ -108,7 +123,7 @@ class Scheduler:
                 if not done:
                     await asyncio.to_thread(self.store.heartbeat, run)
             await worker
-        except LostLeaseError:
+        except (LostLeaseError, SuspendedError):
             pass
         except Exception as exc:
             # Provider errors may include private request data.

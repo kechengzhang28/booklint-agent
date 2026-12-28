@@ -78,6 +78,27 @@
 - 每批 `1` 至 `100` 处；每处 `original` 和 `replacement` 最多各 `4096` 个码点，`original` 不能为空。
 - 同一批坐标均相对 `expected_version`，按位置逆序应用，提交前会重新读取全书并核对正文。
 
+## 运行中消息与事件流
+
+以下路径以 `/api/sessions` 为前缀。未配置调度器返回 503。任务始终绑定发送时的单本书、模型与权限。
+
+| 请求 | 行为 |
+| --- | --- |
+| POST / | 提交 `{"title":"目录检查"}` 创建会话，返回 id。也可直接请求无尾斜线的前缀 |
+| POST /{session}/runs | 提交 `{"book_id":"书籍 ID","prompt":"检查目录","mode":"report","autonomy":"standard"}`，返回 202 和任务 id。可选 request_id（UUID，用于请求去重）、model_id、compression_model_id |
+| GET /{session}/snapshot | 返回同一时点的 runs 和 cursor，含问题、答复、指令、已读序号、计划和结果 |
+| POST /runs/{run}/messages | 提交 `{"message_id":"客户端生成的 UUID","text":"保留繁体"}` 引导任务。回答问题时另传 question_id。重试复用相同消息编号 |
+| PATCH /queue/{run} | 提交 `{"text":"新的要求"}` 编辑尚未启动的排队任务 |
+| POST /queue/{run}/steer/{target} | 原子转为同会话同书同授权的目标任务引导，原队列项标为 cancelled |
+| POST /runs/{run}/{action} | pause 暂停、resume 恢复、cancel 取消或撤回排队项 |
+| GET /{session}/events?after={cursor} | 独立 SSE 连接，自动重连时优先使用 Last-Event-ID |
+
+`mode` 为 report（默认，只检查 EPUB）或 repair（允许保存）。`autonomy` 为 writing、standard（默认）或 automatic。已启动的任务收到新引导后在下次推理前读取，instructions 中 seq 不大于 seen 的消息已读。未处理的新指令会阻止旧决策提交。已结束任务拒绝新引导，状态冲突返回 409。
+
+问题按任务与工具调用去重。Agent 可在提问后继续独立工作。没有独立工作时进入 waiting，释放执行权，所有未答问题收到答复后重新入队。paused 状态不会被答复自动唤醒。取消已开始的任务会暂停已排队的后续任务，错误标记为 predecessor_cancelled。
+
+事件编号按会话递增。事件包括 status、message、read、questions、plan、tool_start、tool_result、text_delta、text 和 usage。每个事件包含 session_id、run_id、seq、kind 和 payload。text_delta 的 offset 按 Unicode 码点计数，仅用于显示草稿。以持久化结果为准。每个会话保留最近 512 条事件，心跳不入库。收到 reset 时关闭连接，重新读取快照并从新游标订阅，不重复提交任务。
+
 ## 常见错误状态码
 
 | 状态码 | 含义 |

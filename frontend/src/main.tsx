@@ -54,7 +54,7 @@ function App() {
 					</pre>
 				)}
 			</article>
-			<footer>开发预览版　/　只读预览 · 尚未启用自动校对</footer>
+			<footer>开发预览版　/　只读预览 · Agent 对话请前往开发者工作台</footer>
 		</main>
 	);
 }

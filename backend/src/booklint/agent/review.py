@@ -142,6 +142,7 @@ async def review_book(
     history=(),
     middleware=(),
     extra_tools=(),
+    stream=None,
 ) -> Outcome:
     state = state or Review(book, book.load().version, mode)
     prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止采用预览。"
@@ -157,11 +158,14 @@ async def review_book(
     if saver:
         config["configurable"] = {"thread_id": str(saver.run.id)}
         if saver.latest:
-            inputs = None
+            inputs = {"messages": []} if saver.run.reopen else None
     async with asyncio.timeout(RUN_TIMEOUT):
-        result = await graph.ainvoke(
-            inputs, config=config, durability="sync" if saver else None
-        )
+        if stream:
+            result = await stream(graph, inputs, config, saver)
+        else:
+            result = await graph.ainvoke(
+                inputs, config=config, durability="sync" if saver else None
+            )
     messages = result["messages"]
     if not state.checked or not isinstance(messages[-1], AIMessage):
         raise ReviewError("未完成 EPUBCheck 或缺少最终答复")

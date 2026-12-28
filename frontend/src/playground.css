@@ -128,3 +128,37 @@
 	color: #14513b;
 	background: #e6f6ef;
 }
+
+.agent-pane,
+.agent-question,
+.agent-compose {
+	display: grid;
+	gap: 12px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.agent-pane {
+	margin-top: 20px;
+}
+.agent-question {
+	padding: 12px;
+	background: #f3f7f4;
+	border-radius: 10px;
+	margin-bottom: 12px;
+}
+.agent-turn {
+	padding-bottom: 16px;
+	border-bottom: 1px solid #dee6e0;
+}
+.agent-turn p {
+	white-space: pre-wrap;
+}
+.agent-compose {
+	position: sticky;
+	bottom: 0;
+	background: white;
+	padding: 12px 0;
+}
+.ant-drawer .agent-pane small {
+	color: #53675b;
+}

@@ -57,6 +57,8 @@ def test_queue(job):
     with pytest.raises(LostLeaseError):
         store.heartbeat(run)
     store.control(first, "cancel")
+    assert store.claim() is None
+    store.control(second, "resume")
     assert store.claim().id == second
     other = Sessions(store.repo, uuid4().hex)
     with pytest.raises(LookupError):

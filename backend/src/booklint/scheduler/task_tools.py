@@ -104,3 +104,18 @@ def task_tools(notes: Notes, context: Context):
         return page(messages[ref], ref, offset, PAGE)
 
     return [update_plan, read_notes, edit_notes, write_notes, load_skill, read_evidence]
+
+
+def question_tool(store, run):
+    @tool
+    def ask_user(
+        question: Annotated[str, Field(min_length=1, max_length=2000)],
+        runtime: ToolRuntime,
+        options: Annotated[list[str], Field(max_length=6)] | None = None,
+        wait: bool = True,
+    ):
+        """向用户提问。选项仅供参考，允许自由回答。还有独立工作时填 wait=false，否则等待答复。"""
+        key = store.inbox.ask(run, operation(runtime), question, options or [], wait)
+        return {"ok": True, "question_id": key, "pending": True}
+
+    return ask_user

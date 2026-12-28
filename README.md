@@ -47,7 +47,7 @@ uv run --project backend --locked --env-file .env python backend/tests/live_revi
 
 ## Phase 3.3 持久化会话与后台任务
 
-按 Phase 3.1 配置模型后，执行 `docker compose up -d --build --wait`。Compose 将 config 只读挂载到应用容器，使用自定义密钥变量名时需在 app.environment 显式传入。源码启动需要 BOOKLINT_ROOT 和模型配置文件，缺少任一项时会话接口返回 503。当前仅支持单进程、默认租户，未接入登录或对话 UI，请仅在可信本机使用。使用远程模型时，提示词、相关历史和书籍工具结果会发送给模型服务，可能产生费用。
+按 Phase 3.1 配置模型后，执行 `docker compose up -d --build --wait`。Compose 将 config 只读挂载到应用容器，使用自定义密钥变量名时需在 app.environment 显式传入。源码启动需要 BOOKLINT_ROOT 和模型配置文件，缺少任一项时会话接口返回 503。当前仅支持单进程、默认租户，未接入登录，请仅在可信本机使用。使用远程模型时，提示词、相关历史和书籍工具结果会发送给模型服务，可能产生费用。
 
 在工作台将书籍入库后，可以按以下顺序调用 HTTP 接口。两次 POST 各自返回的 id 分别用于 session_id 和 run_id。
 
@@ -56,7 +56,7 @@ uv run --project backend --locked --env-file .env python backend/tests/live_revi
 | POST /api/sessions | `{"title":"灯塔来信校对"}` |
 | POST /api/sessions/{session_id}/runs | `{"book_id":"替换为入库 ID","prompt":"检查目录链接","mode":"report"}`，可选 model_id，返回 202 表示已入队 |
 | GET /api/sessions | 列出会话 |
-| GET /api/sessions/{session_id} | 轮询任务状态、结果和错误 |
+| GET /api/sessions/{session_id} | 查询任务状态、结果和错误 |
 | POST /api/sessions/runs/{run_id}/{action} | action 可取 pause、resume、cancel |
 | DELETE /api/sessions/{session_id} | 删除会话及任务记录，保留已保存的书籍版本 |
 
@@ -74,6 +74,16 @@ PostgreSQL 保存会话、任务和最近一个完整 LangGraph 步骤的检查�
 - `load_skill` 仅可按名称加载 navigation（目录跳转）和 proofreading（中文校对）。模型只在需要时读取正文，正文离开上下文后可重读。技能无法执行脚本、注册工具或访问其他书籍。
 
 预算采用估算值。摘要失败或无法容纳必要内容时任务暂停，错误分别为 `SummaryError` 或 `ContextBudgetError`。排查模型服务或窗口配置后可恢复任务。完整对话记录不会被摘要覆盖。
+
+## Phase 3.5 运行中交互
+
+打开 `/dev`，选择 EPUB 并保存到本地书库，点击「Agent 对话」新建会话。提交前选择写作、标准或自动模式。默认标准模式仅针对全书重大取舍提问，写作模式也会就歧义和大范围修改提问，自动模式不注册提问工具。三种模式都需要勾选「允许保存修复」才能修改 EPUB。
+
+- 运行中按 Enter 默认引导当前任务，Alt + Enter 排队，Shift + Enter 换行。切换发送方式后，Enter 使用所选方式。排队项可编辑、撤回或在同书、同授权下提前发送。
+- 提问可选建议或自由输入。等待答复没有超时，关闭抽屉不停止任务。主动暂停期间答复只记录，点击继续后生效。取消已开始的任务会暂停后续队列。
+- 工作台通过独立 SSE 连接接收活动和摘要，重连无需重发消息。刷新后可从会话列表重新打开。文本增量是草稿，请以任务完成后的版本号和结果为准。
+
+详见[运行中消息与事件流](docs/reference/http-api.md#运行中消息与事件流)。
 
 ## 文档索引
 
