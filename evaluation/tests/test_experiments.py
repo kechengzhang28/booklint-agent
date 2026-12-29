@@ -83,7 +83,7 @@ def test_budget(tmp_path):
             "usage": [{"input_tokens": "5", "output_tokens": 3}],
             "simulation": [{"usage": {"input_tokens": 2, "output_tokens": 1}}],
         }
-    ) == {"tokens": 11}
+    ) == {"tokens": 11, "known_tokens": 11}
     assert runner.budget_hit([], {"max_duration": 10}, 10) == "max_duration"
     seen = []
     dispatch(range(6), 1, seen.append, lambda: len(seen) >= 2)
@@ -179,3 +179,45 @@ def test_generated_copy_is_immutable(tmp_path, monkeypatch):
     )
     with pytest.raises(FileExistsError):
         generate.generate(cfg)
+
+
+@pytest.mark.parametrize("level", ["minimal", "standard", "full"])
+def test_partial_capture(tmp_path, level):
+    from types import SimpleNamespace
+
+    import httpx
+    from booklint_eval.capture import capture_usage
+
+    def respond(request):
+        assert request.url.params["session_id"] == "session"
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "usage": {
+                        "input_tokens": None,
+                        "output_tokens": None,
+                        "known_input_tokens": 12,
+                        "known_output_tokens": 5,
+                    },
+                    "model_calls": [{"role": "main"}],
+                }
+            ],
+        )
+
+    state = {"status": "timeout"}
+    with httpx.Client(
+        transport=httpx.MockTransport(respond), base_url="http://test"
+    ) as client:
+        driver = SimpleNamespace(
+            client=client, session="session", cfg={"capture": {"level": level}}
+        )
+        capture_usage(driver, tmp_path, state)
+        capture_usage(driver, tmp_path, state)
+    totals = runner.totals(state)
+    assert totals == {"tokens": None, "known_tokens": 17}
+    assert runner.budget_hit([totals], {"max_tokens": 100}, 0) == "max_tokens"
+    path = tmp_path / "model_calls.jsonl"
+    assert path.exists() == (level != "minimal")
+    if path.exists():
+        assert json.loads(path.read_text()) == {"role": "main"}

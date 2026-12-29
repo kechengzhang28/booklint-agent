@@ -372,4 +372,7 @@ def test_compressed_checkpoint_resume(job, monkeypatch):
     row = store.history(session)[-1]
     assert row["result"]["plan"] == plan
     assert count == calls.count("compact") == len(row["result"]["compression_calls"])
+    usage = row["result"]["report"]["usage"]
+    assert usage["roles"]["compression"]["calls"] == count
+    assert usage["calls"] == len(calls)
     assert store.history(session)[0]["prompt"] == "校对" * 6000

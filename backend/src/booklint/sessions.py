@@ -100,18 +100,31 @@ def update_session(key: UUID, body: UpdateSession, runtime: Runtime):
 
 
 @router.get("/usage")
-def usage(runtime: Runtime):
+def usage(runtime: Runtime, session_id: UUID | None = None):
+    from .scheduler.usage import aggregate, read_calls
+
     with runtime.store.cursor() as cur:
-        return cur.execute(
-            """SELECT r.id,r.created_at,r.session_id,s.title,r.model_id,
+        rows = cur.execute(
+            """SELECT r.id,r.status,r.created_at,r.session_id,s.title,r.model_id,
           r.result->'report'->'usage' AS usage,
           jsonb_array_length(coalesce(r.result->'events','[]'::jsonb)) AS tools,
           r.result->'report'->'elapsed_seconds' AS seconds
           FROM agent_runs r JOIN agent_sessions s ON r.tenant_id=s.tenant_id AND r.session_id=s.id
-          WHERE r.tenant_id=%s AND r.status='completed' AND r.created_at>=now()-interval '32 days'
+          WHERE r.tenant_id=%s AND ((%s::uuid IS NULL AND r.created_at>=now()-interval '32 days'
+          AND r.status IN ('completed','cancelled','paused','running')) OR r.session_id=%s)
           ORDER BY r.created_at DESC""",
-            (runtime.store.tenant,),
+            (runtime.store.tenant, session_id, session_id),
         ).fetchall()
+        # Published reports already contain the frozen summary.
+        ids = [r["id"] for r in rows if session_id or not r["usage"]]
+        groups = read_calls(cur, runtime.store.tenant, ids)
+        for row in rows:
+            calls = groups.get(row["id"])
+            if calls:
+                row["usage"] = aggregate(calls)
+            if session_id:
+                row["model_calls"] = calls or []
+        return [r for r in rows if r["usage"] or session_id]
 
 
 class Limits(BaseModel):

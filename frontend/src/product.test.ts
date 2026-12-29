@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaults, modelOptions } from "./preferences";
-import { format, stats } from "./Usage";
+import { breakdown, format, stats } from "./Usage";
 
 describe("product controls", () => {
 	it("defers unset roles to the configured model pool", () => {
@@ -39,8 +39,34 @@ describe("product controls", () => {
 				output_tokens: "50000000",
 			},
 		};
+		const main = { ...row.usage, cache_read: 120, reasoning: 32 };
+		const grouped = breakdown([
+			{ ...row, usage: { ...main, roles: { main } } },
+			row,
+		]);
+		expect([...grouped.keys()]).toEqual(["主 Agent", "未分类"]);
+		expect(stats(grouped.get("主 Agent") ?? [])).toMatchObject({
+			cacheRead: 120,
+			reasoning: 32,
+			total: 1000000000,
+		});
 		expect(format(stats([row]).total)).toBe("1B");
 		expect(format(stats([row]).input)).toBe("950M");
-		expect(stats([row, { ...row, usage: undefined }]).total).toBeNull();
+		const partial = {
+			...row,
+			usage: {
+				calls: 2,
+				input_tokens: null,
+				output_tokens: null,
+				known_input_tokens: 12,
+				known_output_tokens: 5,
+				missing_calls: 1,
+			},
+		};
+		expect(stats([row, partial])).toMatchObject({
+			total: 1000000017,
+			missing: 1,
+		});
+		expect(stats([{ ...row, usage: undefined }]).total).toBeNull();
 	});
 });

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Checkbox, Select, Space, Tag } from "antd";
 import { useState } from "react";
 import { Download, HistoryButton } from "./History";
+import type { Counts } from "./Usage";
 
 export type Book = {
 	current_version: string;
@@ -40,7 +41,7 @@ type Entry = {
 export type Report = {
 	books: Entry[];
 	elapsed_seconds?: number;
-	usage: Record<string, number | string | null>;
+	usage: Counts;
 };
 
 export async function catalog() {
@@ -285,10 +286,14 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 				</div>
 			))}
 			<small>
-				模型调用 {report.usage.calls} 次 · 输入{" "}
-				{report.usage.input_tokens ?? "未知"} · 输出{" "}
-				{report.usage.output_tokens ?? "未知"} Token · 含等待{" "}
-				{report.elapsed_seconds ?? "未知"} 秒
+				模型调用 {report.usage.calls} 次 ·{" "}
+				{report.usage.missing_calls ? "已知用量（部分缺失） · " : ""}输入{" "}
+				{report.usage.input_tokens ?? report.usage.known_input_tokens ?? "未知"}{" "}
+				· 输出{" "}
+				{report.usage.output_tokens ??
+					report.usage.known_output_tokens ??
+					"未知"}{" "}
+				Token · 含等待 {report.elapsed_seconds ?? "未知"} 秒
 			</small>
 			<Space wrap>
 				<a href={`${base}/report.md`}>下载 Markdown 报告</a>

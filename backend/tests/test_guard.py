@@ -120,7 +120,9 @@ def test_child_loop(job, monkeypatch):
     child = next(iter(row["subtasks"].values()))[0]
     assert child["status"] == "failed" and child["error"] == "NoProgressError", child
     assert "chapter one" in child["summary"]
-    assert row["result"]["report"]["usage"]["calls"] == 8
+    usage = row["result"]["report"]["usage"]
+    assert usage["calls"] == 8
+    assert usage["roles"]["subagent"]["calls"] == 5
 
 
 def test_long_book(job, monkeypatch):

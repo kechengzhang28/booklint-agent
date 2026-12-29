@@ -10,6 +10,9 @@ MIN_CHARS = 24
 
 
 async def stream_graph(graph, inputs, config, saver):
+    from .usage import ModelCalls
+
+    config["callbacks"].append(ModelCalls(saver.state.team))
     result = None
     text = ""
     previous = ""

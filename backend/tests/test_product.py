@@ -76,7 +76,11 @@ def test_thread_settings(job):
         run = store.claim()
         assert run.preferences == "use punctuation"
         asyncio.run(scheduler.execute(run))
-        assert http.get("/api/sessions/usage").json()[0]["usage"]["calls"] == 3
+        usage = http.get("/api/sessions/usage").json()[0]["usage"]
+        assert usage["calls"] == usage["roles"]["main"]["calls"] == 3
+        detail = http.get(f"/api/sessions/usage?session_id={key}").json()[0]
+        assert detail["usage"] == usage
+        assert any("check" in c["requested_tools"] for c in detail["model_calls"])
 
 
 def test_declared_cover(job):
@@ -89,3 +93,79 @@ def test_declared_cover(job):
         cover = http.get("/api/books/" + book.book_id + "/cover")
         assert cover.headers["content-type"] == "image/png"
         assert cover.content.startswith(b"\x89PNG")
+
+
+def test_interrupted_usage(job):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from booklint.scheduler.sessions import Sessions
+    from booklint.scheduler.usage import ModelCalls
+
+    scheduler, book = job
+    store = scheduler.store
+    session = store.create("interrupted")
+    task = store.submit(session, book.book_id, "check", "report", "script")
+    team = SimpleNamespace(
+        scheduler=scheduler,
+        run=store.claim(),
+        selection=scheduler.settings.resolve(main="script"),
+    )
+    parent = ModelCalls(team)
+    child = ModelCalls(team, "child-1")
+    first, second, third, fourth = [uuid4() for _ in range(4)]
+    for handler, call, tags in [
+        (parent, first, []),
+        (child, second, []),
+        (child, third, ["compression"]),
+        (parent, fourth, []),
+    ]:
+        handler.on_chat_model_start({}, [], run_id=call, tags=tags)
+    answer = AIMessage(
+        content="private",
+        usage_metadata={
+            "input_tokens": 12,
+            "output_tokens": 5,
+            "total_tokens": 17,
+            "input_token_details": {"cache_read": 3, "cache_creation": 0},
+            "output_token_details": {"reasoning": 2},
+        },
+    )
+    response = LLMResult(generations=[[ChatGeneration(message=answer)]])
+    parent.on_llm_end(response, run_id=first)
+    parent.on_llm_end(response, run_id=first)
+    child.on_llm_error(RuntimeError(), run_id=second)
+    child.on_llm_error(asyncio.CancelledError(), run_id=third)
+    store.control(task, "cancel")
+    with client(scheduler) as http:
+        url = f"/api/sessions/usage?session_id={session}"
+        row = http.get(url).json()[0]
+        assert row["status"] == "cancelled"
+        assert "private" not in str(row)
+        calls = row["model_calls"]
+        assert {c["status"] for c in calls} == {
+            "completed",
+            "started",
+            "error",
+            "cancelled",
+        }
+        assert "model_calls" not in http.get("/api/sessions/usage").json()[0]
+        usage = row["usage"]
+        assert usage["calls"] == 4 and usage["missing_calls"] == 3
+        assert usage["input_tokens"] is None and usage["known_input_tokens"] == 12
+        assert usage["known_output_tokens"] == 5
+        assert set(usage["roles"]) == {"main", "subagent", "compression"}
+        assert calls[0]["cache_read"] == 3 and calls[0]["reasoning"] == 2
+        with Sessions(store.repo, uuid4().hex).cursor() as cur:
+            assert not cur.execute(
+                "SELECT 1 FROM agent_model_calls WHERE run_id=%s", (task,)
+            ).fetchone()
+        store.delete(session)
+        assert http.get(url).json() == []
+        with store.cursor() as cur:
+            assert not cur.execute(
+                "SELECT 1 FROM agent_model_calls WHERE run_id=%s", (task,)
+            ).fetchone()

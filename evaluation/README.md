@@ -78,3 +78,9 @@ ID 为 run 打印的实验编号。可在另一终端停止派发并取消在途
 ## 本地数据
 
 experiments/ID 下的 manifest.json 记录配置、输入哈希和代码版本，results.jsonl 每次执行一行，runs/runN 保存逐书差异、校验结果和交付物。minimal 仅保留指标和交付证据，standard 增加交互、工具和事件记录，full 额外写出模型输入输出及图执行状态。所有等级均可能包含原文。不要公开整个实验目录。
+
+### 中断任务的 Token 统计
+
+每个运行通过会话用量接口读取各轮统计，独立于最终报告。results.jsonl 的 tokens 表示完整总量，known_tokens 表示已知输入和输出之和，均包含模拟用户。没有已知数据时保留 null。若启用 Token 上限，完整总量未知会暂停后续派发。用量接口失败时回退到已有报告并标记 missing_usage。
+
+standard 和 full 另存 model_calls.jsonl，每行一次 Agent 模型调用。按 call_id 可关联已采集的回调事件。requested_tools 只表示模型请求的工具，不代表执行成功。判断工具执行结果需查看业务事件。恢复采集时覆盖本次运行的快照，避免重复累计。

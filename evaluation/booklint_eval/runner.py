@@ -10,7 +10,7 @@ import typer
 from filelock import FileLock
 
 from .books import OUT, ROOT, digest, key, read, save
-from .capture import collect
+from .capture import capture_usage, collect
 from .config import Budget, plan, source
 from .drivers import Driver
 from .environment import clean_env, connect, docker, prepare, start
@@ -27,7 +27,7 @@ def project(name):
 
 
 def totals(row):
-    calls = list(row.get("usage", []))
+    calls = list(row.get("usage") or [{}])
     for item in row.get("simulation", []):
         u = item["usage"] or {}
         calls.append(u)
@@ -37,8 +37,15 @@ def totals(row):
             return None
         return sum(int(c[field]) for c in calls)
 
+    known = [
+        int(value)
+        for c in calls
+        for key in ("input_tokens", "output_tokens")
+        if (value := c.get("known_" + key, c.get(key))) is not None
+    ]
     a, b = total("input_tokens"), total("output_tokens")
     return {
+        "known_tokens": sum(known) if known else None,
         "tokens": int(a + b) if None not in (a, b) else None,
     }
 
@@ -212,6 +219,9 @@ def worker(folder, data, i):
             try:
                 with Driver(connect(name), data) as fallback:
                     row["stop_code"] = fallback.cancel(row["run"]).status_code
+                    if row.get("session"):
+                        fallback.session = row["session"]
+                        capture_usage(fallback, dest, row)
             except (RuntimeError, OSError, subprocess.SubprocessError, httpx.HTTPError):
                 row["stop_code"] = None
         row.update(

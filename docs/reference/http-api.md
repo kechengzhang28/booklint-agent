@@ -141,7 +141,7 @@
 | GET /runs/{run}/report.md | 下载已生成的逐书报告。结构化数据位于任务 result.report |
 | POST /runs/{run}/bundle | 提交报告内非空书籍 ID 列表，返回 ZIP。重新校验访问权，按记录版本导出可交付 EPUB。report.md 保留完整报告，manifest.json 列出文件和跳过项 |
 
-报告 elapsed_seconds 包含排队和等待。usage 汇总主模型、压缩和子任务，仅记录调用次数与输入、输出 Token，缺失用量为空。coverage.snapshot 是检查证据所属版本，可能早于发布版本。报告无章节声明时不能推断全书完成。
+报告 elapsed_seconds 包含排队和等待。usage 汇总主模型、压缩和子任务，按 roles 区分调用用途，缺失用量为空。coverage.snapshot 是检查证据所属版本，可能早于发布版本。报告无章节声明时不能推断全书完成。
 
 
 ## 无进展暂停
@@ -166,6 +166,12 @@
 | `POST /api/books/delete` | 同上，事务内删除书籍、版本、便签并移除默认引用。存在占用书籍的活动任务时整批返回 409。历史对话和已记录证据保留，底层文件需另行回收 |
 | `GET /api/sessions?query=…` | 搜索对话，优先列出置顶项，查询取前 256 个字符 |
 | `PATCH /api/sessions/{key}` | 可分别更新 `title` 和 `pinned` |
-| `GET /api/sessions/usage` | 返回最近 32 天创建且已完成的任务，限当前租户保留的会话。页面按本地日期展示今天、近 7 天或近 30 天 |
+| `GET /api/sessions/usage` | 默认返回最近 32 天内创建、有用量记录的任务，包括中断任务。传 session_id 时仅返回当前租户指定会话的全部任务及 model_calls。页面按本地日期展示今天、近 7 天或近 30 天 |
 
 批量导出和删除接受 1 至 500 个书籍 ID。创建任务时可传入 `preferences`（最多 4000 字符），作为本轮用户偏好保存。按主模型分组时，任务总量包含子任务和压缩调用，不能据此推断各供应商的实际账单。
+
+## 模型调用用量
+
+`GET /api/sessions/usage?session_id=<UUID>` 返回各任务的 usage 和 model_calls。迁移 9 起，调用记录包含任务与调用 ID、子任务标识、模型池 ID、角色、起止时间、状态和模型请求的工具名。started 表示尚未收到结束事件，进程中断后也可能保留此状态。completed、cancelled 和 error 描述单次调用，任务状态独立记录。删除对话会删除明细。
+
+usage.calls 按 LangChain 模型调用计数。roles 按 main、subagent、compression 分组。missing_calls 统计缺少输入或输出的调用数。input_tokens 和 output_tokens 分别要求该项完整，known_input_tokens 和 known_output_tokens 仅累计各自已知值。cache_read、cache_creation、reasoning 缺失时为空，不能重复加到总量。旧报告没有逐次明细。

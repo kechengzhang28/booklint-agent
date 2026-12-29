@@ -246,6 +246,8 @@ def publish_one(scheduler, run, state, outcome, draft, row, ticket, complete):
 
 
 def publish(scheduler, run, state, outcome):
+    from .usage import aggregate, read_calls
+
     team = state.team
     data = team.ledger.read()
     rows = dict(team.deliveries)
@@ -259,10 +261,11 @@ def publish(scheduler, run, state, outcome):
             "SELECT EXTRACT(EPOCH FROM clock_timestamp()-created_at) AS seconds FROM agent_runs WHERE tenant_id=%s AND id=%s",
             (scheduler.store.tenant, run.id),
         ).fetchone()
+        calls = read_calls(cur, scheduler.store.tenant, [run.id]).get(run.id)
         outcome.report = dict(
             elapsed_seconds=round(float(elapsed["seconds"]), 2),
             books=[rows[key] for key in keys],
-            usage=usage_report(outcome, data),
+            usage=aggregate(calls) if calls else usage_report(outcome, data),
             summary=outcome.decision.summary,
         )
         if len(keys) == 1 and rows[keys[0]]["status"] == "published":
@@ -339,6 +342,10 @@ def markdown(report):
         f"总耗时（含排队和等待） {report.get('elapsed_seconds', '未知')} 秒",
         f"调用 {usage['calls']} 次 · 输入 {usage['input_tokens'] if usage['input_tokens'] is not None else '未知'} · 输出 {usage['output_tokens'] if usage['output_tokens'] is not None else '未知'} Token",
     ]
+    if usage.get("missing_calls"):
+        lines.append(
+            f"用量不完整，{usage['missing_calls']} 次调用缺少数据。已知输入 {usage.get('known_input_tokens') if usage.get('known_input_tokens') is not None else '未知'}，已知输出 {usage.get('known_output_tokens') if usage.get('known_output_tokens') is not None else '未知'} Token。"
+        )
     for row in report["books"]:
         lines.extend(
             [
