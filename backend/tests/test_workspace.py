@@ -105,7 +105,7 @@ class _MemoryRepository:
         return version_record
 
 
-def test_workspace_import_dedupe_and_commit_patch(tmp_path):
+def test_workspace_import_dedupe_and_commit_batch(tmp_path):
     store = FileStore(tmp_path)
     repo = _MemoryRepository()
     workspace = BookWorkspace(store, repo)
@@ -119,9 +119,9 @@ def test_workspace_import_dedupe_and_commit_patch(tmp_path):
     assert loaded.version == first.original_version
 
     patch = Patch(first.current_version, 1, 1, 2, "起", "落")
-    committed = workspace.commit_patch(
-        "tenant-a", first.book_id, first.current_version, patch
-    )
+    committed = workspace.commit_batch(
+        "tenant-a", first.book_id, first.current_version, [patch]
+    )[0]
     assert committed.previous_version == first.original_version
     assert committed.version_record.version != first.original_version
 
@@ -155,32 +155,32 @@ def test_workspace_rejects_stale_and_cross_tenant_access(tmp_path):
     with pytest.raises(BookNotFoundError):
         workspace.list_versions("tenant-b", book.book_id)
     with pytest.raises(BookNotFoundError):
-        workspace.commit_patch(
+        workspace.commit_batch(
             "tenant-b",
             book.book_id,
             book.current_version,
-            Patch(book.current_version, 1, 1, 2, "起", "落"),
+            [Patch(book.current_version, 1, 1, 2, "起", "落")],
         )
 
-    committed = workspace.commit_patch(
+    committed = workspace.commit_batch(
         "tenant-a",
         book.book_id,
         book.current_version,
-        Patch(book.current_version, 1, 1, 2, "起", "落"),
-    )
+        [Patch(book.current_version, 1, 1, 2, "起", "落")],
+    )[0]
     with pytest.raises(VersionConflictError):
-        workspace.commit_patch(
+        workspace.commit_batch(
             "tenant-a",
             book.book_id,
             book.original_version,
-            Patch(book.original_version, 1, 1, 2, "起", "云"),
+            [Patch(book.original_version, 1, 1, 2, "起", "云")],
         )
     with pytest.raises(VersionConflictError):
-        workspace.commit_patch(
+        workspace.commit_batch(
             "tenant-a",
             book.book_id,
             committed.version_record.version,
-            Patch(book.original_version, 1, 1, 2, "起", "云"),
+            [Patch(book.original_version, 1, 1, 2, "起", "云")],
         )
 
 
@@ -211,9 +211,11 @@ def test_library_http(tmp_path):
         url = "/api/books/" + created["book_id"]
         base = created["current_version"]
         edits = [
-            dict(chapter=1, paragraph=2, start=0, original="风", replacement="白云"),
-            dict(chapter=1, paragraph=2, start=2, original="起", replacement="落"),
-            dict(chapter=2, paragraph=1, start=0, original="尾", replacement="回"),
+            dict(
+                spine_index=1, paragraph=2, start=0, original="风", replacement="白云"
+            ),
+            dict(spine_index=1, paragraph=2, start=2, original="起", replacement="落"),
+            dict(spine_index=2, paragraph=1, start=0, original="尾", replacement="回"),
         ]
         batch = dict(expected_version=base, changes=edits)
         ctx = BookContext(
@@ -276,7 +278,13 @@ def test_version_tools(tmp_path):
         batch = dict(
             expected_version=base,
             changes=[
-                dict(chapter=1, paragraph=2, start=0, original="风", replacement="白云")
+                dict(
+                    spine_index=1,
+                    paragraph=2,
+                    start=0,
+                    original="风",
+                    replacement="白云",
+                )
             ],
         )
         with pytest.raises(ValidationError):
@@ -326,8 +334,8 @@ def test_long_diff_and_raw_upload(tmp_path):
     space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
     saved = space.import_book("tenant-a", data)
     version = saved.current_version
-    space.commit_patch(
-        "tenant-a", saved.book_id, version, Patch(version, 1, 2, 1, "声", "云" * 300)
+    space.commit_batch(
+        "tenant-a", saved.book_id, version, [Patch(version, 1, 2, 1, "声", "云" * 300)]
     )
     result = run_tool(
         BookContext(space, "tenant-a", saved.book_id), "diff", DiffArgs()
@@ -461,8 +469,8 @@ def test_legacy_snapshot_upgrades_on_commit(tmp_path):
     space = BookWorkspace(store, repo)
     assert space.load_book("a", "book").data == data
     assert not (tmp_path / "tenants" / "a" / "cas").exists()
-    space.commit_patch(
-        "a", "book", book.original_version, Patch(legacy.version, 1, 1, 2, "起", "落")
+    space.commit_batch(
+        "a", "book", book.original_version, [Patch(legacy.version, 1, 1, 2, "起", "落")]
     )
     assert space.load_book("a", "book").stored.manifest
     assert space.load_book("a", "book", legacy.version).data == data

@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..epub.deletion import DeletePatch
 from ..epub.relocate import MAX_PREVIEW, MovePatch
@@ -13,10 +13,9 @@ from ..patch import (
     CreatePatch,
     Patch,
     SourcePatch,
-    apply_batch,
 )
 from ..storage import VersionConflictError
-from ..workspace import BookWorkspace
+from ..workspace import BookWorkspace, Candidate
 
 
 @dataclass(frozen=True)
@@ -34,11 +33,7 @@ Version = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 class Replacement(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    original: str = Field(
-        min_length=1,
-        max_length=4096,
-        validation_alias=AliasChoices("original", "match"),
-    )
+    original: str = Field(min_length=1, max_length=4096)
     replacement: str = Field(max_length=4096)
 
 
@@ -49,9 +44,7 @@ class SourceEdit(Replacement):
 
 
 class Edit(Replacement):
-    spine_index: int = Field(
-        ge=1, validation_alias=AliasChoices("spine_index", "chapter")
-    )
+    spine_index: int = Field(ge=1)
     paragraph: int = Field(ge=1)
     start: int = Field(ge=0)
 
@@ -101,13 +94,7 @@ class Batch(BaseModel):
                     SourcePatch(version=self.expected_version, **edit.model_dump())
                 )
             else:
-                result.append(
-                    Patch(
-                        version=self.expected_version,
-                        chapter=edit.spine_index,
-                        **edit.model_dump(exclude={"spine_index"}),
-                    )
-                )
+                result.append(Patch(version=self.expected_version, **edit.model_dump()))
         return result
 
 
@@ -118,9 +105,7 @@ def _describe(patch):
         return dict(op="move", **asdict(patch))
     if isinstance(patch, CreatePatch):
         return dict(op="create", **asdict(patch))
-    if isinstance(patch, SourcePatch):
-        return asdict(patch)
-    return dict(asdict(patch), spine_index=patch.chapter)
+    return asdict(patch)
 
 
 def _preview(result):
@@ -137,17 +122,23 @@ def _preview(result):
 
 def edit(book: BookContext, args: Batch):
     """预览基于同一版本的正文、删除未被引用的文件（op=delete、path）、移动并更新引用（op=move、path、destination）、文件新增（op=create、path、content）或源码修改（源码使用 path、line、column、original、replacement）。确认写入由调用方单独授权。"""
-    return preview_batch(book.load(), args)
+    return preview_batch(book.load(), args).result
 
 
-def preview_batch(current, args: Batch):
+@dataclass(frozen=True)
+class ResolvedPreview:
+    batch: Batch
+    candidate: Candidate
+
+    @property
+    def result(self):
+        return dict(base=self.candidate.version, **_preview(self.candidate.revision))
+
+
+def preview_batch(current, args: Batch) -> ResolvedPreview:
     if current.version != args.expected_version:
         raise VersionConflictError("书籍版本已变化")
-    result = apply_batch(current.data, args.patches())
-    return dict(
-        base=current.version,
-        **_preview(result),
-    )
+    return ResolvedPreview(args, Candidate.prepare(current, args.patches()))
 
 
 def commit_edits(book: BookContext, args: Batch):

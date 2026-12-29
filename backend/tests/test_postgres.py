@@ -168,7 +168,7 @@ def test_upgrade_v1_manifest(tmp_path):
     repo.register_original(tenant, "legacy", "legacy", old)
     workspace = BookWorkspace(store, repo)
     patch = Patch(old.version, 1, 1, 2, "起", "落")
-    saved = workspace.commit_patch(tenant, "legacy", old.version, patch)
+    saved = workspace.commit_batch(tenant, "legacy", old.version, [patch])[0]
     loaded = workspace.load_book(tenant, "legacy")
     assert loaded.stored.manifest and loaded.version == saved.version_record.version
     with pytest.raises(BookNotFoundError):

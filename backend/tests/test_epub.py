@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from booklint.app import app
 from booklint.epub import MIME, inspect_book
-from booklint.patch import Patch, apply_patch
+from booklint.patch import Patch, apply_batch
 from booklint.tools import TOOLS, ToolError, run_tool
 
 
@@ -54,7 +54,7 @@ def test_invalid():
 def test_patch():
     data = sample()
     version = inspect_book(data)["version"]
-    out = apply_patch(data, Patch(version, 1, 1, 2, "起", "落"))
+    out = apply_batch(data, [Patch(version, 1, 1, 2, "起", "落")]).data
     assert inspect_book(out)["chapters"][0]["paragraphs"] == ["风声落", "风声起"]
     with ZipFile(BytesIO(data)) as src, ZipFile(BytesIO(out)) as dst:
         assert dst.testzip() is None
@@ -69,9 +69,9 @@ def test_patch():
 def test_refuse(old):
     data = sample()
     with pytest.raises(ValueError):
-        apply_patch(data, Patch(inspect_book(data)["version"], 1, 1, 0, old, "云"))
+        apply_batch(data, [Patch(inspect_book(data)["version"], 1, 1, 0, old, "云")])
     with pytest.raises(ValueError):
-        apply_patch(data, Patch("stale", 1, 1, 0, "风", "云"))
+        apply_batch(data, [Patch("stale", 1, 1, 0, "风", "云")])
 
 
 def valid_sample():
@@ -96,7 +96,7 @@ def valid_sample():
 def test_cross_node():
     data = valid_sample()
     v = inspect_book(data)["version"]
-    out = apply_patch(data, Patch(v, 1, 2, 0, "风声", "雨点"))
+    out = apply_batch(data, [Patch(v, 1, 2, 0, "风声", "雨点")]).data
     with ZipFile(BytesIO(out)) as z:
         assert "雨<em>点，</em>，起。" in z.read("a.xhtml").decode()
 
@@ -107,9 +107,9 @@ def test_review(monkeypatch):
 
     from booklint.validation import validated
 
-    revised = apply_patch(
-        data, Patch(inspect_book(data)["version"], 1, 2, 2, "，，", "，")
-    )
+    revised = apply_batch(
+        data, [Patch(inspect_book(data)["version"], 1, 2, 2, "，，", "，")]
+    ).data
     results = iter(
         [
             [],
@@ -205,7 +205,6 @@ def test_search_content_and_source():
         "paragraph": 1,
         "start": 0,
         "end": 2,
-        "match": "风声",
         "original": "风声",
         "context": "风声起",
     }
@@ -216,10 +215,10 @@ def test_search_content_and_source():
         spine_index=hit["spine_index"],
         start=hit["paragraph"],
         column=hit["start"],
-        max_chars=len(hit["match"]),
+        max_chars=len(hit["original"]),
         limit=1,
     )
-    assert reproduced["items"][0]["text"] == hit["match"]
+    assert reproduced["items"][0]["text"] == hit["original"]
 
     second = call_tool("search", query="风声", offset=1, limit=1)
     assert second["next_offset"] is None
@@ -314,11 +313,10 @@ def test_check_tool(monkeypatch):
 def test_batch_rejects_incomplete_chapter():
     data = sample(True)
     with pytest.raises(ValueError, match="未完整解析"):
-        apply_patch(data, Patch(inspect_book(data)["version"], 1, 1, 2, "起", "落"))
+        apply_batch(data, [Patch(inspect_book(data)["version"], 1, 1, 2, "起", "落")])
 
 
 def test_mixed_cross_node_batch():
-    from booklint.patch import apply_batch
 
     data = valid_sample()
     version = inspect_book(data)["version"]

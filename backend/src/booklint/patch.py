@@ -27,7 +27,7 @@ from .epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 @dataclass(frozen=True)
 class Patch:
     version: str
-    chapter: int
+    spine_index: int
     paragraph: int
     start: int
     original: str
@@ -133,9 +133,11 @@ def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
 
 def _validate_target(before: dict, patch: Patch) -> tuple[list[dict], dict, str, int]:
     chapters = before["chapters"]
-    if before["version"] != patch.version or not 1 <= patch.chapter <= len(chapters):
+    if before["version"] != patch.version or not 1 <= patch.spine_index <= len(
+        chapters
+    ):
         raise ValueError("版本或章节不匹配")
-    chapter = chapters[patch.chapter - 1]
+    chapter = chapters[patch.spine_index - 1]
     path = chapter["path"]
     if sum(c["path"] == path for c in chapters) != 1 or any(
         c.get("warning") for c in chapters
@@ -448,7 +450,7 @@ def apply_batch(data: bytes | Snapshot, patches: list[Change]) -> Revision:
 
 def _paragraph_batch(data, patches):
     before = inspect_book(data)
-    ordered = sorted(patches, key=lambda p: (p.chapter, p.paragraph, p.start))
+    ordered = sorted(patches, key=lambda p: (p.spine_index, p.paragraph, p.start))
     roots: dict[str, xml._Element] = {}
     runs_by_path: dict[str, list[list[tuple[xml._Element, str]]]] = {}
     previous = None
@@ -460,8 +462,8 @@ def _paragraph_batch(data, patches):
         for patch in reversed(ordered):
             if (
                 previous
-                and (patch.chapter, patch.paragraph)
-                == (previous.chapter, previous.paragraph)
+                and (patch.spine_index, patch.paragraph)
+                == (previous.spine_index, previous.paragraph)
                 and patch.start + len(patch.original) > previous.start
             ):
                 raise PatchConflictError("补丁范围重叠")
@@ -491,7 +493,3 @@ def _paragraph_batch(data, patches):
         if old["paragraphs"] != new["paragraphs"] or new.get("warning"):
             raise ValueError("回读差异超出授权范围")
     return Revision(result, sorted(updates), ordered)
-
-
-def apply_patch(data: bytes, patch: Patch) -> bytes:
-    return apply_batch(data, [patch]).data

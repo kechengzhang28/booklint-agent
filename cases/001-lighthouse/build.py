@@ -53,7 +53,7 @@ def render(line, chapter, paragraph, answers):
             answers.append(
                 {
                     "category": category,
-                    "chapter": chapter,
+                    "spine_index": chapter,
                     "paragraph": paragraph,
                     "start": start,
                     "original": bad,

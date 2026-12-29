@@ -45,9 +45,9 @@ def publish_in_worker(root, book, text, ready):
     space = BookWorkspace(FileStore(root), repo)
     base = book.current_version
     try:
-        saved = space.commit_patch(
-            book.tenant_id, book.book_id, base, replacement(base, text)
-        )
+        saved = space.commit_batch(
+            book.tenant_id, book.book_id, base, [replacement(base, text)]
+        )[0]
     except VersionConflictError:
         return os.getpid(), None
     return os.getpid(), saved.version_record.version
@@ -76,12 +76,12 @@ def test_concurrent_publish_and_offline_orphans(stored, tmp_path):
     # Advance once more: a history-only object must survive offline reclamation.
     prior = space.load_book(tenant, book.book_id, winner)
     old = prior.data.pack()
-    new = space.commit_patch(
+    new = space.commit_batch(
         tenant,
         book.book_id,
         winner,
-        Patch(winner, 1, 1, 2, "落" if versions[0] else "止", "静"),
-    )
+        [Patch(winner, 1, 1, 2, "落" if versions[0] else "止", "静")],
+    )[0]
     current = new.version_record.version
     other = space.import_book(tenant, sample(broken=True))
     snapshots = [
@@ -148,11 +148,11 @@ def test_transaction_abort_after_publication_sql(stored, monkeypatch):
     with monkeypatch.context() as local:
         local.setattr(repo, "record_working_version", fail)
         with pytest.raises(psycopg.errors.DivisionByZero):
-            space.commit_patch(tenant, book.book_id, base, patch)
+            space.commit_batch(tenant, book.book_id, base, [patch])
     reopened = BookWorkspace(space.store, PostgresBookRepository(repo.database_url))
     assert reopened.load_book(tenant, book.book_id).version == base
     assert len(reopened.list_versions(tenant, book.book_id)) == 1
-    saved = reopened.commit_patch(tenant, book.book_id, base, patch)
+    saved = reopened.commit_batch(tenant, book.book_id, base, [patch])[0]
     assert (
         reopened.load_book(tenant, book.book_id).version == saved.version_record.version
     )

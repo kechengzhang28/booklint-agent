@@ -98,7 +98,6 @@ def _search_content(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int
                         "start": start,
                         "end": end,
                         "original": args.query,
-                        "match": args.query,
                         "context": context,
                     }
                 )
@@ -150,7 +149,7 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
                             "line": line_num,
                             "column": start,
                             "end_column": end,
-                            "match": args.query,
+                            "original": args.query,
                             "context": context,
                         }
                     )

@@ -89,8 +89,8 @@
 
 | `scope` | 可选限定 | 命中字段 |
 | --- | --- | --- |
-| `content` | `spine_index` | `spine_index`、`path`、`paragraph`、`start`、`end`、`original`、`context`（保留旧字段 `match`） |
-| `source` | `path` | `path`、`line`、`column`、`end_column`、`match`、`context` |
+| `content` | `spine_index` | `spine_index`、`path`、`paragraph`、`start`、`end`、`original`、`context` |
+| `source` | `path` | `path`、`line`、`column`、`end_column`、`original`、`context` |
 
 - 禁止 `content` 混用 `path`，或 `source` 混用 `spine_index`。
 - 最多收集 `5000` 条命中，超出时 `truncated` 为 `true`；全书扫描跳过不可读或超限条目并计入 `skipped`。
@@ -121,7 +121,7 @@
 
 #### 1. 正文替换
 
-默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法；正文补丁不能与源码或文件操作混批。
+默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`。正文补丁不能与源码或文件操作混批。
 
 正文替换的内部 Batch 示例
 
@@ -147,7 +147,7 @@
 
 #### 2. 源码替换
 
-从 `search(scope="source")` 取 `path`、`line`（从 `1` 开始）、`column`（从 `0` 开始）、`match`，补上 `replacement`。
+从 `search(scope="source")` 取 `path`、`line`（从 `1` 开始）、`column`（从 `0` 开始）、`original`，补上 `replacement`。
 
 ```json
 {
@@ -157,7 +157,7 @@
       "path": "META-INF/container.xml",
       "line": 1,
       "column": 5,
-      "match": "lost.opf",
+      "original": "lost.opf",
       "replacement": "book.opf"
     }
   ]

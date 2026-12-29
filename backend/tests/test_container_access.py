@@ -157,7 +157,7 @@ def test_source_batch(client):
         )
         hit = result["items"][0]
         changes.append(
-            {k: hit[k] for k in ("path", "line", "column", "match")}
+            {k: hit[k] for k in ("path", "line", "column", "original")}
             | dict(replacement=replacement)
         )
     batch = dict(expected_version=version, changes=changes)
@@ -223,7 +223,7 @@ def test_reject_broken_spine_reference(client):
         scope="source",
         path="O/book.opf",
     )["items"][0]
-    change = {k: hit[k] for k in ("path", "line", "column", "match")}
+    change = {k: hit[k] for k in ("path", "line", "column", "original")}
     batch = dict(
         expected_version=version, changes=[change | dict(replacement="lost.xhtml")]
     )
@@ -288,7 +288,7 @@ def test_create_and_repair(client):
         path="O/book.opf",
     )["items"][0]
     batch["changes"].append(
-        {k: hit[k] for k in ("path", "line", "column", "match")}
+        {k: hit[k] for k in ("path", "line", "column", "original")}
         | dict(replacement="new.xhtml")
     )
     preview = edit(context(client, url), Batch.model_validate(batch))

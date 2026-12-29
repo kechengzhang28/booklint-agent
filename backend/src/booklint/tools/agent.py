@@ -25,7 +25,7 @@ from .anchors import (
     resolve_batch,
 )
 from .common import ToolError
-from .revisions import BookContext, preview_batch
+from .revisions import BookContext, ResolvedPreview, preview_batch
 
 
 @dataclass(frozen=True)
@@ -106,16 +106,26 @@ def _invalid(exc):
     )
 
 
-def _run_preview(book, args):
-    current = book.load()
+def _run_preview(current, args):
     if current.version != args.expected_version:
         raise VersionConflictError("版本已变化")
     batch = resolve_batch(current, args)
-    return {"ok": True, "result": preview_batch(current, batch)}
+    return preview_batch(current, batch)
 
 
 def run_agent_tool(book: BookContext, name: str, params: dict):
     """Validate model input before reading the caller-bound workspace."""
+    result = execute_tool(book, name, params)
+    return (
+        {"ok": True, "result": result.result}
+        if isinstance(result, ResolvedPreview)
+        else result
+    )
+
+
+def execute_tool(
+    book: BookContext, name: str, params: dict, *, current=None
+) -> dict | ResolvedPreview:
     spec = AGENT_TOOLS.get(name)
     if spec is None:
         return failure("unknown_tool", "工具不可用", "仅使用工具清单中的名称。")
@@ -125,7 +135,7 @@ def run_agent_tool(book: BookContext, name: str, params: dict):
         if name in READ_NAMES:
             return {"ok": True, "result": run_tool(book, name, args)["result"]}
         index = 0 if len(args.changes) == 1 else None
-        return _run_preview(book, args)
+        return _run_preview(current if current is not None else book.load(), args)
     except AgentInputError as exc:
         return failure(exc.code, exc.message, exc.next_step, exc.index, **exc.details)
     except ValidationError as exc:

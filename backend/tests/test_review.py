@@ -126,3 +126,69 @@ def test_failed_recheck_and_stale_preview(book, monkeypatch):
     with pytest.raises(VersionConflictError):
         state.save(ticket)
     assert len(book.space.list_versions("test", book.book_id)) == 2
+
+
+def test_preview_reuses_resolved_batch_and_validated_candidate(book, monkeypatch):
+    from unittest.mock import patch
+
+    from booklint import workspace
+    from booklint.tools import agent
+
+    base = book.load().version
+    state = Review(book, base, "repair")
+    state.tool("check").invoke({})
+    checked = []
+    monkeypatch.setattr(validation, "check", lambda data: checked.append(data) or [])
+    with (
+        patch.object(agent, "resolve_batch", wraps=agent.resolve_batch) as resolve,
+        patch.object(workspace, "apply_batch", wraps=workspace.apply_batch) as apply,
+    ):
+        result = state.tool("preview_text").invoke(edit(base))
+        assert set(result) == {"ok", "result", "preview_id", "book_id"}
+        assert result["result"]["changes"][0]["spine_index"] == 1
+        assert "chapter" not in result["result"]["changes"][0]
+        state.save(result["preview_id"])
+        assert resolve.call_count == apply.call_count == 1
+    assert len(checked) == 2
+    assert book.space.download_bytes(book.tenant, book.load()) == checked[1]
+
+
+@pytest.mark.parametrize("eviction", ["restart", "other_preview"])
+def test_rebuild_selected_preview(book, eviction):
+    from dataclasses import replace
+
+    from booklint.epub import inspect_book
+
+    base = book.load().version
+    state = Review(book, base, "repair")
+    ticket = state.tool("preview_text").invoke(edit(base))["preview_id"]
+    if eviction == "restart":
+        state = replace(state, candidate=None)
+    else:
+        second = edit(base)
+        second["changes"][0]["replacement"] = "马上"
+        assert state.tool("preview_text").invoke(second)["ok"]
+    state.tool("check").invoke({})
+    state.save(ticket)
+    assert inspect_book(book.load().data)["chapters"][0]["paragraphs"] == [
+        "他迫不及待地出发了。"
+    ]
+
+
+def test_candidate_is_scoped_to_book_and_tenant(book):
+    from dataclasses import replace
+
+    from booklint.workspace import Candidate
+
+    current = book.load()
+    state = Review(book, current.version, "repair")
+    result = state.tool("preview_text").invoke(edit(current.version))
+    patches = state.proposals[result["preview_id"]].patches()
+    cached = state.candidate
+    assert Candidate.prepare(current, patches, cached) is cached
+    for key in ("tenant_id", "book_id"):
+        record = replace(current.record, **{key: "other"})
+        assert (
+            Candidate.prepare(replace(current, record=record), patches, cached)
+            is not cached
+        )

@@ -148,6 +148,7 @@ booklint-agent/
 
 ## 编辑工具与写入边界
 
+- **预览复用**。正文和源码命中均返回 `original`，正文使用 `spine_index`。单项修改也走 `apply_batch` 和 `commit_batch`。模型预览只解析一次锚点，服务端保存解析后的批次。每个 Review 最多保留最近一次候选，只有租户、书籍、基准版本和完整补丁序列都相同才复用文件级快照。检查点不保存候选内容。恢复后按已解析批次重新生成候选，无需重新匹配原文。
 - **预览与提交分离**。内部工具 `edit` 只生成预览，调度器按权限与版本检查发布修改。HTTP 不提供直接提交补丁的入口。
 - **模型侧隔离**：`tools/agent.py` 仅开放 `6` 个只读工具和 `5` 个预览工具，经 `tools/anchors.py` 解析原文锚点后复用 `preview_batch`，不暴露 `edit` 或 `commit_edits`。
 - **多书授权隔离**：`search_library` 只返回书目元数据；新增内容访问必须经用户通过 `POST /api/sessions/runs/{run}/references/{token}` 确认（即使 `automatic` 模式也不例外）。

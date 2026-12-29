@@ -108,7 +108,6 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
         "start": 3,
         "end": 10,
         "original": "迎着光举起，，",
-        "match": "迎着光举起，，",
         "context": "我把信迎着光举起，，纸里浮出一条细细的航"
       }
     ],
@@ -182,7 +181,6 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
   "changes": [
     {
       "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a",
-      "chapter": 3,
       "paragraph": 6,
       "start": 3,
       "original": "迎着光举起，，",
@@ -226,7 +224,6 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
       "kind": "patch",
       "path": "EPUB/ch1.xhtml",
       "spine_index": 3,
-      "chapter": 3,
       "paragraph": 6,
       "start": 9,
       "original": "，",

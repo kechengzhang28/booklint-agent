@@ -117,3 +117,24 @@ def test_file_tools_and_stale_version(book):
         result["error"]["code"] == "stale_version"
         and result["error"]["change_index"] is None
     )
+
+
+@pytest.mark.parametrize("old,new", [("chapter", "spine_index"), ("match", "original")])
+def test_batch_rejects_legacy_fields(book, old, new):
+    from pydantic import ValidationError
+
+    from booklint.tools.revisions import Batch
+
+    change = dict(spine_index=1, paragraph=1, start=0, original="风", replacement="雨")
+    change[old] = change.pop(new)
+    with pytest.raises(ValidationError):
+        Batch(expected_version=book.load().version, changes=[change])
+
+
+def test_source_search_to_preview(book):
+    hit = run_agent_tool(
+        book, "search", dict(scope="source", path="O/test.txt", query="😀")
+    )["result"]["items"][0]
+    assert hit["original"] == "😀" and "match" not in hit
+    change = {k: hit[k] for k in ("path", "line", "column", "original")}
+    assert preview(book, "source", change | dict(replacement="text"))["ok"]

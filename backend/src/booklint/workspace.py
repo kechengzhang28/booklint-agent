@@ -1,12 +1,13 @@
 """Coordinates tenant-scoped file storage, version metadata, and patch writes."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import uuid4
 
 from .epub import inspect_book
 from .epub.snapshot import Snapshot, encode
-from .patch import Change, Patch, Revision, apply_batch
+from .patch import Change, Revision, apply_batch
 from .storage import (
     BookNotFoundError,
     BookRecord,
@@ -64,6 +65,42 @@ class CommittedVersion:
     book_id: str
     previous_version: str
     version_record: BookVersionRecord
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One in-memory preview. Checkpoints persist only the resolved edits."""
+
+    tenant: str
+    book_id: str
+    version: str
+    patches: tuple[Change, ...]
+    revision: Revision
+
+    @classmethod
+    def prepare(
+        cls,
+        current: LoadedBook,
+        patches: list[Change],
+        previous: "Candidate | None" = None,
+    ):
+        record = current.record
+        if (
+            previous is not None
+            and isinstance(previous.revision.data, Snapshot)
+            and previous.tenant == record.tenant_id
+            and previous.book_id == record.book_id
+            and previous.version == current.version
+            and previous.patches == tuple(patches)
+        ):
+            return previous
+        return cls(
+            record.tenant_id,
+            record.book_id,
+            current.version,
+            tuple(patches),
+            apply_batch(current.data, patches),
+        )
 
 
 class BookWorkspace:
@@ -129,15 +166,6 @@ class BookWorkspace:
         self.repository.get_book(tenant_id, book_id)
         return self.repository.list_versions(tenant_id, book_id)
 
-    def commit_patch(
-        self,
-        tenant_id: str,
-        book_id: str,
-        expected_version: str,
-        patch: Patch,
-    ) -> CommittedVersion:
-        return self.commit_batch(tenant_id, book_id, expected_version, [patch])[0]
-
     def commit_batch(
         self,
         tenant_id: str,
@@ -145,6 +173,8 @@ class BookWorkspace:
         expected_version: str,
         patches: list[Change],
         *,
+        candidate: Candidate | None = None,
+        validate: Callable[[LoadedBook, Revision], None] | None = None,
         on_publish=None,
     ) -> tuple[CommittedVersion, Revision]:
         current = self.load_book(tenant_id, book_id)
@@ -153,10 +183,19 @@ class BookWorkspace:
         ):
             raise VersionConflictError("书籍版本已变化，请重新读取后再提交修改")
         objects = ObjectStore(self.store.root, tenant_id)
-        source = current.data
-        if isinstance(source, bytes):
-            source = objects.ingest(source, current.version)
-        revision = apply_batch(source, patches)
+        source = current
+        if isinstance(current.data, bytes):
+            source = replace(
+                current, data=objects.ingest(current.data, current.version)
+            )
+        revision = Candidate.prepare(source, patches, candidate).revision
+        if validate is not None:
+            validate(current, revision)
+        callbacks = {}
+        if on_publish is not None:
+            callbacks["on_publish"] = lambda cur, version: on_publish(
+                cur, version, revision.paths
+            )
         stored = objects.persist(revision.data)
         version = self.repository.record_working_version(
             tenant_id=tenant_id,
@@ -164,7 +203,7 @@ class BookWorkspace:
             expected_version=expected_version,
             stored=stored,
             kind="working",
-            **({"on_publish": on_publish} if on_publish else {}),
+            **callbacks,
         )
         return CommittedVersion(book_id, expected_version, version), revision
 

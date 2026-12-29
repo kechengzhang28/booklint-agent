@@ -13,11 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import validation
 from ..epub.snapshot import packed
-from ..patch import apply_batch
 from ..storage import StorageError, VersionConflictError
-from ..tools.agent import AGENT_TOOLS, READ_NAMES, run_agent_tool
-from ..tools.anchors import resolve_batch
-from ..tools.revisions import Batch, BookContext
+from ..tools.agent import AGENT_TOOLS, execute_tool
+from ..tools.revisions import Batch, BookContext, ResolvedPreview
+from ..workspace import Candidate
 from .context import Context
 from .models import ModelSpec
 from .probe import Usage, usage
@@ -135,6 +134,8 @@ class Review:
     books: dict[str, BookContext] | None = None
     owners: dict[str, str] = field(default_factory=dict)
 
+    candidate: Candidate | None = field(default=None, repr=False)
+
     def current(self):
         current = self.book.load()
         if self.team is None and current.version != self.base:
@@ -161,11 +162,19 @@ class Review:
             book = books[key]
             try:
                 current = book.load() if self.books is not None else self.current()
-                response = run_agent_tool(book, name, params)
+                result = execute_tool(book, name, params, current=current)
                 if book.load().version != current.version:
                     raise VersionConflictError
             except (VersionConflictError, StorageError):
                 return {"ok": False, "error": {"code": "stale_book"}}
+            if isinstance(result, ResolvedPreview):
+                ticket = secrets.token_hex(6)
+                self.proposals[ticket] = result.batch
+                self.owners[ticket] = key
+                self.candidate = result.candidate
+                response = {"ok": True, "result": result.result, "preview_id": ticket}
+            else:
+                response = result
             response["book_id"] = key
             self.events.append(
                 Event(
@@ -179,13 +188,6 @@ class Review:
             )
             if response["ok"] and name == "check":
                 self.checked = True
-            if response["ok"] and name not in READ_NAMES:
-                # Retain the resolved edits outside the conversation; never parse patches from model prose.
-                batch = resolve_batch(current, spec.model.model_validate(params))
-                ticket = secrets.token_hex(6)
-                self.proposals[ticket] = batch
-                self.owners[ticket] = key
-                response["preview_id"] = ticket
             return response
 
         schema = spec.model.model_json_schema()
@@ -203,18 +205,20 @@ class Review:
     def save(self, ticket: str, publish=None):
         if self.mode != "repair" or not self.checked or ticket not in self.proposals:
             raise ReviewError("缺少写入授权、成功检查或有效预览")
-        current = self.current()
         batch = self.proposals[ticket]
-        candidate = apply_batch(current.data, batch.patches())
-        before = self.book.space.download_bytes(self.book.tenant, current)
-        validation.validated(before, working_copy=packed(candidate.data))
-        kwargs = {}
-        if publish is not None:
-            kwargs["on_publish"] = lambda cur, version: publish(
-                cur, version, candidate.paths
-            )
+
+        def validate(current, revision):
+            before = self.book.space.download_bytes(self.book.tenant, current)
+            validation.validated(before, working_copy=packed(revision.data))
+
         saved, revision = self.book.space.commit_batch(
-            self.book.tenant, self.book.book_id, self.base, batch.patches(), **kwargs
+            self.book.tenant,
+            self.book.book_id,
+            self.base,
+            batch.patches(),
+            candidate=self.candidate,
+            validate=validate,
+            on_publish=publish,
         )
         self.book.load(saved.version_record.version)
         return {"version": saved.version_record.version, "paths": revision.paths}

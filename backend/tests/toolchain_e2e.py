@@ -160,7 +160,7 @@ def locate(url, answers):
             item
             for item in result["items"]
             if (item["spine_index"], item["paragraph"], item["start"])
-            == (expected["chapter"], expected["paragraph"], expected["start"])
+            == (expected["spine_index"], expected["paragraph"], expected["start"])
         ]
         page = tool(
             url, "read", spine_index=hit["spine_index"], start=hit["paragraph"], limit=1
@@ -351,7 +351,7 @@ def test_container_diagnostics(api):
     assert request(url.address + "/download") == buf.getvalue()
 
     hit = tool(url, "search", query="lost.opf", scope="source")["items"][0]
-    change = {key: hit[key] for key in ("path", "line", "column", "match")}
+    change = {key: hit[key] for key in ("path", "line", "column", "original")}
     batch = dict(
         expected_version=book["current_version"],
         changes=[change | {"replacement": "book.opf"}],
@@ -437,7 +437,7 @@ def test_repair_navigation(api):
         hit = tool(
             url, "search", scope="source", path=item["path"], query=item["href"]
         )["items"][0]
-        change = {k: hit[k] for k in ("path", "line", "column", "match")}
+        change = {k: hit[k] for k in ("path", "line", "column", "original")}
         changes.append(
             change
             | dict(
@@ -478,7 +478,7 @@ def source_change(url, version, path, original, replacement):
     hit = result["items"][0]
     line = tool(url, "read", path=path, start=hit["line"], limit=1)["items"][0]
     assert line["text"][hit["column"] : hit["end_column"]] == original
-    return {key: hit[key] for key in ("path", "line", "column", "match")} | {
+    return {key: hit[key] for key in ("path", "line", "column", "original")} | {
         "replacement": replacement
     }
 
@@ -639,7 +639,7 @@ def test_delete_stylesheet(api):
             assert target in blocked["detail"] and path in blocked["detail"]
         hit = tool(url, "search", scope="source", path=path, query=query)["items"][0]
         batch["changes"].append(
-            {k: hit[k] for k in ("path", "line", "column", "match")}
+            {k: hit[k] for k in ("path", "line", "column", "original")}
             | dict(replacement="")
         )
     preview = tool(url, "edit", **batch)

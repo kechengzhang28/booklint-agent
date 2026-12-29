@@ -5,12 +5,11 @@ from threading import RLock
 
 from .. import validation
 from ..epub.snapshot import Snapshot, packed, version_of
-from ..patch import apply_batch
 from ..storage import VersionConflictError
 from ..storage.cas import ObjectStore
 from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote, locate
 from ..tools.revisions import Batch, BookContext, Edit, SourceEdit
-from ..workspace import LoadedBook
+from ..workspace import Candidate, LoadedBook
 from .inbox import pending
 from .ledger import failure
 
@@ -37,8 +36,8 @@ class DraftBook(BookContext):
         return self.frames[-1]
 
 
-def advance(frame, batch):
-    revision = apply_batch(frame.data, batch.patches())
+def advance(frame, batch, candidate=None):
+    revision = Candidate.prepare(frame, batch.patches(), candidate).revision
     return replace(frame, data=revision.data, version=version_of(revision.data)), list(
         revision.paths
     )
@@ -289,7 +288,9 @@ class Draft:
                 complete(cur, None)
             return
         if outcome.decision.preview_id:
-            live, _ = advance(live, state.proposals[outcome.decision.preview_id])
+            live, _ = advance(
+                live, state.proposals[outcome.decision.preview_id], state.candidate
+            )
         if not state.checked or state.mode != "repair":
             raise ValueError("未经授权")
         if not isinstance(live.data, Snapshot):

@@ -197,7 +197,6 @@ def _paragraph_changes(left, right, view):
                         kind="patch" if view == "patch" else "paragraph",
                         path=a["path"],
                         spine_index=chapter,
-                        chapter=chapter,
                         paragraph=paragraph,
                         **span,
                     )
