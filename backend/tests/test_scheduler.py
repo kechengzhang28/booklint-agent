@@ -169,7 +169,9 @@ def test_resume_between_tools_and_model(job, monkeypatch):
     assert store.claim() is None
     store.control(key, "resume")
     fresh = store.claim()
-    assert fresh.checkpoint["checked"]
+    (event,) = fresh.checkpoint["events"]
+    assert event["ok"] and event["name"] == "check"
+    assert event["book_id"] == book.book_id and event["version"] == book.current_version
     asyncio.run(sched.execute(fresh))
     assert observed == ["human", "tool", "tool", "tool"]
     assert [e["name"] for e in store.history(session)[0]["result"]["events"]] == [
