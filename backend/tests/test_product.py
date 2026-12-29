@@ -182,3 +182,47 @@ def test_delegation_preferences(job):
         for value in (-1, 9):
             assert http.put(url, json={"max_children": value}).status_code == 422
         assert http.get(url).json()["max_children"] == 3
+
+
+def test_delete_preserves_other_book_and_session_boundaries(job):
+    scheduler, book = job
+    store = scheduler.store
+    space = scheduler.space
+    other = second(scheduler)
+    tenant = store.tenant
+    a = space.load_book(tenant, book.book_id)
+    b = space.load_book(tenant, other.book_id)
+    assert {m.digest for m in a.snapshot.files.values()} & {
+        m.digest for m in b.snapshot.files.values()
+    }
+    packed = b.snapshot.pack()
+    session = store.create("delete")
+    store.submit(session, book.book_id, "校对", "repair", "script")
+    asyncio.run(scheduler.execute(store.claim()))
+    with store.cursor() as cur:
+        cur.execute(
+            "INSERT INTO book_notes(tenant_id,book_id,content) VALUES (%s,%s,'one'),(%s,%s,'two')",
+            (tenant, book.book_id, tenant, other.book_id),
+        )
+    with client(scheduler) as http:
+        assert (
+            http.post(
+                "/api/books/delete", json={"book_ids": [book.book_id]}
+            ).status_code
+            == 200
+        )
+    assert store.history(session)[0]["status"] == "completed"
+    with store.cursor() as cur:
+        assert not cur.execute(
+            "SELECT 1 FROM book_versions WHERE book_id=%s", (book.book_id,)
+        ).fetchone()
+        assert [
+            row["book_id"]
+            for row in cur.execute("SELECT book_id FROM book_notes").fetchall()
+        ] == [other.book_id]
+        assert cur.execute("SELECT 1 FROM agent_model_calls").fetchone()
+    store.delete(session)
+    with store.cursor() as cur:
+        assert not cur.execute("SELECT 1 FROM agent_model_calls").fetchone()
+        assert cur.execute("SELECT 1 FROM book_notes").fetchone()
+    assert space.load_book(tenant, other.book_id).snapshot.pack() == packed
