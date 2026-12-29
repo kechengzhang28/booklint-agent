@@ -318,7 +318,9 @@ def test_missing_check_feedback():
 
     state = SimpleNamespace(
         owners={"ticket": "book"},
-        team=SimpleNamespace(drafts={"book": SimpleNamespace(frames=[1])}),
+        team=SimpleNamespace(
+            drafts={"book": SimpleNamespace(frames=[SimpleNamespace(version="v")])}
+        ),
         events=[],
     )
     assert feedback(state, '{"summary":"ok","preview_id":"ticket"}') == [

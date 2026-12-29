@@ -17,8 +17,7 @@ from ..agent.context import (
     remaining,
     visible_skills,
 )
-from ..agent.probe import usage
-from ..agent.review import Event
+from ..agent.review import Event, checked
 from .task_tools import SKILLS
 
 GUIDANCE = """
@@ -75,7 +74,7 @@ async def model_slot(scheduler, spec, verify, *args):
         yield current
 
 
-def summary_generator(scheduler, context, compression, verify, *args):
+def summary_generator(scheduler, compression, verify, *args):
     compressor = None
 
     async def generate(material):
@@ -91,7 +90,6 @@ def summary_generator(scheduler, context, compression, verify, *args):
                     )
             except Exception as exc:
                 raise SummaryError from exc
-        context.calls.append(usage(response))
         return response.text
 
     return generate
@@ -100,9 +98,7 @@ def summary_generator(scheduler, context, compression, verify, *args):
 def context_policy(scheduler, run, state, selection):
     context = state.context
     compression = selection.compression
-    generate = summary_generator(
-        scheduler, context, compression, scheduler.store.heartbeat, run
-    )
+    generate = summary_generator(scheduler, compression, scheduler.store.heartbeat, run)
 
     @wrap_model_call
     async def prepare_context(request, handler):
@@ -116,7 +112,11 @@ def context_policy(scheduler, run, state, selection):
             },
             unavailable=state.team.failed,
             already_processed=list(state.team.deliveries),
-            checked=state.checked,
+            checked_books=[
+                k
+                for k, d in state.team.drafts.items()
+                if checked(state.events, k, {frame.version for frame in d.frames})
+            ],
             previews=state.owners,
         )
         system = (

@@ -26,7 +26,6 @@ class RunSaver(BaseCheckpointSaver):
                 for key, b in self.latest["proposals"].items()
             }
             state.owners = self.latest.get("owners", {})
-            state.checked = self.latest["checked"]
 
     def config(self, key):
         return {
@@ -57,7 +56,6 @@ class RunSaver(BaseCheckpointSaver):
             graph=[kind, b64encode(blob).decode("ascii")],
             metadata=metadata,
             events=[e.model_dump() for e in self.state.events],
-            checked=self.state.checked,
             owners=self.state.owners,
             bases={k: d.frames[0].version for k, d in self.state.team.drafts.items()}
             if self.state.team

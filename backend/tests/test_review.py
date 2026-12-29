@@ -221,3 +221,12 @@ def test_model_call_timeout_cancels_stalled_request(book):
         asyncio.run(graph.ainvoke({"messages": [("user", "检查")]}))
     assert cancelled == [True]
     assert book.load().version == base
+
+
+def test_check_cannot_authorize_another_book_or_version():
+    from booklint.agent.review import Event, checked
+
+    events = [Event(name="check", ok=True, book_id="a", version="v1")]
+    assert not checked(events, "b", {"v1"})
+    assert not checked(events, "a", {"v2"})
+    assert checked(events, "a", {"v1", "v2"})

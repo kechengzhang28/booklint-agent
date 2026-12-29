@@ -11,7 +11,6 @@ from langchain_core.messages import AIMessage, HumanMessage
 from ..agent.context import cost, dump, fit, remaining, visible_skills
 from ..agent.guard import NoProgressError, protection
 from ..agent.models import model_timeout
-from ..agent.probe import usage
 from ..agent.review import MAX_GRAPH_STEPS, Review
 from ..tools.agent import AGENT_TOOLS
 from .checkpoint import RunSaver
@@ -65,9 +64,7 @@ async def perform(team, task_id, item, history):
     model = await asyncio.to_thread(scheduler.model_factory, spec)
     compression = team.selection.compression
 
-    generate = summary_generator(
-        scheduler, state.context, compression, team.latest, task_id, key
-    )
+    generate = summary_generator(scheduler, compression, team.latest, task_id, key)
 
     @wrap_model_call
     async def child_context(request, handler):
@@ -132,23 +129,12 @@ async def perform(team, task_id, item, history):
         try:
             result = await graph.ainvoke(inputs, config=config, durability="sync")
         except NoProgressError:
-            saved = await saver.aget_tuple(config)
-            transcript = saved.checkpoint["channel_values"]["messages"]
-            calls = [
-                usage(m).model_dump(mode="json")
-                for m in transcript[len(history) :]
-                if isinstance(m, AIMessage)
-            ]
             await asyncio.to_thread(
                 team.fail,
                 task_id,
                 key,
                 "NoProgressError",
                 dict(
-                    calls=calls,
-                    compression_calls=[
-                        c.model_dump(mode="json") for c in state.context.calls
-                    ],
                     summary="重复调用没有进展，本轮范围未完成：" + item["scope"][:300],
                 ),
             )
@@ -157,13 +143,6 @@ async def perform(team, task_id, item, history):
         response = messages[-1]
         if not isinstance(response, AIMessage) or not response.text.strip():
             raise ValueError("子任务未生成报告")
-        calls = [
-            usage(m).model_dump(mode="json")
-            for m in messages[len(history) :]
-            if isinstance(m, AIMessage)
-        ]
-        if await asyncio.to_thread(
-            team.finish, task_id, key, state, response.text, calls
-        ):
+        if await asyncio.to_thread(team.finish, task_id, key, state, response.text):
             return
         inputs = {"messages": [HumanMessage(content="请处理本轮新增要求后再交付。")]}

@@ -91,7 +91,7 @@ class Team:
                 )
             return item, history
 
-    def finish(self, task, key, state, summary, calls):
+    def finish(self, task, key, state, summary):
         from ..agent.review import Decision
 
         try:
@@ -110,10 +110,6 @@ class Team:
                 status="completed",
                 summary=summary[:1600],
                 coverage=declarations,
-                calls=calls,
-                compression_calls=[
-                    c.model_dump(mode="json") for c in state.context.calls
-                ],
                 events=[e.model_dump() for e in state.events],
             )
             for ticket, batch in state.proposals.items():

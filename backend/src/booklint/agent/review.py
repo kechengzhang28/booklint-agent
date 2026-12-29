@@ -17,7 +17,6 @@ from ..tools.revisions import Batch, BookContext, ResolvedPreview
 from ..workspace import Candidate
 from .context import Context
 from .models import ModelSpec, model_timeout
-from .probe import Usage, usage
 
 if TYPE_CHECKING:
     from ..scheduler.team import Team
@@ -66,14 +65,19 @@ class Event(BaseModel):
     evidence: dict = Field(default_factory=dict)
 
 
+def checked(events, book_id, versions):
+    return any(
+        e.ok and e.name == "check" and e.book_id == book_id and e.version in versions
+        for e in events
+    )
+
+
 class Outcome(BaseModel):
     model_id: str
     base: str
     decision: Decision
     events: list[Event]
-    calls: list[Usage]
     plan: list[dict] = Field(default_factory=list)
-    compression_calls: list[Usage] = Field(default_factory=list)
     draft_discarded: bool = False
     version: str | None = None
     report: dict = Field(default_factory=dict)
@@ -126,7 +130,6 @@ class Review:
     events: list[Event] = field(default_factory=list)
     proposals: dict[str, Batch] = field(default_factory=dict)
     team: "Team | None" = None
-    checked: bool = False
     context: Context = field(default_factory=Context)
     books: dict[str, BookContext] | None = None
     owners: dict[str, str] = field(default_factory=dict)
@@ -183,8 +186,6 @@ class Review:
                     error=response.get("error", {}).get("code"),
                 )
             )
-            if response["ok"] and name == "check":
-                self.checked = True
             return response
 
         schema = spec.model.model_json_schema()
@@ -200,7 +201,11 @@ class Review:
         )
 
     def save(self, ticket: str, publish=None):
-        if self.mode != "repair" or not self.checked or ticket not in self.proposals:
+        if (
+            self.mode != "repair"
+            or not checked(self.events, self.book.book_id, {self.base})
+            or ticket not in self.proposals
+        ):
             raise ReviewError("缺少写入授权、成功检查或有效预览")
         batch = self.proposals[ticket]
 
@@ -262,7 +267,5 @@ async def review_book(
         decision=decision,
         events=state.events,
         plan=state.context.plan,
-        compression_calls=state.context.calls,
-        calls=[usage(m) for m in messages[len(history) :] if isinstance(m, AIMessage)],
     )
     return outcome

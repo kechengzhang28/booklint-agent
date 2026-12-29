@@ -8,7 +8,6 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, Field
 
 from .guard import Guard
-from .probe import Usage
 
 PAGE = 1200
 RESERVE = 1536
@@ -32,7 +31,6 @@ class Context(BaseModel):
     seen: int = 0
     feedback: list[dict] = Field(default_factory=list)
     notice: int = 0
-    calls: list[Usage] = Field(default_factory=list)
     visible: set[str] = Field(default_factory=set, exclude=True)
 
 

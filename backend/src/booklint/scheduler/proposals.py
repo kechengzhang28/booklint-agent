@@ -288,7 +288,7 @@ class Draft:
             live, _ = advance(
                 live, state.proposals[outcome.decision.preview_id], state.candidate
             )
-        if not state.checked or state.mode != "repair":
+        if state.mode != "repair":
             raise ValueError("未经授权")
         space = self.book.space
         tenant = self.book.tenant

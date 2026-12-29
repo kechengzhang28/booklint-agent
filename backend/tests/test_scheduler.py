@@ -371,7 +371,7 @@ def test_compressed_checkpoint_resume(job, monkeypatch):
     asyncio.run(scheduler.execute(store.claim()))
     row = store.history(session)[-1]
     assert row["result"]["plan"] == plan
-    assert count == calls.count("compact") == len(row["result"]["compression_calls"])
+    assert count == calls.count("compact")
     usage = row["result"]["report"]["usage"]
     assert usage["roles"]["compression"]["calls"] == count
     assert usage["calls"] == len(calls)

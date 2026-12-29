@@ -2,14 +2,13 @@
 
 import json
 from collections import defaultdict
-from decimal import Decimal
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from ..agent.review import ReviewError
+from ..agent.review import ReviewError, checked
 from ..epub import inspect_book
 from ..library import download
 from ..storage import StorageError
@@ -129,19 +128,19 @@ def feedback(state, text):
     requested.update(
         key for key, draft in state.team.drafts.items() if len(draft.frames) > 1
     )
-    checked = {
-        event.book_id for event in state.events if event.name == "check" and event.ok
-    }
     gaps = [
         dict(book_id=k, missing_check=True)
         for k in state.team.drafts
-        if k in requested - checked
+        if k in requested
+        and not checked(
+            state.events, k, {frame.version for frame in state.team.drafts[k].frames}
+        )
     ]
     if not decision.coverage:
         return gaps[:16]
     data = state.team.ledger.read()
     outcome = Outcome(
-        model_id="", base=state.base, decision=decision, calls=[], events=state.events
+        model_id="", base=state.base, decision=decision, events=state.events
     )
     for key, draft in state.team.drafts.items():
         record = coverage(key, draft.frames[-1], outcome, data)
@@ -156,22 +155,6 @@ def feedback(state, text):
                     )
                 )
     return gaps[:16]
-
-
-def usage_report(outcome, team):
-    calls = [c.model_dump() for c in outcome.calls + outcome.compression_calls]
-    for rounds in team.get("tasks", {}).values():
-        for item in rounds:
-            calls.extend(item.get("calls", []) + item.get("compression_calls", []))
-    result = {"calls": len(calls)}
-    for field in ("input_tokens", "output_tokens"):
-        values = [c.get(field) for c in calls]
-        result[field] = (
-            sum(Decimal(str(v)) for v in values)
-            if values and None not in values
-            else None
-        )
-    return result
 
 
 def row_for(key, draft, outcome, team):
@@ -225,15 +208,13 @@ def publish_one(scheduler, run, state, outcome, draft, row, ticket, complete):
         commit(cur, version)
 
     if len(draft.frames) > 1 or ticket:
-        if not any(
-            e.name == "check" and e.ok and e.book_id == key for e in state.events
-        ) and not (len(state.team.drafts) == 1 and state.checked):
+        if not checked(state.events, key, {frame.version for frame in draft.frames}):
             raise ReviewError("missing_check")
         if ticket and state.owners.get(ticket, run.book_id) != key:
             raise ReviewError("wrong_book")
         from dataclasses import replace
 
-        scoped = replace(state, book=draft.book, base=base, checked=True)
+        scoped = replace(state, book=draft.book, base=base)
         outcome.decision.preview_id = ticket
         if len(draft.frames) > 1:
             draft.publish(scoped, outcome, commit)
@@ -265,7 +246,7 @@ def publish(scheduler, run, state, outcome):
         outcome.report = dict(
             elapsed_seconds=round(float(elapsed["seconds"]), 2),
             books=[rows[key] for key in keys],
-            usage=aggregate(calls) if calls else usage_report(outcome, data),
+            usage=aggregate(calls or []),
             summary=outcome.decision.summary,
         )
         if len(keys) == 1 and rows[keys[0]]["status"] == "published":

@@ -318,13 +318,19 @@ def test_draft_recovery_and_new_instruction(job):
     store = team.scheduler.store
     store.inbox.send(team.run.id, uuid4(), "保留原文")
     assert recovered.review("new", "two", 0, "all", [], [])["error"] == "stale_decision"
-    state = Review(recovered.book, base.version, "repair", checked=True, team=team)
+    state = Review(recovered.book, base.version, "repair", team=team)
+    from booklint.agent.review import Event
+
+    state.events.append(
+        Event(
+            name="check", ok=True, book_id=recovered.book.book_id, version=base.version
+        )
+    )
     state.context.seen = 1
     outcome = Outcome(
         model_id="script",
         base=base.version,
         events=[],
-        calls=[],
         decision=Decision(summary="保留原文", preview_id=None),
     )
     team.scheduler.publish(team.run, state, outcome)
