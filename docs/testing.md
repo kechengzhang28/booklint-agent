@@ -99,3 +99,43 @@ TEST_DATABASE_URL=postgresql://<user>:<pass>@localhost/<db> \
 ::: info 测试边界
 上述回归使用预先给定的正确值验证工具链的定位、应用与拦截能力，**不衡量**模型自主发现和推断修复方案的能力。
 :::
+
+## 模型连通性与开发演练（会产生用量）
+
+以下命令会向 `config/settings.toml` 中配置的真实模型发送请求，可能产生费用。运行前请确认根目录 `.env` 已配置对应密钥。
+
+### 1. 模型工具调用探针
+
+验证选定模型能否按规范调用一次工具并原样返回随机码（不读取 EPUB）：
+
+```sh
+uv run --project backend --locked --env-file .env python -m booklint.agent.probe --model deepseek
+```
+
+- 退出码 `0` 表示通过，`1` 表示执行或校验失败，`2` 表示配置错误。
+- 支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。`openai-compatible` 必须显式提供 `base_url`；前四种需填写 `api_key_env`。
+
+### 2. 单书 Agent 开发演练
+
+需同时配置 Java 和 `EPUBCHECK_JAR`。脚本在临时内存中构造带目录断链的两章样书，验证自主定位、预览、EPUBCheck 复检与回读，不连接用户书库：
+
+```sh
+uv run --project backend --locked --env-file .env python backend/tests/live_review.py
+```
+
+### 3. 真实浏览器端到端验收
+
+在独立的本机测试实例上设置 `BOOKLINT_E2E_PORT` 为实例端口，安装 Chrome 后运行（会在测试实例留下测试书与对话）：
+
+```sh
+BOOKLINT_E2E_PORT=18080 uv run --project backend --locked --with playwright python backend/tests/live_browser.py
+```
+
+### 4. 循环保护回归（离线）
+
+在隔离 PostgreSQL 库上配置 `TEST_DATABASE_URL` 后，使用自制 EPUB 和脚本模型验证循环拦截、恢复与越权场景（不消耗在线模型额度）：
+
+```sh
+TEST_DATABASE_URL=postgresql://<user>:<pass>@localhost/<db> \
+  uv run --project backend --locked pytest -q backend/tests/test_guard.py
+```

@@ -1,8 +1,10 @@
 # 模型工具适配层
 
-本页供接入 Agent 编排层时参考。模型侧工具仅在 Python 适配层（`booklint.tools.agent`）中暴露，HTTP 接口仍保留原有名称和参数。
+本页列出 `booklint-agent` 面向模型的两层工具面：EPUB 适配层（`booklint.tools.agent`）与后台调度层（`booklint.scheduler`）。
 
-## 入口与权限边界
+HTTP 接口仍保留原有名称和参数，见 [HTTP 接口](/reference/http-api) 与 [工作台工具](/reference/tools)。
+
+## 一、EPUB 适配层（`booklint.tools.agent`）
 
 由可信调用方在模型 Schema 之外绑定 `BookContext`（租户与书籍）：
 
@@ -10,16 +12,16 @@
 - `run_agent_tool(book, name, params)` — 校验参数、解析原文锚点并执行工具。
 
 ::: warning 写权限隔离
-模型清单明确排除 `edit` 和 `commit_edits`，**不具备直接写入书库的权限**。预览通过后的实际提交必须由应用层单独处理。
+模型清单明确排除 `edit` 和 `commit_edits`，**不具备直接写入书库的权限**。预览通过后的实际提交必须由宿主应用层独立复检后执行。
 :::
 
-## 可用工具清单（11 个）
+### 可用工具清单（11 个）
 
-### 只读工具（6 个）
+#### 只读工具（6 个）
 
 直接复用工作台实现：`inspect`、`list`、`read`、`search`、`check`、`diff`。参数说明见 [工作台工具](/reference/tools)。
 
-### 预览工具（5 个）
+#### 预览工具（5 个）
 
 统一接收 `expected_version` 和同类操作数组 `changes`（每项无需指定 `op`）：
 
@@ -31,14 +33,14 @@
 | `preview_move` | `path`、`destination` | 移动或重命名并更新引用 |
 | `preview_delete` | `path` | 删除无引用文件 |
 
-## 原文锚点解析
+### 原文锚点解析
 
 - 正文在指定段落内匹配，源码在指定行内匹配。
 - 省略偏移（`start` / `column`）且原文唯一命中时，服务端自动补全从 `0` 开始的 Unicode 字符偏移。
 - 显式传入偏移时必须与原文完全一致，否则拒绝预览。
 - 同一批操作均针对同一版本解析，任一项失败则整批预览失败。
 
-## 返回格式与错误恢复
+### 返回格式与错误恢复
 
 成功响应：
 
@@ -55,30 +57,66 @@
     "code": "anchor_ambiguous",
     "message": "原文在指定范围内多次出现",
     "next_step": "核对上下文，复制候选的 start 或扩大原文范围。",
-    "change_index": 0
+    "change_index": 0,
+    "candidates": [
+      { "start": 3, "before": "…", "after": "…" }
+    ],
+    "truncated": false
   }
 }
 ```
 
-`change_index` 从 `0` 开始；无法归因到单项时为 `null`。
+`change_index` 从 `0` 开始；无法归因到单项时为 `null`。部分错误码会附带额外字段，便于模型自纠。
 
-| 错误码 | 含义 | 建议下一步 |
+| 错误码 | 额外字段 | 含义 | 建议下一步 |
+| --- | --- | --- | --- |
+| `unknown_tool` | — | 调用了白名单外的工具 | 仅使用 `agent_catalog()` 中的工具名 |
+| `invalid_arguments` | `field`、`reason` | 参数未通过 Pydantic 校验 | 根据 `field` 和 `reason` 修正输入 |
+| `offset_mismatch` | — | 显式偏移与原文不符 | 用 `read` 核对，或省略偏移重试 |
+| `anchor_not_found` | — | 指定段落或行内找不到原文 | 用 `search` 重新定位并核对空白/标点 |
+| `anchor_ambiguous` | `candidates`、`truncated` | 原文在范围内多次出现（最多返回 `5` 条候选及前后 `24` 字符上下文） | 核对上下文后指定坐标或扩大 `original` |
+| `multiline_source` | — | 源码修改跨行 | 按行拆分为多项 |
+| `invalid_scope` | — | 目标文件、行或段落不存在/不可读 | 用 `list` 和 `read` 核对 |
+| `duplicate_path` | — | 批次中重复指定同一文件 | 合并同一路径的操作 |
+| `path_conflict` | — | 目标路径已存在 | 用 `list` 换用未占用路径 |
+| `no_change` | — | `original` 与 `replacement` 相同 | 修改 `replacement` 或移除该项 |
+| `overlap` | `conflicts_with` | 修改范围重叠 | 合并重叠项后重新预览 |
+| `stale_version` | — | 书籍版本已变化 | 用 `inspect` 刷新版本并重新搜索核对整批 |
+| `change_conflict` | — | 引用、目标路径或补丁冲突 | 核对引用来源、目标路径和重复修改 |
+| `unavailable_target` | — | 目标结构或资源不可用 | 用 `inspect` 和 `list` 核对 |
+| `check_unavailable` | `status` | EPUBCheck 未完成（附 HTTP 状态码） | 稍后重试或检查校验服务 |
+| `unsafe_operation` | — | 无法安全执行整批操作 | 核对原文、文件类型和包结构，必要时拆分 |
+| `not_found` | — | 书籍或版本不可见 | 通知调用方核对书籍与版本 |
+| `storage_unavailable` | — | 书库暂不可用 | 停止重试并通知调用方 |
+
+## 二、后台调度层工具（`booklint.scheduler`）
+
+在后台会话运行中，调度器除上述 EPUB 工具外，还会按主/子 Agent 角色与 `autonomy` 模式额外注册以下工具。
+
+### 任务、便签、技能与证据（`scheduler/task_tools.py`）
+
+| 工具名 | 开放角色 | 说明 |
 | --- | --- | --- |
-| `unknown_tool` | 调用了白名单外的工具 | 仅使用 `agent_catalog()` 中的工具名 |
-| `invalid_arguments` | 参数未通过 Pydantic 校验 | 根据 `field` 和 `reason` 修正输入 |
-| `offset_mismatch` | 显式偏移与原文不符 | 用 `read` 核对，或省略偏移重试 |
-| `anchor_not_found` | 指定段落或行内找不到原文 | 用 `search` 重新定位并核对空白/标点 |
-| `anchor_ambiguous` | 原文在范围内多次出现（最多返回 5 条候选及前后文） | 核对上下文后指定坐标或扩大 `original` |
-| `multiline_source` | 源码修改跨行 | 按行拆分为多项 |
-| `invalid_scope` | 目标文件、行或段落不存在/不可读 | 用 `list` 和 `read` 核对 |
-| `duplicate_path` | 批次中重复指定同一文件 | 合并同一路径的操作 |
-| `path_conflict` | 目标路径已存在 | 用 `list` 换用未占用路径 |
-| `no_change` | `original` 与 `replacement` 相同 | 修改 `replacement` 或移除该项 |
-| `overlap` | 修改范围重叠 | 合并重叠项后重新预览 |
-| `stale_version` | 书籍版本已变化 | 用 `inspect` 刷新版本并重新搜索核对整批 |
-| `change_conflict` | 引用、目标路径或补丁冲突 | 核对引用来源、目标路径和重复修改 |
-| `unavailable_target` | 目标结构或资源不可用 | 用 `inspect` 和 `list` 核对 |
-| `check_unavailable` | EPUBCheck 未完成 | 稍后重试或检查校验服务 |
-| `unsafe_operation` | 无法安全执行整批操作 | 核对原文、文件类型和包结构，必要时拆分 |
-| `not_found` | 书籍或版本不可见 | 通知调用方核对书籍与版本 |
-| `storage_unavailable` | 书库暂不可用 | 停止重试并通知调用方 |
+| `update_plan` | 主 Agent | 整体更新有序计划步骤（最多 `32` 项），状态取 `pending`、`in_progress`、`completed` |
+| `read_notes` | 主 Agent | 按 `book_id` 读取当前书籍的 Markdown 便签与修订号 |
+| `edit_notes` | 主 Agent | 对同一便签快照批量替换唯一原文（`original` 为 `null` 表示追加），最多 `100` 项 |
+| `write_notes` | 主 Agent | 创建或整体重写便签（创建填 `0`，覆盖须填最新 `expected_revision`） |
+| `load_skill` | 主 / 子 Agent | 按名称加载内置技能正文：`navigation`（目录跳转）、`proofreading`（中文校对） |
+| `read_evidence` | 主 / 子 Agent | 按本次任务内的 `ref` 和字符游标 `offset` 分页回读长工具结果或历史用户要求 |
+| `ask_user` | 主 Agent（非 `automatic` 模式） | 向用户发起提问（最多 `6` 个参考选项，`wait=false` 可继续独立工作） |
+
+### 书库检索、子任务与提案（`scope.py` / `management.py` / `worker.py`）
+
+| 工具名 | 开放角色 | 说明 |
+| --- | --- | --- |
+| `search_library` | 主 Agent | 按 `query`、`author`、`language`、`offset` 搜索书目；设 `request_access=true` 可请求用户确认本页候选 |
+| `delegate_task` | 主 Agent | 异步委派只读检查，传 `book_ids`、`goal`、`scope` 及可选 `context` |
+| `send_message` | 主 Agent | 向子任务追加指令；空闲时携带历史重新排队 |
+| `wait_agent` | 主 Agent | 无独立工作时等待任一指定 `task_ids` 本轮结束；用户引导可提前唤醒 |
+| `cancel_task` | 主 Agent | 取消指定子任务（已取消会话不能重启） |
+| `read_proposal` | 主 / 子 Agent | 主 Agent 可分页查看提案并按 `items` 展开原文与改法；子 Agent 仅可查看本轮自己产生的预览提案 |
+| `review_proposal` | 主 Agent | 按 `proposal_id` 对条目或组执行 `accept`（支持 `"all"`）、`reject`、`defer`；接受项进入私有草稿，结束时复检保存 |
+
+::: info 子 Agent 隔离边界
+子 Agent 在独立 LangGraph 中运行，操作冻结快照，**不**继承主对话历史，**不能**修改便签、向用户提问、搜索书库、递归委派、审阅提案或写入书库。
+:::

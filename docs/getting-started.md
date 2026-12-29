@@ -21,7 +21,13 @@ docker run --rm -v "${PWD}:/work" python:3.12-slim \
 
 ### 2. 配置模型并启动服务
 
-启用对话需要将 `config/settings.example.toml` 复制为 `config/settings.toml`，设置默认模型和可选模型。供应商密钥写入本地 `.env` 中与 `api_key_env` 同名的变量。使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时可使用书库与开发工作台。
+启用对话需要将 `config/settings.example.toml` 复制为 `config/settings.toml`，设置默认模型和可选模型。供应商密钥写入本地 `.env` 中与 `api_key_env` 同名的变量，勿提交这两个文件。
+
+::: warning 自定义密钥变量名
+`compose.yaml` 默认只把 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY` 和 `BOOKLINT_MODEL_KEY` 传入应用容器。如果 `config/settings.toml` 使用了其他 `api_key_env` 名称，请在 `compose.yaml` 的 `app.environment` 中显式转发。
+:::
+
+使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时仍可使用书库与开发工作台。
 
 ```sh
 docker compose up -d --build --wait
@@ -40,7 +46,16 @@ docker compose ps
 
 在「书籍管理」导入 `cases/synthetic/station/input.epub`，选中它并发起对话。选择「仅检查」并发送「帮我检查目录链接」。需要修复时切换为「允许修复」，再要求修复失效链接。完成后查看修改、下载或恢复版本。
 
-开发者需要临时查看未入库的文件时，可在 `/dev` 使用临时阅读与搜索。开发工具的手工调用流程见[端到端修复](./guides/repair-workflow.md)。
+仓库内两套公开样书的用途：
+
+- `cases/synthetic/station/input.epub`：极简双章合成书，含断链和重复字，适合快速验证对话与实验套件。
+- `cases/001-lighthouse/input.epub`：带封面与 15 处植入问题的《灯塔来信》，适合走通[端到端修复流程](./guides/repair-workflow.md)与工具链测试。
+
+::: tip 默认模式说明
+产品首页默认选中「允许修复」，`/dev` 开发者工作台与 HTTP 接口默认均为「仅检查」（`mode: "report"`）。发送前可按需切换。
+:::
+
+开发者需要临时查看未入库的文件时，可在 `/dev` 使用临时阅读与搜索。
 
 ### 常用运维命令
 
@@ -52,7 +67,7 @@ docker compose ps
 
 ## 源码启动（开发用）
 
-环境要求：Python `3.12`、`uv`、Node.js `24` 或 `26`、`pnpm 11.25.0`。
+环境要求：Python `3.12`、`uv`、Node.js `24`（CI、Docs 构建与 Dockerfile 均使用 `24`）、`pnpm 11.25.0`。
 
 ::: code-group
 
@@ -93,6 +108,11 @@ pnpm --dir frontend dev
 | `BOOKLINT_PORT` | 宿主机映射端口，变更后重新执行 `docker compose up` 生效 | `18080` |
 | `EPUBCHECK_JAR` | 源码模式下指向官方 `epubcheck.jar` | Docker 内置 `5.4.0` |
 | `BOOKLINT_ROOT` | 持久化书库根目录，存放原书、租户 CAS 对象库与 `.booklint-db` | Compose 为 `/data`；源码模式未设置 |
+| `BOOKLINT_CONFIG_DIR` | 模型配置目录（读取 `settings.toml` 和可选 `BOOKLINT.md`） | Compose 为 `/app/config`；源码模式为 `config` |
+| `BOOKLINT_EVAL_CAPTURE` | 本地实验追踪采集等级（由实验框架使用，如 `minimal`、`standard`、`full`） | 未设置 |
+| `DEEPSEEK_API_KEY` 等模型密钥 | Compose 预设转发 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`、`BOOKLINT_MODEL_KEY` | 空 |
+
+测试用环境变量（`TEST_DATABASE_URL`、`BOOKLINT_E2E_PORT`）见[测试与回归](/testing)。
 
 ## 资源与解析限制
 

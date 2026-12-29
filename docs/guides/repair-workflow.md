@@ -252,4 +252,13 @@ curl -fL -D - -o revised.epub \
   "http://127.0.0.1:18080/api/books/<book_id>/download"
 ```
 
-查看响应头中的 `X-Book-Version`（书库版本号）和 `X-EPUB-SHA256`（导出文件校验和）。如果需要回滚，调用 `POST /api/books/<book_id>/restore` 切回原书版本即可。
+查看响应头中的 `X-Book-Version`（书库版本号）和 `X-EPUB-SHA256`（导出文件校验和）。如果需要回滚，调用 `POST /api/books/<book_id>/restore` 切回原书版本（必须传入当前版本 `expected_version` 和目标版本 `version`）：
+
+```sh
+curl -sS -X POST "http://127.0.0.1:18080/api/books/<book_id>/restore" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "expected_version": "<当前工作版本>",
+    "version": "1e5548dde866965b45dcf9269e5143778079e5e107281735c08e2ad9fa06b84a"
+  }'
+```

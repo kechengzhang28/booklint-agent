@@ -1,29 +1,46 @@
 # 运维、备份与恢复
 
-本页说明 Compose 部署下的持久化书库结构、清单升级步骤和冷备恢复流程。
+本页说明 Compose 部署下的持久化书库结构、数据库迁移清单（v1–v9）和冷备恢复流程。
 
 ## 持久化工作区结构
 
 Compose 在 `db` 健康后先执行一次性 `migrate` 服务，再启动 `app`。
 
-- `migrate` 负责建表和版本迁移，成功退出是正常状态；迁移版本记录在 `booklint_migrations` 表，重复部署会自动跳过已执行版本。
+- `migrate` 负责建表、版本迁移与权限授权，成功退出是正常状态；迁移版本记录在 `booklint_migrations` 表，重复部署会自动跳过已执行版本。
 - 管理员密码只传递给 `db` 和 `migrate`；`app` 仅读取 `/data/.booklint-db` 中自动生成的受限角色（`booklint_app`）密码。
 - 每个租户的 `/data/tenants/{tenant}/cas` 目录保存文件对象及 `disk-objectstore` 内部索引。
+- 模型配置 `./config` 以只读方式挂载到应用容器的 `/app/config`。
 
 ::: warning 备份完整性
-请将书库卷（`/data`）和数据库卷（`postgres`）**一并保护和备份**，不要将书库卷作为静态目录公开，也不要手工删除 CAS 目录里的所谓“重复文件”。应用当前不自动清理未引用对象。
+请将书库卷（`/data`）、数据库卷（`postgres`）以及本地 `config/settings.toml` 和 `.env` **一并保护和备份**。不要将书库卷作为静态目录公开，也不要手工删除 CAS 目录里的所谓“重复文件”。应用当前不自动清理未引用对象。
 :::
 
-## 版本清单升级
+## 数据库迁移清单（v1–v9）
 
-已有部署在保留两个数据卷的前提下，执行 `docker compose up -d --build --wait` 即可完成迁移。
+已有部署在保留两个数据卷的前提下，执行 `docker compose up -d --build --wait` 即可自动完成增量迁移。升级前建议先暂停写入并对数据库与 `/data` 卷做配套备份。
 
-1. 升级前先暂停写入，并对 PostgreSQL 与完整 `/data` 卷做配套备份。
-2. 迁移 v2 会为 `book_versions` 表添加可空 `manifest` 列。
-3. 旧版整包仍可读取、下载和恢复；首次提交修改时会生成新的文件级工作版本，旧快照不会被批量转换或删除。
+| 版本 | 来源 | 主要变更 |
+| --- | --- | --- |
+| `1` | `storage/schema.sql` | 创建 `books`、`book_versions` 表与 RLS 策略 |
+| `2` | `migrate.py` 内联 | 为 `book_versions` 添加可空 `manifest` JSONB 列 |
+| `3` | `storage/sessions.sql` | 创建 `agent_sessions`、`agent_runs` 表与 RLS 策略 |
+| `4` | `storage/context.sql` | 为 `agent_runs` 添加 `compression_model_id`；创建 `book_notes`、`note_operations` 表 |
+| `5` | `storage/interaction.sql` | 扩展 `agent_runs` 状态约束与交互字段；为 `agent_sessions` 添加 `event_cursor`；创建 `agent_events` 表 |
+| `6` | `storage/delegation.sql` | 为 `agent_runs` 添加 `subagent_model_id`；创建 `agent_limits`、`child_checkpoints` 表 |
+| `7` | `storage/scope.sql` | 为 `books` 添加 `author`、`language`（仅新入库时提取）；为 `agent_sessions` 添加 `selected`；允许 `agent_runs.book_id` 为空以支持多书或纯书目任务 |
+| `8` | `migrate.py` 内联 | 为 `agent_sessions` 添加 `pinned`；为 `agent_runs` 添加 `preferences` |
+| `9` | `storage/usage.sql` | 创建 `agent_model_calls` 表（逐次模型调用用量记录）与 RLS 策略 |
 
-::: info 回退提醒
-新工作版本发布后，旧版本程序无法读取这些清单。需要回退时请恢复升级前的配套备份。
+`migrate` 同时将受限业务角色 `booklint_app` 配置为 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`：
+
+- `agent_sessions`、`agent_runs`、`book_notes`、`note_operations`、`agent_events`、`agent_limits`、`child_checkpoints`、`agent_model_calls`：`SELECT`、`INSERT`、`UPDATE`、`DELETE`。
+- `books`：`SELECT`、`INSERT`、`DELETE` 及 `UPDATE(current_version, updated_at)`。
+- `book_versions`：`SELECT`、`INSERT`。
+
+::: info 兼容性与回退提醒
+- 迁移 v2 之前写入的旧版整包仍可读取、下载和恢复；首次提交修改时会生成新的文件级工作版本，旧快照不会被批量转换或删除。
+- 迁移 v7 之前入库的旧书仍可按书名检索，`author` 和 `language` 字段仅在新入库时提取。
+- 新版本写入新表或新文件清单后，旧版本镜像无法读取这些结构；如需回退请恢复升级前的配套备份。
 :::
 
 ## 验证备份与恢复
@@ -45,5 +62,5 @@ uv run --project backend --locked pytest -q backend/tests/storage_e2e.py
 5. 核对版本历史、每个版本的下载字节、导航与 EPUBCheck 结果；切回旧版并再次提交修改，确认读写均已恢复。
 
 ::: info 演练范围
-本演练仅覆盖本项目默认角色及本地**停写备份**，不验证在线一致性快照、自定义数据库权限或大规模数据恢复耗时。实际部署演练请在独立空环境中进行，并在校验完成前保留原环境。
+本演练仅覆盖本项目默认角色、书库数据与本地**停写备份**，不验证在线一致性快照、自定义数据库权限、大规模数据恢复耗时，也不包含本地 `config/settings.toml` 和 `.env` 的迁移。实际部署演练请在独立空环境中进行，并在校验完成前保留原环境。
 :::

@@ -121,9 +121,9 @@
 
 #### 1. 正文替换
 
-从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`（工作台可点击「带入 edit」）。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法。
+默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`（工作台可点击「带入 edit」）。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法；正文补丁不能与源码或文件操作混批。
 
-请求体格式见 [HTTP 接口 — 预览与提交请求体示例](/reference/http-api#预览与提交请求体示例)。
+请求体格式见 [HTTP 接口 — 预览与提交请求体示例](/reference/http-api#预览与提交请求体示例-正文替换)。
 
 #### 2. 源码替换
 
@@ -213,6 +213,7 @@
 | `resource` | 按路径比较解压后的资源内容 |
 | `paragraph` | 合并展示每个变化段落，去掉共同前后缀 |
 | `patch` | 按文本对齐拆分段内变化，`start` 与 `target_start` 对应两版本的码点偏移 |
+| `source` | 按文本行对比变更资源，长差异按每段最多 `512` 字符拆分；行号从 `1` 开始，字符偏移从 `0` 开始。无法读取的资源附带 `warning`；超大行数采用顺序配对，插入或删除可能让后续多行显示为变动 |
 
 ::: info 展示截断与对齐说明
 - 逐处视图根据两版本重新计算，连续修改可能合并；原始授权范围请以提交时的 `changes` 为准。
