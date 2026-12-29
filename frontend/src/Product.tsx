@@ -14,13 +14,14 @@ import {
 	Trash2,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { api, Conversation, type Session } from "./AgentPanel";
+import { Conversation } from "./AgentPanel";
 import { Composer } from "./Composer";
 import { checkHealth } from "./health";
 import { PreferencesButton } from "./PersonalSettings";
 import { drafts, modelOptions, usePreferences } from "./preferences";
 import { Shelf } from "./Shelf";
 import { Usage } from "./Usage";
+import { api, type Session } from "./useSession";
 import "./product.css";
 import "./library.css";
 import "./panels.css";
