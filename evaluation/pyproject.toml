@@ -1,0 +1,14 @@
+[project]
+name="booklint-eval"
+version="0.1.0"
+requires-python=">=3.12"
+dependencies=["typer>=0.16","pyyaml","httpx","playwright","booklint-agent","python-dotenv"]
+[tool.uv.sources]
+booklint-agent={path="../backend",editable=true}
+[project.scripts]
+booklint-eval="booklint_eval.cli:app"
+[build-system]
+requires=["hatchling"]
+build-backend="hatchling.build"
+[dependency-groups]
+dev=["pytest","ruff"]

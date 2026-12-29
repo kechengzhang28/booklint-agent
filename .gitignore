@@ -14,3 +14,7 @@ docs/.vitepress/dist/
 
 /config/settings.toml
 /config/BOOKLINT.md
+
+cases/real/
+experiments/
+evaluation/.venv/
