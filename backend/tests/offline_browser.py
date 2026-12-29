@@ -7,6 +7,7 @@ import socket
 import threading
 import time
 from contextlib import asynccontextmanager
+from zipfile import ZipFile
 
 import uvicorn
 from fastapi import FastAPI
@@ -150,7 +151,23 @@ def interaction(scheduler, first, port, monkeypatch):
         expect(page.get_by_role("button", name="下载 EPUB", exact=True)).to_have_count(
             1
         )
+        with page.expect_download() as download:
+            page.get_by_role("button", name="下载交付包（1）").click()
+        with ZipFile(download.value.path()) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            assert [item["book_id"] for item in manifest["files"]] == ids[:1]
+            assert [item["book_id"] for item in manifest["omitted"]] == ids[1:]
         nav.get_by_text("等待用户", exact=True).click()
         expect(page.locator(".agent-turn")).to_have_count(1)
         expect(page.locator(".agent-turn")).to_contain_text("已读取 · 只处理正文")
+        monkeypatch.setattr(
+            Script,
+            "_generate",
+            lambda *args, **kwargs: answer(tool("ask_user", question="要继续吗？")),
+        )
+        page.get_by_label("描述任务").fill("准备取消")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.get_by_text("要继续吗？", exact=True).wait_for()
+        page.get_by_role("button", name="取消任务").click()
+        expect(page.locator(".agent-turn").nth(1)).to_contain_text("已取消")
         browser.close()
