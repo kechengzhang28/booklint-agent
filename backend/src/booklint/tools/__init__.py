@@ -25,6 +25,7 @@ TOOLS = {
 def run_tool(data, name, args):
     _, fn = TOOLS[name]
     start = perf_counter()
+    kwargs = {}
     if name in {"edit", "diff"}:
         if not isinstance(data, BookContext):
             raise ToolError("此操作需要已入库书籍的工作区上下文")
@@ -32,10 +33,9 @@ def run_tool(data, name, args):
         current = data.load()
         # Diagnose the uploaded container itself, including its exact ZIP layout.
         if name == "check" and current.version == current.record.original_version:
-            data = data.space.download_bytes(data.tenant, current)
-        else:
-            data = current.data
-    result = fn(data, args)
+            kwargs["original"] = data.space.download_bytes(data.tenant, current)
+        data = current.snapshot
+    result = fn(data, args, **kwargs)
     return {"result": result, "duration_ms": round((perf_counter() - start) * 1000, 2)}
 
 

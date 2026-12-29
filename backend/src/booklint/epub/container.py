@@ -49,16 +49,18 @@ def resolve(base, href):
 
 
 @contextmanager
-def open_container(data):
-    if isinstance(data, Snapshot):
-        if (
-            len(data.files) > MAX_ZIP_ENTRIES
-            or sum(e.size for e in data.files.values()) > MAX_UNCOMPRESSED_BYTES
-        ):
-            raise ValueError("解压后大小或文件数量超限")
-        with data.open() as archive:
-            yield archive
-        return
+def open_snapshot(data: Snapshot):
+    if (
+        len(data.files) > MAX_ZIP_ENTRIES
+        or sum(e.size for e in data.files.values()) > MAX_UNCOMPRESSED_BYTES
+    ):
+        raise ValueError("解压后大小或文件数量超限")
+    with data.open() as archive:
+        yield archive
+
+
+@contextmanager
+def open_container(data: bytes):
     if len(data) > LIMIT:
         raise ValueError("文件超过 64 MiB")
     with ZipFile(BytesIO(data)) as z:
@@ -101,8 +103,8 @@ def has_mime(archive):
 
 
 @contextmanager
-def open_epub(data):
-    with open_container(data) as archive:
+def open_epub(data: Snapshot):
+    with open_snapshot(data) as archive:
         if not has_mime(archive):
             raise ValueError("无效的 EPUB 类型")
         yield archive

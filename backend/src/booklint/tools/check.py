@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import validation
 from ..epub import inspect_book
-from ..epub.snapshot import packed, version_of
+from ..epub.snapshot import Snapshot
 
 SEVERITY_ORDER = {"FATAL": 0, "ERROR": 1, "WARNING": 2}
 
@@ -48,13 +48,13 @@ def _matches_filter(issue: dict, args: CheckArgs) -> bool:
     return True
 
 
-def check_epub(data: bytes, args: CheckArgs):
+def check_epub(data: Snapshot, args: CheckArgs, *, original: bytes | None = None):
     """用 EPUBCheck 诊断格式，不自动修复。按报告位置 read，排版效果另行核对。"""
     if not validation.slots.acquire(blocking=False):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:
         inspect_book(data, tolerant=True)
-        issues = validation.check(packed(data))
+        issues = validation.check(original if original is not None else data.pack())
     finally:
         validation.slots.release()
 
@@ -70,7 +70,7 @@ def check_epub(data: bytes, args: CheckArgs):
     )
     end = args.offset + args.limit
     return {
-        "version": version_of(data),
+        "version": data.version,
         "status": "issues_found" if issues else "ok",
         "summary": summary,
         "severity": args.severity,

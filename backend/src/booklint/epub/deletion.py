@@ -1,14 +1,11 @@
 """Validate removal against the retained files of one candidate version."""
 
 from dataclasses import dataclass
-from io import BytesIO
 from urllib.parse import urlsplit
-from zipfile import ZipFile
 
 from .container import open_epub, parse, resolve
 from .inspector import StructureError, inspect_book
 from .relocate import Relocation
-from .snapshot import Snapshot, version_of
 
 
 @dataclass(frozen=True)
@@ -34,7 +31,7 @@ def _protected(archive, book):
 
 
 def validate_deletions(data, patches):
-    version = version_of(data)
+    version = data.version
     before = inspect_book(data)
     targets = set()
     with open_epub(data) as archive:
@@ -60,18 +57,6 @@ def validate_deletions(data, patches):
     return before, targets
 
 
-def _omit(data, targets):
-    if isinstance(data, Snapshot):
-        return data.without(targets)
-    output = BytesIO()
-    with open_epub(data) as src, ZipFile(output, "w") as dst:
-        dst.comment = src.comment
-        for info in src.infolist():
-            if info.filename not in targets:
-                dst.writestr(info, src.read(info))
-    return output.getvalue()
-
-
 def _document_types(archive, opf):
     # A manifest may declare XHTML, SVG or CSS without a conventional suffix.
     types = {opf: "xml"}
@@ -95,7 +80,7 @@ def _document_types(archive, opf):
 
 
 def remove_files(data, before, targets):
-    result = _omit(data, targets)
+    result = data.without(targets)
 
     def check(source, target):
         if target in targets:

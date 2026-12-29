@@ -6,7 +6,7 @@ from zipfile import ZIP_STORED, ZipFile
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from .epub.container import MAX_XML_BYTES, open_container, parse, resolve
+from .epub.container import MAX_XML_BYTES, open_snapshot, parse, resolve
 from .library import Space, Tenant, download, guarded
 
 router = APIRouter(prefix="/api/books")
@@ -19,7 +19,7 @@ class Selection(BaseModel):
 
 
 def cover_image(data):
-    with open_container(data) as archive:
+    with open_snapshot(data) as archive:
 
         def xml(path):
             if archive.getinfo(path).file_size > MAX_XML_BYTES:
@@ -62,7 +62,7 @@ def cover_image(data):
 def cover(book_id: str, space: Space, tenant: Tenant):
     book = guarded(space.load_book, tenant, book_id)
     try:
-        result = guarded(cover_image, book.data)
+        result = guarded(cover_image, book.snapshot)
     except HTTPException as error:
         if error.status_code != 422:
             raise

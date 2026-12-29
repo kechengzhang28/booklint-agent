@@ -5,8 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
-from ..epub.container import open_container
-from ..epub.snapshot import version_of
+from ..epub.container import open_snapshot
+from ..epub.snapshot import Snapshot
 
 
 class ListArgs(BaseModel):
@@ -26,10 +26,10 @@ class ListArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50, description="单页条目上限")
 
 
-def list_entries(data: bytes, args: ListArgs):
+def list_entries(data: Snapshot, args: ListArgs):
     """分页查找章节、文件或导航问题。包结构损坏时用 container，正文用 read。"""
     if args.view == "container":
-        with open_container(data) as archive:
+        with open_snapshot(data) as archive:
             names = archive.namelist()
             end = args.offset + args.limit
             items = []
@@ -44,7 +44,7 @@ def list_entries(data: bytes, args: ListArgs):
                     )
                 )
             return dict(
-                version=version_of(data),
+                version=data.version,
                 view=args.view,
                 offset=args.offset,
                 total=len(names),

@@ -12,7 +12,6 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import validation
-from ..epub.snapshot import packed
 from ..storage import StorageError, VersionConflictError
 from ..tools.agent import AGENT_TOOLS, execute_tool
 from ..tools.revisions import Batch, BookContext, ResolvedPreview
@@ -209,7 +208,7 @@ class Review:
 
         def validate(current, revision):
             before = self.book.space.download_bytes(self.book.tenant, current)
-            validation.validated(before, working_copy=packed(revision.data))
+            validation.validated(before, working_copy=revision.snapshot.pack())
 
         saved, revision = self.book.space.commit_batch(
             self.book.tenant,

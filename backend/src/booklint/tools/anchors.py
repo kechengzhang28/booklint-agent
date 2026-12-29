@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
-from ..epub.container import open_container
+from ..epub.container import open_snapshot
 from ..patch import MAX_BATCH, MAX_CREATE_CHARS
 from .common import ToolError, read_source_lines
 from .revisions import Batch, Version
@@ -147,7 +147,7 @@ def locate(text, change, key, index):
 
 class Resolver:
     def __init__(self, data):
-        self.data = data
+        self.snapshot = data
         self.ranges = {}
         self.paths = set()
         self.destinations = set()
@@ -156,7 +156,7 @@ class Resolver:
 
     @cached_property
     def chapters(self):
-        return inspect_book(self.data)["chapters"]
+        return inspect_book(self.snapshot)["chapters"]
 
     def scope(self, item, index):
         if isinstance(item, TextQuote):
@@ -178,7 +178,7 @@ class Resolver:
                 )
             if self.last_path != item.path:
                 try:
-                    _, self.lines = read_source_lines(self.data, item.path)
+                    _, self.lines = read_source_lines(self.snapshot, item.path)
                 except ToolError as exc:
                     raise AgentInputError(
                         "invalid_scope", str(exc), "用 list 核对文件路径与类型。", index
@@ -195,7 +195,7 @@ class Resolver:
 
     @cached_property
     def files(self):
-        with open_container(self.data) as archive:
+        with open_snapshot(self.snapshot) as archive:
             return set(archive.namelist())
 
     def file_change(self, item, index):
@@ -246,7 +246,7 @@ class Resolver:
 
 
 def resolve_batch(current, args):
-    resolver = Resolver(current.data)
+    resolver = Resolver(current.snapshot)
     changes = []
     for index, item in enumerate(args.changes):
         if isinstance(item, Quote):

@@ -129,11 +129,3 @@ class Snapshot:
         if output.tell() > LIMIT:
             raise ValueError("生成的 EPUB 超过 64 MiB")
         return output.getvalue()
-
-
-def version_of(data: bytes | Snapshot) -> str:
-    return data.version if isinstance(data, Snapshot) else sha256(data).hexdigest()
-
-
-def packed(data: bytes | Snapshot) -> bytes:
-    return data.pack() if isinstance(data, Snapshot) else data

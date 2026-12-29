@@ -135,7 +135,7 @@ def inspect_version(
     book_id: str, tenant: Tenant, space: Space, version: Version | None = None
 ):
     loaded = guarded(space.load_book, tenant, book_id, version)
-    return guarded(inspect, loaded.data, InspectArgs())
+    return guarded(inspect, loaded.snapshot, InspectArgs())
 
 
 @router.post("/{book_id}/compare")

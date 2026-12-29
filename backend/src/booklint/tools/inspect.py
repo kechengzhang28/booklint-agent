@@ -10,7 +10,7 @@ class InspectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def inspect(data: bytes, _args: InspectArgs):
+def inspect(data: Snapshot, _args: InspectArgs):
     """首次读书时查看版本、统计与解析状态。正文用 read，结构异常先用 list。"""
     book = inspect_book(data, tolerant=True)
     if book.get("status") == "container_only":
@@ -27,10 +27,8 @@ def inspect(data: bytes, _args: InspectArgs):
             book[key] = book[key][:256]
     return {
         **book,
-        "size_bytes": data.size_bytes if isinstance(data, Snapshot) else len(data),
-        "size_kind": "uncompressed"
-        if isinstance(data, Snapshot) and not data.is_archive
-        else "archive",
+        "size_bytes": data.size_bytes,
+        "size_kind": "uncompressed" if not data.is_archive else "archive",
         "status": "partial" if exceptions else "ready",
         "spine": {
             "total": len(chapters),

@@ -3,6 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..epub import inspect_book
+from ..epub.snapshot import Snapshot
 from .common import ToolError, read_source_lines
 
 
@@ -28,7 +29,7 @@ class ReadArgs(BaseModel):
         return self
 
 
-def read(data: bytes, args: ReadArgs):
+def read(data: Snapshot, args: ReadArgs):
     """按阅读序号读正文或按路径读源码，二选一。定位未知时先 search。"""
     if args.path is not None:
         path = args.path

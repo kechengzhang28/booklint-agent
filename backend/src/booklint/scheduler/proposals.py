@@ -4,7 +4,6 @@ from dataclasses import dataclass, replace
 from threading import RLock
 
 from .. import validation
-from ..epub.snapshot import Snapshot, packed, version_of
 from ..storage import VersionConflictError
 from ..storage.cas import ObjectStore
 from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote, locate
@@ -38,9 +37,9 @@ class DraftBook(BookContext):
 
 def advance(frame, batch, candidate=None):
     revision = Candidate.prepare(frame, batch.patches(), candidate).revision
-    return replace(frame, data=revision.data, version=version_of(revision.data)), list(
-        revision.paths
-    )
+    return replace(
+        frame, snapshot=revision.snapshot, version=revision.snapshot.version
+    ), list(revision.paths)
 
 
 def describe(proposal, offset=0, limit=20, status=None, items=None):
@@ -101,7 +100,7 @@ def choose(proposal, accept, reject, defer):
 
 
 def expand_details(page, frame):
-    resolver = Resolver(frame.data)
+    resolver = Resolver(frame.snapshot)
     for row in page["items"]:
         change = row["change"]
         if "original" not in change:
@@ -121,14 +120,12 @@ def relocate(base, live, change, index):
     if base.version == live.version:
         return change
     if not isinstance(change, (Edit, SourceEdit)):
-        if not isinstance(base.data, Snapshot) or base.data.files.get(
-            change.path
-        ) != live.data.files.get(change.path):
+        if base.snapshot.files.get(change.path) != live.snapshot.files.get(change.path):
             raise ValueError("文件状态已变化")
         return change
     body = isinstance(change, Edit)
     quote = (TextQuote if body else SourceQuote).model_validate(change.model_dump())
-    before, after = Resolver(base.data), Resolver(live.data)
+    before, after = Resolver(base.snapshot), Resolver(live.snapshot)
     _, old, field = before.scope(quote, index)
     _, new, _ = after.scope(quote, index)
     if (
@@ -293,23 +290,21 @@ class Draft:
             )
         if not state.checked or state.mode != "repair":
             raise ValueError("未经授权")
-        if not isinstance(live.data, Snapshot):
-            raise ValueError("需要清单快照")
         space = self.book.space
         tenant = self.book.tenant
         paths = sorted(
             p
-            for p in base.data.files.keys() | live.data.files.keys()
-            if base.data.files.get(p) != live.data.files.get(p)
+            for p in base.snapshot.files.keys() | live.snapshot.files.keys()
+            if base.snapshot.files.get(p) != live.snapshot.files.get(p)
         )
         if not paths:
             with self.ledger.store.cursor() as cur:
                 complete(cur, None)
             return
         validation.validated(
-            space.download_bytes(tenant, base), working_copy=packed(live.data)
+            space.download_bytes(tenant, base), working_copy=live.snapshot.pack()
         )
-        stored = ObjectStore(space.store.root, tenant).persist(live.data)
+        stored = ObjectStore(space.store.root, tenant).persist(live.snapshot)
         outcome.paths = paths
         space.repository.record_working_version(
             tenant,

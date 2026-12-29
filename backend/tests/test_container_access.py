@@ -6,6 +6,7 @@ from zipfile import ZipFile, ZipInfo
 import pytest
 from fastapi.testclient import TestClient
 from lxml.etree import XMLSyntaxError
+from snapshot_fixture import snapshot
 from test_epub import sample
 from test_workspace import _MemoryRepository
 
@@ -177,13 +178,12 @@ def test_source_batch(client):
 
 
 def test_preserve_source_bytes():
-    from booklint.epub.snapshot import version_of
     from booklint.patch import SourcePatch, apply_batch
 
     raw = "\ufeff/*😀*/\r\np{color:green}\r"
-    data = rewrite({"O/style.css": raw.encode()})
-    patch = SourcePatch(version_of(data), "O/style.css", 2, 8, "green", "red")
-    with ZipFile(BytesIO(apply_batch(data, [patch]).data)) as z:
+    data = snapshot(rewrite({"O/style.css": raw.encode()}))
+    patch = SourcePatch(data.version, "O/style.css", 2, 8, "green", "red")
+    with ZipFile(BytesIO(apply_batch(data, [patch]).snapshot.pack())) as z:
         assert z.read(patch.path) == raw.replace("green", "red").encode()
 
 
@@ -310,17 +310,16 @@ def test_create_and_repair(client):
 
 
 def test_create_mimetype_raw_archive():
-    from booklint.epub.snapshot import version_of
     from booklint.patch import CreatePatch, apply_batch
 
-    data = rewrite({"mimetype": None})
+    data = snapshot(rewrite({"mimetype": None}))
     for value in ["wrong", "application/epub+zip\n"]:
         with pytest.raises(ValueError):
-            apply_batch(data, [CreatePatch(version_of(data), "mimetype", value)])
+            apply_batch(data, [CreatePatch(data.version, "mimetype", value)])
     result = apply_batch(
-        data, [CreatePatch(version_of(data), "mimetype", "application/epub+zip")]
+        data, [CreatePatch(data.version, "mimetype", "application/epub+zip")]
     )
-    with ZipFile(BytesIO(result.data)) as z:
+    with ZipFile(BytesIO(result.snapshot.pack())) as z:
         assert z.namelist()[0] == "mimetype"
         assert z.read("mimetype") == b"application/epub+zip"
 

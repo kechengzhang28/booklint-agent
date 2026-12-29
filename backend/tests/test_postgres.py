@@ -167,11 +167,18 @@ def test_upgrade_v1_manifest(tmp_path):
     old = store.put(tenant, data)
     repo.register_original(tenant, "legacy", "legacy", old)
     workspace = BookWorkspace(store, repo)
+    with pytest.raises(StorageError, match="清单"):
+        workspace.load_book(tenant, "legacy")
+    # A clean library has no previous registration of this archive digest.
+    tenant = uuid4().hex
+    workspace.import_book(tenant, data, book_id="current")
     patch = Patch(old.version, 1, 1, 2, "起", "落")
-    saved = workspace.commit_batch(tenant, "legacy", old.version, [patch])[0]
-    loaded = workspace.load_book(tenant, "legacy")
+    saved = workspace.commit_batch(tenant, "current", old.version, [patch])[0]
+    loaded = workspace.load_book(tenant, "current")
     assert loaded.stored.manifest and loaded.version == saved.version_record.version
     with pytest.raises(BookNotFoundError):
-        repo.get_object("other", "legacy", loaded.version)
-    workspace.restore(tenant, "legacy", loaded.version, old.version)
-    assert workspace.load_book(tenant, "legacy").data == data
+        repo.get_object("other", "current", loaded.version)
+    workspace.restore(tenant, "current", loaded.version, old.version)
+    assert (
+        workspace.download_bytes(tenant, workspace.load_book(tenant, "current")) == data
+    )

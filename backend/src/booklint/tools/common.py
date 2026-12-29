@@ -1,7 +1,7 @@
 """Shared exceptions, limits, and safe source-reading helpers for tools."""
 
-from ..epub.container import open_container
-from ..epub.snapshot import version_of
+from ..epub.container import open_snapshot
+from ..epub.snapshot import Snapshot
 from ..epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 
 
@@ -18,13 +18,13 @@ def decode_source_lines(raw: bytes) -> list[str]:
     return text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def read_source_lines(data: bytes, path: str) -> tuple[str, list[str]]:
+def read_source_lines(data: Snapshot, path: str) -> tuple[str, list[str]]:
     if path != "mimetype" and not path.lower().endswith(TEXT_EXTENSIONS):
         raise ToolError("仅支持书内文本资源")
-    with open_container(data) as z:
+    with open_snapshot(data) as z:
         if path not in z.namelist():
             raise ToolError("书内未找到该路径，请核对 list 返回值")
         if z.getinfo(path).file_size > MAX_SOURCE_BYTES:
             raise ToolError("资源超过 8 MiB")
         raw = z.read(path)
-    return version_of(data), decode_source_lines(raw)
+    return data.version, decode_source_lines(raw)

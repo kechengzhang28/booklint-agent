@@ -170,7 +170,7 @@ def test_rebuild_selected_preview(book, eviction):
         assert state.tool("preview_text").invoke(second)["ok"]
     state.tool("check").invoke({})
     state.save(ticket)
-    assert inspect_book(book.load().data)["chapters"][0]["paragraphs"] == [
+    assert inspect_book(book.load().snapshot)["chapters"][0]["paragraphs"] == [
         "他迫不及待地出发了。"
     ]
 

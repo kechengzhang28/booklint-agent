@@ -3,15 +3,13 @@
 import posixpath
 import re
 from dataclasses import dataclass
-from io import BytesIO
 from itertools import groupby
 from unicodedata import normalize
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from lxml import etree as xml
 
 from .epub import inspect_book, open_epub, paragraphs, parse
-from .epub.container import MAX_TOTAL_XML_BYTES, MIME, open_container
+from .epub.container import MAX_TOTAL_XML_BYTES, MIME, open_snapshot
 from .epub.deletion import (
     DeleteConflictError,
     DeletePatch,
@@ -20,7 +18,7 @@ from .epub.deletion import (
 )
 from .epub.inspector import StructureError
 from .epub.relocate import MovePatch, Reference, Relocation
-from .epub.snapshot import Snapshot, version_of
+from .epub.snapshot import Snapshot
 from .epub.source import MAX_SOURCE_BYTES, TEXT_EXTENSIONS
 
 
@@ -108,29 +106,6 @@ def _collect_changes(
     return changes
 
 
-def _rewrite_epub(src: ZipFile, updates: dict[str, bytes]) -> bytes:
-    output = BytesIO()
-    with ZipFile(output, "w") as dest:
-        dest.comment = src.comment
-        dest.writestr(
-            "mimetype",
-            updates["mimetype"] if "mimetype" in updates else src.read("mimetype"),
-            compress_type=ZIP_STORED,
-        )
-        for info in src.infolist():
-            if info.filename != "mimetype":
-                content = (
-                    updates[info.filename]
-                    if info.filename in updates
-                    else src.read(info)
-                )
-                dest.writestr(info, content)
-        for path, content in updates.items():
-            if path != "mimetype" and path not in src.NameToInfo:
-                dest.writestr(path, content, compress_type=ZIP_DEFLATED)
-    return output.getvalue()
-
-
 def _validate_target(before: dict, patch: Patch) -> tuple[list[dict], dict, str, int]:
     chapters = before["chapters"]
     if before["version"] != patch.version or not 1 <= patch.spine_index <= len(
@@ -161,7 +136,7 @@ class PatchConflictError(ValueError):
 
 @dataclass(frozen=True)
 class Revision:
-    data: bytes | Snapshot
+    snapshot: Snapshot
     paths: list[str]
     changes: list[Change]
     references: list[Reference] | None = None
@@ -314,12 +289,12 @@ def _source_batch(data, changes: list[SourcePatch | CreatePatch]) -> Revision:
         (p for p in changes if isinstance(p, CreatePatch)), key=lambda p: p.path
     )
     ordered = creates + patches
-    version = version_of(data)
+    version = data.version
     if any(p.version != version for p in ordered):
         raise ValueError("版本不匹配")
     updates = {}
     budget = MAX_TOTAL_XML_BYTES
-    with open_container(data) as src:
+    with open_snapshot(data) as src:
         names = set(src.namelist())
         additions = _create_files(names, creates)
         if (
@@ -340,13 +315,9 @@ def _source_batch(data, changes: list[SourcePatch | CreatePatch]) -> Revision:
         contents = updates | additions
         for path, content in contents.items():
             _validate_content(path, content)
-        result = (
-            data.revised(updates, additions=additions)
-            if isinstance(data, Snapshot)
-            else _rewrite_epub(src, contents)
-        )
+        result = data.revised(updates, additions=additions)
     _verify_readability(data, result)
-    with open_container(result) as archive:
+    with open_snapshot(result) as archive:
         if any(archive.read(path) != content for path, content in contents.items()):
             raise ValueError("源码回读不一致")
     return Revision(result, sorted(contents), ordered)
@@ -380,28 +351,14 @@ def _plan_moves(names, patches, version):
 def _move_batch(data, patches):
     before = inspect_book(data)
     with open_epub(data) as src:
-        plan = _plan_moves(set(src.namelist()), patches, version_of(data))
+        plan = _plan_moves(set(src.namelist()), patches, data.version)
         try:
             updates = plan.scan(src)
         except (ValueError, OverflowError) as exc:
             raise StructureError(
                 "无法安全更新引用，请检查 XML、CSS、路径和引用基准"
             ) from exc
-        if isinstance(data, Snapshot):
-            result = data.revised(updates).moved(plan.moves)
-        else:
-            output = BytesIO()
-            with ZipFile(output, "w") as dest:
-                dest.comment = src.comment
-                for info in src.infolist():
-                    name = info.filename
-                    contents = updates[name] if name in updates else src.read(info)
-                    dest.writestr(
-                        plan.moves.get(name, name),
-                        contents,
-                        compress_type=info.compress_type,
-                    )
-            result = output.getvalue()
+        result = data.revised(updates).moved(plan.moves)
     after = inspect_book(result)
     for a, c in zip(before["chapters"], after["chapters"], strict=True):
         if (
@@ -422,13 +379,13 @@ def _delete_batch(data, patches, deletes):
     if any(p.path in targets for p in edits):
         raise DeleteConflictError("同一文件不能同时修改和删除")
     staged = _source_batch(data, edits) if edits else Revision(data, [], [])
-    result = remove_files(staged.data, before, targets)
+    result = remove_files(staged.snapshot, before, targets)
     return Revision(
         result, sorted(targets.union(staged.paths)), [*staged.changes, *deletes]
     )
 
 
-def apply_batch(data: bytes | Snapshot, patches: list[Change]) -> Revision:
+def apply_batch(data: Snapshot, patches: list[Change]) -> Revision:
     """All offsets in a batch refer to the same immutable base."""
     if not 1 <= len(patches) <= MAX_BATCH:
         raise ValueError("补丁数量超限")
@@ -483,11 +440,7 @@ def _paragraph_batch(data, patches):
             )
             for path, root in roots.items()
         }
-        result = (
-            data.revised(updates)
-            if isinstance(data, Snapshot)
-            else _rewrite_epub(src, updates)
-        )
+        result = data.revised(updates)
     after = inspect_book(result)
     for old, new in zip(before["chapters"], after["chapters"], strict=True):
         if old["paragraphs"] != new["paragraphs"] or new.get("warning"):

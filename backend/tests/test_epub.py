@@ -5,6 +5,7 @@ from zipfile import ZipFile
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from snapshot_fixture import snapshot
 
 from booklint.app import app
 from booklint.epub import MIME, inspect_book
@@ -35,14 +36,14 @@ def sample(broken=False):
 
 
 def test_inspect():
-    assert [c["paragraphs"] for c in inspect_book(sample())["chapters"]] == [
+    assert [c["paragraphs"] for c in inspect_book(snapshot(sample()))["chapters"]] == [
         ["风声起", "风声起"],
         ["尾声"],
     ]
 
 
 def test_missing():
-    assert inspect_book(sample(True))["chapters"][1]["warning"]
+    assert inspect_book(snapshot(sample(True)))["chapters"][1]["warning"]
 
 
 def test_invalid():
@@ -52,11 +53,11 @@ def test_invalid():
 
 
 def test_patch():
-    data = sample()
+    data = snapshot(sample())
     version = inspect_book(data)["version"]
-    out = apply_batch(data, [Patch(version, 1, 1, 2, "起", "落")]).data
+    out = apply_batch(data, [Patch(version, 1, 1, 2, "起", "落")]).snapshot
     assert inspect_book(out)["chapters"][0]["paragraphs"] == ["风声落", "风声起"]
-    with ZipFile(BytesIO(data)) as src, ZipFile(BytesIO(out)) as dst:
+    with ZipFile(BytesIO(data.pack())) as src, ZipFile(BytesIO(out.pack())) as dst:
         assert dst.testzip() is None
         assert dst.namelist()[0] == "mimetype"
         assert "<em>声</em>" in dst.read("O/a 1.xhtml").decode()
@@ -67,7 +68,7 @@ def test_patch():
 
 @pytest.mark.parametrize("old", ["风声", "错", ""])
 def test_refuse(old):
-    data = sample()
+    data = snapshot(sample())
     with pytest.raises(ValueError):
         apply_batch(data, [Patch(inspect_book(data)["version"], 1, 1, 0, old, "云")])
     with pytest.raises(ValueError):
@@ -94,22 +95,22 @@ def valid_sample():
 
 
 def test_cross_node():
-    data = valid_sample()
+    data = snapshot(valid_sample())
     v = inspect_book(data)["version"]
-    out = apply_batch(data, [Patch(v, 1, 2, 0, "风声", "雨点")]).data
-    with ZipFile(BytesIO(out)) as z:
+    out = apply_batch(data, [Patch(v, 1, 2, 0, "风声", "雨点")]).snapshot
+    with ZipFile(BytesIO(out.pack())) as z:
         assert "雨<em>点，</em>，起。" in z.read("a.xhtml").decode()
 
 
 def test_review(monkeypatch):
-    data = valid_sample()
+    data = snapshot(valid_sample())
     from fastapi import HTTPException
 
     from booklint.validation import validated
 
     revised = apply_batch(
         data, [Patch(inspect_book(data)["version"], 1, 2, 2, "，，", "，")]
-    ).data
+    ).snapshot
     results = iter(
         [
             [],
@@ -119,16 +120,19 @@ def test_review(monkeypatch):
         ]
     )
     monkeypatch.setattr("booklint.validation.check", lambda _: next(results))
-    response = validated(data, working_copy=revised)
-    assert inspect_book(response.body)["chapters"][0]["paragraphs"][1] == "风声，起。"
+    response = validated(data.pack(), working_copy=revised.pack())
+    assert (
+        inspect_book(snapshot(response.body))["chapters"][0]["paragraphs"][1]
+        == "风声，起。"
+    )
     with pytest.raises(HTTPException) as error:
-        validated(data, working_copy=revised)
+        validated(data.pack(), working_copy=revised.pack())
     assert error.value.status_code == 422
 
 
 def call_tool(name, **args):
     model, _ = TOOLS[name]
-    return run_tool(sample(True), name, model.model_validate(args))["result"]
+    return run_tool(snapshot(sample(True)), name, model.model_validate(args))["result"]
 
 
 def test_inspect_tool():
@@ -311,21 +315,21 @@ def test_check_tool(monkeypatch):
 
 
 def test_batch_rejects_incomplete_chapter():
-    data = sample(True)
+    data = snapshot(sample(True))
     with pytest.raises(ValueError, match="未完整解析"):
         apply_batch(data, [Patch(inspect_book(data)["version"], 1, 1, 2, "起", "落")])
 
 
 def test_mixed_cross_node_batch():
 
-    data = valid_sample()
+    data = snapshot(valid_sample())
     version = inspect_book(data)["version"]
     changes = [
         Patch(version, 1, 2, 0, "风声", "雨点"),
         Patch(version, 1, 2, 2, "，，", "，"),
     ]
     result = apply_batch(data, changes)
-    assert inspect_book(result.data)["chapters"][0]["paragraphs"][1] == "雨点，起。"
+    assert inspect_book(result.snapshot)["chapters"][0]["paragraphs"][1] == "雨点，起。"
     assert result.paths == ["a.xhtml"]
     with pytest.raises(ValueError):
         apply_batch(data, [Patch("stale", 1, 2, 0, "风声", "雨点"), changes[1]])

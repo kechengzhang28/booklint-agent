@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 import pytest
 from fixtures.mixed_damage import CHAPTER_ERRORS, CONTAINER_ERRORS, damage
+from snapshot_fixture import snapshot
 
 from booklint.patch import CreatePatch, SourcePatch, apply_batch
 from booklint.tools.catalog import ListArgs, list_entries
@@ -44,7 +45,7 @@ def assert_diagnosis(data, info, labels):
 @pytest.mark.parametrize("faults", tuple(cases()))
 def test_combined_repair(faults):
     clean = ORIGINAL.read_bytes()
-    data = damage(clean, faults)
+    data = snapshot(damage(clean, faults))
     info = inspect(data, InspectArgs())
     assert_diagnosis(data, info, {f.label for f in faults})
     version = info["version"]
@@ -66,9 +67,14 @@ def test_combined_repair(faults):
         )
     result = apply_batch(data, patches)
     assert set(result.paths) == {f.path for f in faults}
-    assert inspect(result.data, InspectArgs())["status"] == "ready"
-    assert list_entries(result.data, ListArgs(view="navigation_issues"))["total"] == 0
-    with ZipFile(BytesIO(result.data)) as fixed, ZipFile(BytesIO(clean)) as reference:
+    assert inspect(result.snapshot, InspectArgs())["status"] == "ready"
+    assert (
+        list_entries(result.snapshot, ListArgs(view="navigation_issues"))["total"] == 0
+    )
+    with (
+        ZipFile(BytesIO(result.snapshot.pack())) as fixed,
+        ZipFile(BytesIO(clean)) as reference,
+    ):
         assert fixed.namelist() == reference.namelist()
         assert all(
             fixed.read(name) == reference.read(name) for name in reference.namelist()

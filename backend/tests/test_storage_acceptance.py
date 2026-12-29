@@ -75,7 +75,7 @@ def test_concurrent_publish_and_offline_orphans(stored, tmp_path):
     assert len(space.list_versions(tenant, book.book_id)) == 2
     # Advance once more: a history-only object must survive offline reclamation.
     prior = space.load_book(tenant, book.book_id, winner)
-    old = prior.data.pack()
+    old = prior.snapshot.pack()
     new = space.commit_batch(
         tenant,
         book.book_id,
@@ -95,8 +95,10 @@ def test_concurrent_publish_and_offline_orphans(stored, tmp_path):
         current,
         other.current_version,
     }
-    reachable = {member.digest for s in snapshots for member in s.data.files.values()}
-    expected = {s.version: s.data.pack() for s in snapshots}
+    reachable = {
+        member.digest for s in snapshots for member in s.snapshot.files.values()
+    }
+    expected = {s.version: s.snapshot.pack() for s in snapshots}
     # Only this test owns the directory, and all writers/readers have stopped.
     cas = Container(tmp_path / "tenants" / tenant / "cas")
     try:
@@ -104,18 +106,18 @@ def test_concurrent_publish_and_offline_orphans(stored, tmp_path):
         assert len(unused) == 1
         losing_text = "落" if versions[0] is None else "止"
         candidate = apply_batch(
-            space.load_book(tenant, book.book_id, base).data,
+            space.load_book(tenant, book.book_id, base).snapshot,
             [replacement(base, losing_text)],
         )
-        assert unused == {candidate.data.files["O/a 1.xhtml"].digest}
+        assert unused == {candidate.snapshot.files["O/a 1.xhtml"].digest}
         cas.delete_objects(list(unused))
         assert set(cas.list_all_objects()) == reachable
     finally:
         cas.close()
     for snapshot in snapshots:
-        assert snapshot.data.pack() == expected[snapshot.version]
+        assert snapshot.snapshot.pack() == expected[snapshot.version]
     space.restore(tenant, book.book_id, current, winner)
-    assert space.load_book(tenant, book.book_id).data.pack() == old
+    assert space.load_book(tenant, book.book_id).snapshot.pack() == old
 
 
 def test_transaction_abort_after_publication_sql(stored, monkeypatch):
@@ -187,4 +189,4 @@ def test_partial_object_write_and_retry(stored, monkeypatch):
     saved, revision = space.commit_batch(tenant, book.book_id, base, patches)
     loaded = space.load_book(tenant, book.book_id)
     assert loaded.version == saved.version_record.version
-    assert loaded.data.pack() == revision.data.pack()
+    assert loaded.snapshot.pack() == revision.snapshot.pack()

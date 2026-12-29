@@ -53,7 +53,7 @@ def ranges(events, chapters, goal=None):
 
 def coverage(key, frame, outcome, team):
     try:
-        chapters = set(range(1, len(inspect_book(frame.data)["chapters"]) + 1))
+        chapters = set(range(1, len(inspect_book(frame.snapshot)["chapters"]) + 1))
     except (ValueError, KeyError):
         chapters = set()
     events = [

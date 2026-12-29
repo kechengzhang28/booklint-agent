@@ -5,8 +5,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..epub import inspect_book
-from ..epub.container import open_container
-from ..epub.snapshot import version_of
+from ..epub.container import open_snapshot
+from ..epub.snapshot import Snapshot
 from .common import MAX_SOURCE_BYTES, TEXT_EXTENSIONS, ToolError, decode_source_lines
 
 MAX_SEARCH_HITS = 5000
@@ -63,7 +63,9 @@ def _find_matches(
     return matches
 
 
-def _search_content(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int, bool]:
+def _search_content(
+    data: Snapshot, args: SearchArgs
+) -> tuple[str, list[dict], int, bool]:
     book = inspect_book(data)
     chapters = book["chapters"]
     if args.spine_index is not None:
@@ -104,11 +106,13 @@ def _search_content(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int
     return book["version"], hits, skipped, truncated
 
 
-def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int, bool]:
-    version = version_of(data)
+def _search_source(
+    data: Snapshot, args: SearchArgs
+) -> tuple[str, list[dict], int, bool]:
+    version = data.version
     hits: list[dict] = []
     skipped = 0
-    with open_container(data) as z:
+    with open_snapshot(data) as z:
         if args.path is not None:
             if args.path != "mimetype" and not args.path.lower().endswith(
                 TEXT_EXTENSIONS
@@ -156,7 +160,7 @@ def _search_source(data: bytes, args: SearchArgs) -> tuple[str, list[dict], int,
     return version, hits, skipped, False
 
 
-def search(data: bytes, args: SearchArgs):
+def search(data: Snapshot, args: SearchArgs):
     """在正文或源码中精确检索，不支持正则。核对命中上下文后再预览替换。"""
     if args.scope == "source":
         version, hits, skipped, truncated = _search_source(data, args)

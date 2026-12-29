@@ -8,7 +8,7 @@ from threading import BoundedSemaphore
 
 from fastapi import HTTPException, Response
 
-from .epub import inspect_book
+from .epub.inspector import inspect_archive
 
 slots = BoundedSemaphore(1)
 
@@ -81,7 +81,7 @@ def validated(data, *, working_copy: bytes | None = None):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:
         if working_copy is None:
-            inspect_book(data)
+            inspect_archive(data)
             return summarize(check(data))
         revised = working_copy
         before = check(data)

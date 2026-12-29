@@ -1,5 +1,6 @@
 import pytest
 from pydantic import ValidationError
+from snapshot_fixture import snapshot
 from test_epub import sample
 
 from booklint.epub import inspect_book
@@ -126,7 +127,7 @@ def test_workspace_import_dedupe_and_commit_batch(tmp_path):
     assert committed.version_record.version != first.original_version
 
     latest = workspace.load_book("tenant-a", first.book_id)
-    assert inspect_book(latest.data)["chapters"][0]["paragraphs"] == [
+    assert inspect_book(latest.snapshot)["chapters"][0]["paragraphs"] == [
         "风声落",
         "风声起",
     ]
@@ -134,7 +135,7 @@ def test_workspace_import_dedupe_and_commit_batch(tmp_path):
     original = workspace.load_book(
         "tenant-a", first.book_id, version=first.original_version
     )
-    assert inspect_book(original.data)["chapters"][0]["paragraphs"] == [
+    assert inspect_book(original.snapshot)["chapters"][0]["paragraphs"] == [
         "风声起",
         "风声起",
     ]
@@ -237,7 +238,7 @@ def test_library_http(tmp_path):
         assert len(client.get(url + "/versions").json()) == 1
         result = commit_edits(ctx, args)
         assert result["changes"][0]["replacement"] == "白云"
-        assert inspect_book(ctx.load().data)["chapters"][0]["paragraphs"] == [
+        assert inspect_book(ctx.load().snapshot)["chapters"][0]["paragraphs"] == [
             "风声起",
             "白云声落",
         ]
@@ -438,11 +439,11 @@ def test_cas_overlay_reuses_members_and_survives_reopen(tmp_path, monkeypatch):
         assert not space.store.exists("a", result["version"])
         fresh = BookWorkspace(FileStore(tmp_path), repo)
         current = fresh.load_book("a", book.book_id)
-        assert isinstance(current.data, Snapshot)
-        assert current.data.pending == {}
-        assert inspect_book(current.data)["version"] == result["version"]
+        assert isinstance(current.snapshot, Snapshot)
+        assert current.snapshot.pending == {}
+        assert inspect_book(current.snapshot)["version"] == result["version"]
         assert (
-            inspect_book(fresh.download_bytes("a", current))["chapters"][0][
+            inspect_book(snapshot(fresh.download_bytes("a", current)))["chapters"][0][
                 "paragraphs"
             ][1]
             == "风声落"
@@ -460,20 +461,26 @@ def test_cas_overlay_reuses_members_and_survives_reopen(tmp_path, monkeypatch):
         container.close()
 
 
-def test_legacy_snapshot_upgrades_on_commit(tmp_path):
+def test_missing_manifest_rejects_load_and_commit(tmp_path):
     repo = _MemoryRepository()
     store = FileStore(tmp_path)
     data = sample()
     legacy = store.put("a", data)
     book = repo.register_original("a", "book", "legacy", legacy)
     space = BookWorkspace(store, repo)
-    assert space.load_book("a", "book").data == data
+    from booklint.storage import StorageError
+
+    with pytest.raises(StorageError, match="清单"):
+        space.load_book("a", "book")
+    with pytest.raises(StorageError, match="清单"):
+        space.commit_batch(
+            "a",
+            "book",
+            book.original_version,
+            [Patch(legacy.version, 1, 1, 2, "起", "落")],
+        )
     assert not (tmp_path / "tenants" / "a" / "cas").exists()
-    space.commit_batch(
-        "a", "book", book.original_version, [Patch(legacy.version, 1, 1, 2, "起", "落")]
-    )
-    assert space.load_book("a", "book").stored.manifest
-    assert space.load_book("a", "book", legacy.version).data == data
+    assert store.get("a", legacy.version) == data
 
 
 def test_cas_missing_object_fails_closed(tmp_path):
@@ -486,11 +493,11 @@ def test_cas_missing_object_fails_closed(tmp_path):
     loaded = space.load_book("a", book.book_id)
     container = Container(tmp_path / "tenants" / "a" / "cas")
     try:
-        container.delete_objects([loaded.data.files["O/b.xhtml"].digest])
+        container.delete_objects([loaded.snapshot.files["O/b.xhtml"].digest])
     finally:
         container.close()
     with pytest.raises(StorageError):
-        loaded.data.pack()
+        loaded.snapshot.pack()
     assert space.download_bytes("a", loaded) == space.store.get(
         "a", book.original_version
     )
@@ -505,3 +512,34 @@ def test_registered_edit_has_no_commit_switch():
     assert TOOLS["edit"][1] is edit
     assert tuple(signature(edit).parameters) == ("book", "args")
     assert all(handler is not commit_edits for _, handler in TOOLS.values())
+
+
+def test_check_uses_exact_original_then_packed_snapshot(tmp_path, monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from booklint.tools import run_tool
+    from booklint.tools.check import CheckArgs
+
+    buf = BytesIO(sample())
+    with ZipFile(buf, "a") as archive:
+        archive.comment = b"original archive only"
+    original = buf.getvalue()
+    space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
+    book = space.import_book("a", original)
+    ctx = BookContext(space, "a", book.book_id)
+    checked = []
+
+    def check(raw):
+        checked.append(raw)
+        return []
+
+    monkeypatch.setattr("booklint.validation.check", check)
+    assert ctx.load().snapshot.pack() != original
+    run_tool(ctx, "check", CheckArgs())
+    version = book.original_version
+    space.commit_batch(
+        "a", book.book_id, version, [Patch(version, 1, 1, 2, "起", "落")]
+    )
+    run_tool(ctx, "check", CheckArgs())
+    assert checked == [original, ctx.load().snapshot.pack()]

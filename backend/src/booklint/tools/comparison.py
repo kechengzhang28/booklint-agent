@@ -1,14 +1,12 @@
 """Read-only, version-pinned resource and paragraph comparison."""
 
 from difflib import SequenceMatcher
-from hashlib import sha256
 from itertools import zip_longest
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..epub import inspect_book
-from ..epub.container import open_container
 from ..epub.snapshot import Snapshot
 from .common import ToolError, read_source_lines
 from .revisions import BookContext, Version
@@ -26,13 +24,8 @@ class DiffArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50, description="单页条数。")
 
 
-def _resources(data: bytes):
-    if isinstance(data, Snapshot):
-        return {name: bytes.fromhex(item.digest) for name, item in data.files.items()}
-    with open_container(data) as archive:
-        return {
-            name: sha256(archive.read(name)).digest() for name in archive.namelist()
-        }
+def _resources(data: Snapshot):
+    return {name: item.digest for name, item in data.files.items()}
 
 
 def _bounds(before: str, after: str):
@@ -59,7 +52,7 @@ def _excerpt(start: int, old: str, new: str):
     )
 
 
-def _resource_changes(left: bytes, right: bytes):
+def _resource_changes(left: Snapshot, right: Snapshot):
     old = _resources(left)
     new = _resources(right)
     for path in sorted(old.keys() | new.keys()):
@@ -159,7 +152,7 @@ def _source_changes(left, right):
             yield {**resource, "warning": "文本相同，文件字节或资源状态已变化"}
 
 
-def _differences(left: bytes, right: bytes, view: str):
+def _differences(left: Snapshot, right: Snapshot, view: str):
     if view == "source":
         yield from _source_changes(left, right)
         return
@@ -209,7 +202,7 @@ def diff(book: BookContext, args: DiffArgs):
     items = []
     total = 0
     if base.version != target.version:
-        for item in _differences(base.data, target.data, args.view):
+        for item in _differences(base.snapshot, target.snapshot, args.view):
             if args.offset <= total < args.offset + args.limit:
                 items.append(item)
             total += 1

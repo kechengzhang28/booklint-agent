@@ -4,11 +4,11 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
+from snapshot_fixture import snapshot
 from test_epub import sample
 
 from booklint.epub.container import parse
 from booklint.epub.relocate import MovePatch
-from booklint.epub.snapshot import version_of
 from booklint.patch import CreatePatch, PatchConflictError, apply_batch
 
 
@@ -31,11 +31,11 @@ def fixture(extra=None):
             dst.writestr(name, files.pop(name, src.read(name)))
         for path, data in files.items():
             dst.writestr(path, data)
-    return out.getvalue()
+    return snapshot(out.getvalue())
 
 
 def move(data, *pairs):
-    return apply_batch(data, [MovePatch(version_of(data), a, b) for a, b in pairs])
+    return apply_batch(data, [MovePatch(data.version, a, b) for a, b in pairs])
 
 
 def test_moving_both_ends_and_package():
@@ -46,7 +46,7 @@ def test_moving_both_ends_and_package():
         ("O/b.xhtml", "O/text/end.xhtml"),
         ("O/book.opf", "package.opf"),
     )
-    with ZipFile(BytesIO(result.data)) as z:
+    with ZipFile(BytesIO(result.snapshot.pack())) as z:
         assert z.read("Images/图.png") == b"binary"
         assert b'full-path="package.opf"' in z.read("META-INF/container.xml")
         assert b'href="O/text/end.xhtml"' in z.read("package.opf")
@@ -114,7 +114,7 @@ def test_batch_conflicts():
         apply_batch(
             data,
             [
-                MovePatch(version_of(data), "O/b.xhtml", "end.xhtml"),
-                CreatePatch(version_of(data), "other.css", "p{}"),
+                MovePatch(data.version, "O/b.xhtml", "end.xhtml"),
+                CreatePatch(data.version, "other.css", "p{}"),
             ],
         )

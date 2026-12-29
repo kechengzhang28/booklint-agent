@@ -4,6 +4,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
+from snapshot_fixture import snapshot
 from test_epub import sample
 
 from booklint.tools.catalog import ListArgs, list_entries
@@ -30,7 +31,7 @@ def book(doc=None, *, ncx=False, chapter=None):
 
 
 def nav(data, **args):
-    return list_entries(data, ListArgs(view="navigation", **args))
+    return list_entries(snapshot(data), ListArgs(view="navigation", **args))
 
 
 def test_navigation_paths_ids_and_pagination():
@@ -59,7 +60,7 @@ def test_navigation_paths_ids_and_pagination():
         "invalid_href",
         "invalid_href",
     ]
-    issues = list_entries(data, ListArgs(view="navigation_issues", limit=1))
+    issues = list_entries(snapshot(data), ListArgs(view="navigation_issues", limit=1))
     assert issues["total"] == 5 and issues["summary"] == report["summary"]
     assert issues["items"][0] == report["items"][2]
     result = nav(data, offset=1, limit=1)

@@ -4,10 +4,10 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
+from snapshot_fixture import snapshot
 from test_epub import sample
 
 from booklint.epub.deletion import DeleteConflictError, DeletePatch
-from booklint.epub.snapshot import version_of
 from booklint.patch import CreatePatch, SourcePatch, apply_batch
 
 
@@ -30,11 +30,11 @@ def fixture(extra=None, manifest=""):
             dest.writestr(name, content)
         for name, content in files.items():
             dest.writestr(name, content)
-    return output.getvalue()
+    return snapshot(output.getvalue())
 
 
 def remove(data, *paths):
-    return apply_batch(data, [DeletePatch(version_of(data), path) for path in paths])
+    return apply_batch(data, [DeletePatch(data.version, path) for path in paths])
 
 
 @pytest.mark.parametrize(
@@ -85,7 +85,10 @@ def test_omit_together_without_cascade():
     )
     result = remove(data, "O/style.css", "O/old.png")
     assert result.paths == ["O/old.png", "O/style.css"]
-    with ZipFile(BytesIO(result.data)) as z, ZipFile(BytesIO(data)) as old:
+    with (
+        ZipFile(BytesIO(result.snapshot.pack())) as z,
+        ZipFile(BytesIO(data.pack())) as old,
+    ):
         assert set(z.namelist()) == set(old.namelist()) - set(result.paths)
         assert all(z.read(n) == old.read(n) for n in z.namelist())
 
@@ -108,7 +111,7 @@ def test_incomplete_scan_rejects_deletion(path, content):
 
 def test_delete_conflicts():
     data = fixture()
-    version = version_of(data)
+    version = data.version
     delete = DeletePatch(version, "O/style.css")
     with pytest.raises(DeleteConflictError):
         apply_batch(data, [delete, delete])
@@ -125,8 +128,8 @@ def test_delete_conflicts():
 def test_navigation_cannot_be_deleted_with_manifest_edit():
     item = '<item id="nav" properties="nav" href="nav.xhtml" media-type="application/xhtml+xml"/>'
     data = fixture({"O/nav.xhtml": "<html/>"}, item)
-    version = version_of(data)
-    with ZipFile(BytesIO(data)) as z:
+    version = data.version
+    with ZipFile(BytesIO(data.pack())) as z:
         column = z.read("O/book.opf").decode().index(item)
     with pytest.raises(ValueError):
         apply_batch(
