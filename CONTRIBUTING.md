@@ -22,6 +22,23 @@ uv run python smoke.py
 
 测试使用自制或获准公开的样本。请勿提交私人书稿、凭证、运行日志或生成的静态文件。
 
+## 实验框架与文档检查
+
+回到仓库根目录执行。根目录的 `uv run --project backend pytest -q` 和在 backend 内运行 pytest 都只收集后端测试。实验框架使用独立环境。若缺少 `config/settings.toml`，先复制 `config/settings.example.toml` 到该路径。请勿覆盖已有配置。
+
+```sh
+uv sync --project evaluation --locked
+uv run --project evaluation --locked ruff check evaluation
+uv run --project evaluation --locked ruff format --check evaluation
+uv run --project evaluation --locked pytest evaluation/tests -q
+uv run --project evaluation --locked booklint-eval validate smoke
+uv run --project evaluation --locked booklint-eval validate full
+pnpm --dir docs install --frozen-lockfile
+pnpm --dir docs build
+```
+
+以上实验检查不调用外部模型。仅在明确需要真实实验时使用 `run`。本地交接记录、私有书籍和实验输出不要提交。
+
 ## 《灯塔来信》HTTP 端到端测试
 
 在仓库根目录运行以下命令，需要 Docker Compose 和 uv。首次构建需要下载镜像与依赖。

@@ -34,6 +34,7 @@ Run before declaring a task done (see `CONTRIBUTING.md`):
 5. `uv run --project backend ruff format --check`
 6. `uv run --project backend pytest -q`
 7. `uv run --project backend python backend/smoke.py`
+8. Run the offline evaluation checks in `CONTRIBUTING.md` separately. Root pytest defaults to `backend/tests` only.
 
 ## Boundaries
 

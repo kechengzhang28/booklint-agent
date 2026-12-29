@@ -35,6 +35,16 @@ jobs:
           pnpm --dir frontend check
           pnpm --dir frontend test
           pnpm --dir frontend build
+      - name: Check evaluation package and public suites offline
+        run: |
+          uv sync --project evaluation --locked
+          uv run --project evaluation --locked ruff check evaluation
+          uv run --project evaluation --locked ruff format --check evaluation
+          uv run --project evaluation --locked pytest evaluation/tests -q
+          cp config/settings.example.toml config/settings.toml
+          uv run --project evaluation --locked booklint-eval validate smoke
+          uv run --project evaluation --locked booklint-eval validate full
+          rm config/settings.toml
       - working-directory: backend
         run: |
           uv sync --locked
