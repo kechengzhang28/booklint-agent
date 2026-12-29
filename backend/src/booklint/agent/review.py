@@ -244,7 +244,9 @@ async def review_book(
         checkpointer=saver,
         middleware=middleware,
     )
-    config = {"recursion_limit": MAX_GRAPH_STEPS}
+    from .local_trace import callbacks
+
+    config = {"recursion_limit": MAX_GRAPH_STEPS, "callbacks": callbacks()}
     inputs = {"messages": [*history, {"role": "user", "content": request}]}
     if saver:
         config["configurable"] = {"thread_id": str(saver.run.id)}

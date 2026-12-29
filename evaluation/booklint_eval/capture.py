@@ -1,0 +1,88 @@
+import difflib
+from .books import open_container, save, read
+from .config import source
+from booklint.agent.local_trace import scrub
+
+
+def changes(before, after):
+    result = {}
+    with open_container(before) as a, open_container(after) as b:
+        for n in sorted(set(a.namelist()) | set(b.namelist())):
+            if n not in b.namelist():
+                result[n] = "removed"
+                continue
+            if n not in a.namelist():
+                result[n] = "added"
+                continue
+            old = a.read(n)
+            new = b.read(n)
+            if old == new:
+                continue
+            try:
+                result[n] = list(
+                    difflib.unified_diff(
+                        old.decode().splitlines(True), new.decode().splitlines(True)
+                    )
+                )
+            except UnicodeDecodeError:
+                result[n] = "binary"
+    return result
+
+
+def evidence(path, output):
+    file = path.with_name("errors.json")
+    if path.name != "input.epub" or not file.exists():
+        return []
+    rows = []
+    with open_container(output) as z:
+        for e in read(file)["errors"]:
+            text = z.read(e["path"]).decode() if e["path"] in z.namelist() else ""
+            context = e["context"]
+            original = context in text
+            injected = context.replace(e["original"], e["injected"], 1) in text
+            rows.append(
+                dict(
+                    id=e["id"],
+                    confirmed=e["confirmed"],
+                    detected=None,
+                    status="restored"
+                    if original and not injected
+                    else "unchanged"
+                    if injected and not original
+                    else "unknown",
+                )
+            )
+    return rows
+
+
+def collect(d, folder, task, state):
+    runs = d.snapshot()
+    if d.cfg["capture"]["level"] != "minimal":
+        save(folder / "conversation.json", scrub(runs))
+    state["usage"] = [
+        ((r.get("result") or {}).get("report") or {}).get("usage", {}) for r in runs
+    ]
+    for name, bid in zip(task["books"], runs[-1]["book_ids"], strict=True):
+        path = source(name)
+        before = path.read_bytes()
+        after = d.export(bid)
+        (folder / f"{bid}.epub").write_bytes(after)
+
+        def check(data):
+            response = d.client.post("epub/validate", content=data)
+            return (
+                response.json()
+                if response.is_success
+                else {"error": response.status_code}
+            )
+
+        save(
+            folder / f"{bid}.json",
+            dict(
+                book=name,
+                before=check(before),
+                after=check(after),
+                changes=changes(before, after),
+                errors=evidence(path, after),
+            ),
+        )
