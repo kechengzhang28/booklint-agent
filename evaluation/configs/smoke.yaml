@@ -1,0 +1,3 @@
+name: smoke
+scenarios: [A1, A2]
+books: [station]

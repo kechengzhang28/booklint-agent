@@ -113,6 +113,15 @@ def plan(config, books=None, repeat=None):
         if name == "A5" and len(hashes) < 2:
             raise ValueError("A5 requires two books")
         groups = [ids] if name == "A5" else [[n] for n in ids]
+        if not books and cfg.name in ("core", "full", "interaction"):
+            groups = [
+                {
+                    "A5": ["station", "001-lighthouse"],
+                    "C1": ["long"],
+                    "C2": ["station:input"],
+                    "A6": ["001-lighthouse"],
+                }.get(name, ["station"])
+            ]
         for group in groups:
             for _ in range(cfg.execution.repeat):
                 tasks.append(dict(scenario=name, books=group))

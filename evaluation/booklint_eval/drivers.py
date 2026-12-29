@@ -24,7 +24,11 @@ class Driver(ExitStack):
         if self.cfg["driver"] == "api":
             for path in paths:
                 self.books.append(
-                    self.client.post("books", content=path.read_bytes())
+                    self.client.post(
+                        "books",
+                        headers={"Content-Type": "application/epub+zip"},
+                        content=path.read_bytes(),
+                    )
                     .raise_for_status()
                     .json()["book_id"]
                 )
