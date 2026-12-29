@@ -1,0 +1,156 @@
+"""Opt-in local Chrome acceptance with the product graph and a scripted model."""
+
+import asyncio
+import json
+import re
+import socket
+import threading
+import time
+from contextlib import asynccontextmanager
+
+import uvicorn
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from langchain_core.messages import AIMessage
+from live_browser import main
+from playwright.sync_api import expect, sync_playwright
+from test_interaction import answer, done, tool
+from test_multi import second
+from test_review import Script, edit
+from test_scheduler import job as job
+
+from booklint.app import static
+from booklint.library import current_tenant, router, workspace
+from booklint.sessions import router as sessions
+from booklint.shelf import router as shelf
+
+
+def test_local_ui(job, monkeypatch):
+    scheduler, first = job
+
+    def respond(self, messages, *args, **kwargs):
+        last = messages[-1]
+        if last.type == "human":
+            return answer(tool("check"))
+        result = json.loads(last.content)
+        if last.name == "check":
+            if "任务模式：report" in messages[0].text:
+                return answer(done())
+            return answer(
+                tool(
+                    "preview_source",
+                    expected_version=result["result"]["version"],
+                    changes=[
+                        dict(
+                            path="EPUB/nav.xhtml",
+                            line=1,
+                            original="lost.xhtml",
+                            replacement="chapter-2.xhtml",
+                        )
+                    ],
+                )
+            )
+        return answer(
+            AIMessage(
+                content=json.dumps(
+                    dict(summary="已预览", preview_id=result["preview_id"])
+                )
+            )
+        )
+
+    monkeypatch.setattr(Script, "_generate", respond)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.scheduler = scheduler
+        task = asyncio.create_task(scheduler.serve())
+        try:
+            yield
+        finally:
+            scheduler.stopping = True
+            scheduler.wake.set()
+            await task
+
+    app = FastAPI(lifespan=lifespan)
+    for routes in (router, sessions, shelf):
+        app.include_router(routes)
+    app.dependency_overrides[workspace] = lambda: scheduler.space
+    app.dependency_overrides[current_tenant] = lambda: scheduler.store.tenant
+    app.mount("/", StaticFiles(directory=static, html=True))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("BOOKLINT_E2E_PORT", str(sock.getsockname()[1]))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        worker = threading.Thread(
+            target=server.run, kwargs={"sockets": [sock]}, daemon=True
+        )
+        worker.start()
+        try:
+            for _ in range(200):
+                if server.started:
+                    break
+                time.sleep(0.05)
+            assert server.started
+            main()
+            interaction(scheduler, first, sock.getsockname()[1], monkeypatch)
+        finally:
+            server.should_exit = True
+            worker.join(timeout=10)
+
+
+def interaction(scheduler, first, port, monkeypatch):
+    store = scheduler.store
+    ids = [first.book_id, second(scheduler).book_id]
+    session = store.create("等待用户")
+    batch = store.create("部分交付")
+    actions = iter(
+        [
+            tool("ask_user", question="是否保留书名？", options=["保留"]),
+            done(),
+            tool("check", book_id=ids[0]),
+            tool("check", book_id=ids[1]),
+            tool("preview_text", book_id=ids[0], **edit(first.current_version)),
+        ]
+    )
+
+    def respond(self, messages, *args, **kwargs):
+        action = next(actions, None)
+        if action:
+            return answer(action)
+        ticket = json.loads(messages[-1].text)["preview_id"]
+        return answer(
+            AIMessage(
+                content=json.dumps(
+                    dict(summary="修订", previews=dict.fromkeys(ids, ticket))
+                )
+            )
+        )
+
+    monkeypatch.setattr(Script, "_generate", respond)
+    store.submit(session, first.book_id, "请先确认", "report", "script")
+    with sync_playwright() as engine:
+        browser = engine.chromium.launch(channel="chrome", headless=True)
+        page = browser.new_page()
+        page.set_default_timeout(15000)
+        page.goto(f"http://127.0.0.1:{port}")
+        nav = page.locator("nav")
+        nav.get_by_text("等待用户", exact=True).click()
+        page.get_by_text("是否保留书名？", exact=True).wait_for()
+        page.get_by_label("描述任务").fill("只处理正文")
+        page.get_by_role("button", name="发送", exact=True).click()
+        page.get_by_text("待读取 · 只处理正文", exact=True).wait_for()
+        page.get_by_role("button", name=re.compile(r"^保\s*留$")).click()
+        page.get_by_role("button", name=re.compile(r"^答\s*复$")).click()
+        page.locator(".agent-turn").get_by_text("已完成", exact=True).first.wait_for()
+        store.submit(batch, None, "校对两本书", "repair", "script", book_ids=ids)
+        nav.get_by_text("部分交付", exact=True).click()
+        page.locator(".agent-turn").get_by_text(
+            "处理失败", exact=False
+        ).first.wait_for()
+        expect(page.get_by_role("button", name="下载 EPUB", exact=True)).to_have_count(
+            1
+        )
+        nav.get_by_text("等待用户", exact=True).click()
+        expect(page.locator(".agent-turn")).to_have_count(1)
+        expect(page.locator(".agent-turn")).to_contain_text("已读取 · 只处理正文")
+        browser.close()

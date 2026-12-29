@@ -22,3 +22,15 @@ export function sendAction(
 	if (shift || composing) return "newline";
 	return alt || queue ? "queue" : "steer";
 }
+
+// Only transient events belong to one run. Session changes still trigger a refresh.
+export function acceptsProgress(
+	kind: string,
+	runId: string | null,
+	running: string | undefined,
+) {
+	return (
+		!["tool_start", "tool_result", "text_delta"].includes(kind) ||
+		(running !== undefined && runId === running)
+	);
+}

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Access, Report } from "./AgentBooks";
-import { appendDelta } from "./agentEvents";
+import { acceptsProgress, appendDelta } from "./agentEvents";
 
 export type Question = {
 	id: string;
@@ -103,7 +103,21 @@ export function useSession(id: string) {
 	}, [reload]);
 	const [draft, setDraft] = useState({ id: "", text: "" });
 	const cursor = snapshot.data?.cursor;
-	const refresh = snapshot.refetch;
+	const running = snapshot.data?.runs.find(
+		(run) => run.status === "running",
+	)?.id;
+	const clearProgress = useCallback(() => {
+		setActivity("");
+		setProgress([]);
+		setDraft({ id: "", text: "" });
+	}, []);
+	const previousRun = useRef(running);
+	useEffect(() => {
+		if (previousRun.current === running) return;
+		previousRun.current = running;
+		clearProgress();
+	}, [running, clearProgress]);
+
 	useEffect(() => {
 		if (!id || cursor === undefined || !network) return;
 		const source = new EventSource(
@@ -119,11 +133,13 @@ export function useSession(id: string) {
 			if (event.session_id !== id) return;
 			if (event.kind === "reset") {
 				source.close();
-				void refresh();
+				clearProgress();
+				void reload();
 				return;
 			}
 			if (event.seq <= last) return;
 			last = event.seq;
+			if (!acceptsProgress(event.kind, event.run_id, running)) return;
 			if (event.kind === "tool_start") {
 				setActivity(`正在调用 ${event.payload.name}`);
 				return;
@@ -144,12 +160,7 @@ export function useSession(id: string) {
 				setDraft((value) => appendDelta(value, event.payload));
 				return;
 			}
-			if (event.kind === "status") {
-				setActivity("");
-				setProgress([]);
-				setDraft({ id: "", text: "" });
-			}
-			void refresh();
+			void reload();
 		}
 		for (const name of [
 			"reset",
@@ -169,7 +180,7 @@ export function useSession(id: string) {
 			source.addEventListener(name, receive as EventListener);
 		}
 		return () => source.close();
-	}, [id, cursor, refresh, network]);
+	}, [id, cursor, reload, network, running, clearProgress]);
 	return {
 		snapshot,
 		activity,
