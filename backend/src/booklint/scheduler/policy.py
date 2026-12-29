@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 
 from langchain.agents.middleware import wrap_model_call, wrap_tool_call
 from langchain_core.exceptions import ContextOverflowError
@@ -67,17 +68,21 @@ def compose(messages, supplement, settled, context_note):
     return result
 
 
-def context_policy(scheduler, run, state, selection):
-    context = state.context
-    compression = selection.compression
+@asynccontextmanager
+async def model_slot(scheduler, spec, verify, *args):
+    async with scheduler.slots[spec.id]:
+        current = await asyncio.to_thread(verify, *args)
+        yield current
+
+
+def summary_generator(scheduler, context, compression, verify, *args):
     compressor = None
 
     async def generate(material):
         nonlocal compressor
         if compressor is None:
             compressor = await asyncio.to_thread(scheduler.model_factory, compression)
-        async with scheduler.slots[compression.id]:
-            await asyncio.to_thread(scheduler.store.heartbeat, run)
+        async with model_slot(scheduler, compression, verify, *args):
             try:
                 async with asyncio.timeout(compression.request_timeout_seconds):
                     response = await compressor.ainvoke(
@@ -88,6 +93,16 @@ def context_policy(scheduler, run, state, selection):
                 raise SummaryError from exc
         context.calls.append(usage(response))
         return response.text
+
+    return generate
+
+
+def context_policy(scheduler, run, state, selection):
+    context = state.context
+    compression = selection.compression
+    generate = summary_generator(
+        scheduler, context, compression, scheduler.store.heartbeat, run
+    )
 
     @wrap_model_call
     async def prepare_context(request, handler):
@@ -158,8 +173,9 @@ def context_policy(scheduler, run, state, selection):
             )
             context.visible = set(visible_skills(messages))
             try:
-                async with scheduler.slots[selection.main.id]:
-                    latest = await asyncio.to_thread(inbox.before_model, run)
+                async with model_slot(
+                    scheduler, selection.main, inbox.before_model, run
+                ) as latest:
                     if len(latest) != len(instructions):
                         continue
                     messages = compose(

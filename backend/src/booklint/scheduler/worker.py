@@ -8,7 +8,7 @@ from langchain.agents.middleware import wrap_model_call
 from langchain.tools import tool
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ..agent.context import SUMMARY_PROMPT, cost, dump, fit, remaining, visible_skills
+from ..agent.context import cost, dump, fit, remaining, visible_skills
 from ..agent.guard import NoProgressError, protection
 from ..agent.models import model_timeout
 from ..agent.probe import usage
@@ -16,6 +16,7 @@ from ..agent.review import MAX_GRAPH_STEPS, Review
 from ..tools.agent import AGENT_TOOLS
 from .checkpoint import RunSaver
 from .ledger import failure
+from .policy import model_slot, summary_generator
 from .proposals import FrozenBook, describe
 from .task_tools import SKILLS, task_tools
 from .usage import ModelCalls
@@ -64,16 +65,9 @@ async def perform(team, task_id, item, history):
     model = await asyncio.to_thread(scheduler.model_factory, spec)
     compression = team.selection.compression
 
-    async def generate(material):
-        compressor = await asyncio.to_thread(scheduler.model_factory, compression)
-        async with scheduler.slots[compression.id]:
-            async with asyncio.timeout(compression.request_timeout_seconds):
-                response = await compressor.ainvoke(
-                    [("system", SUMMARY_PROMPT), ("human", material)],
-                    config={"tags": ["compression"]},
-                )
-        state.context.calls.append(usage(response))
-        return response.text
+    generate = summary_generator(
+        scheduler, state.context, compression, team.latest, task_id, key
+    )
 
     @wrap_model_call
     async def child_context(request, handler):
@@ -101,8 +95,7 @@ async def perform(team, task_id, item, history):
             pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
             messages = messages[:pos] + supplement + messages[pos:]
         state.context.visible = set(visible_skills(messages))
-        async with scheduler.slots[spec.id]:
-            await asyncio.to_thread(team.latest, task_id, key)
+        async with model_slot(scheduler, spec, team.latest, task_id, key):
             response = await handler(request.override(messages=messages))
             state.context.seen = len(data["messages"])
             return response
