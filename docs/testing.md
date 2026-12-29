@@ -139,3 +139,14 @@ BOOKLINT_E2E_PORT=18080 uv run --project backend --locked --with playwright pyth
 TEST_DATABASE_URL=postgresql://<user>:<pass>@localhost/<db> \
   uv run --project backend --locked pytest -q backend/tests/test_guard.py
 ```
+
+## 检查点测量
+
+配置隔离库 TEST_DATABASE_URL，在 backend 运行 `uv run pytest -s -q tests/measure_checkpoint.py`。使用脚本模型，提交前模拟中断。记录紧凑 UTF-8 JSON 大小、写入次数和重新领取租约至解码完成的耗时，不含模型推理。累计字节表示各次序列化数据量之和，不代表磁盘占用。
+
+| 历史轮数（每轮 4000 字） | 预览数 | 写入次数 | 峰值字节 | 累计字节 | 恢复毫秒 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1 | 5 | 3400 | 10407 | 17.79 |
+| 3 | 12 | 27 | 74737 | 1686933 | 328.40 |
+
+本地 PostgreSQL 17 单次观测，同时改变了历史和预览数量，无法单独归因。保留最新完整检查点，后续用相同历史和不同预览次数分离测量后再评估增量存储。
