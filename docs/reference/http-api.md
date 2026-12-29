@@ -11,6 +11,8 @@
 
 ## 基础与阅读页接口
 
+`/dev` 保留临时预览来调试解析和校验。实验框架也会调用 `POST /api/epub/validate` 对比修复前后的诊断。首页持久化上传请用 `POST /api/books`。
+
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 健康检查，返回 `{"service":"booklint-agent","status":"ok"}` |
@@ -80,12 +82,20 @@
 
 ## 运行中消息与事件流
 
-以下路径以 `/api/sessions` 为前缀。未配置调度器返回 503。任务始终绑定发送时的单本书、模型与权限。
+以下路径以 `/api/sessions` 为前缀。未配置调度器返回 503。任务绑定发送时的书籍范围、模型与权限。用 `book_id` 指定单书，或用 `book_ids` 指定多书。
+
+例如，先向 `POST /api/sessions` 提交 `{"title":"检查目录"}`，得到 `{"id":"会话 UUID"}`。再调用 `POST /api/sessions/{session}/runs`，其中书籍 ID 来自书库导入响应。
+
+```json
+{"book_ids":["书籍 ID 1","书籍 ID 2"],"mode":"report","prompt":"分别检查两本书的目录"}
+```
+
+收到 `202` 和 `{"id":"任务 UUID"}` 后，读取 `GET /api/sessions/{session}/snapshot`。若响应的 `cursor` 为 17，则订阅 `GET /api/sessions/{session}/events?after=17`。收到 `reset` 时重新读取快照和游标，无需再次提交任务。
 
 | 请求 | 行为 |
 | --- | --- |
 | POST / | 提交 `{"title":"目录检查"}` 创建会话，返回 id。也可直接请求无尾斜线的前缀 |
-| POST /{session}/runs | 提交 `{"book_id":"书籍 ID","prompt":"检查目录","mode":"report","autonomy":"standard"}`，返回 202 和任务 id。可选 request_id（UUID，用于请求去重）、model_id、compression_model_id |
+| POST /{session}/runs | 提交 `{"book_id":"书籍 ID","prompt":"检查目录","mode":"report","autonomy":"standard"}`，返回 202 和任务 id。可选 request_id（UUID，用于请求去重）、`model_id`、`compression_model_id`、`subagent_model_id` |
 | GET /{session}/snapshot | 返回同一时点的 runs 和 cursor，含问题、答复、指令、已读序号、计划和结果 |
 | POST /runs/{run}/messages | 提交 `{"message_id":"客户端生成的 UUID","text":"保留繁体"}` 引导任务。回答问题时另传 question_id。重试复用相同消息编号 |
 | PATCH /queue/{run} | 提交 `{"text":"新的要求"}` 编辑尚未启动的排队任务 |

@@ -4,23 +4,23 @@ layout: home
 hero:
   name: booklint-agent
   text: 本地 EPUB 检查与修复应用
-  tagline: FastAPI + Python 3.12 / React 19 + TypeScript，聚焦安全解析、诊断工具与版本化工作副本。
+  tagline: 从书库选书，在对话里检查、修复和复核 EPUB，用本地实验验证 Agent 的改进。
   actions:
     - theme: brand
       text: 快速开始
       link: /getting-started
     - theme: alt
-      text: 工作台工具
-      link: /reference/tools
+      text: 实验与回归
+      link: /testing
     - theme: alt
       text: HTTP 接口
       link: /reference/http-api
 
 features:
-  - title: 安全读取内核
-    details: 严格限制文件大小、解压总量与 XML 实体解析，避免执行或渲染不可信标记。
-  - title: 诊断与受控编辑工具
-    details: 内置 inspect、list、read、search、check、edit、diff 七项工作台工具，以及面向模型的只读与预览工具适配层。
-  - title: 版本化工作副本
-    details: 按租户隔离的文件级对象存储与 PostgreSQL 版本清单（RLS + 乐观锁），预览与提交严格分离。
+  - title: 书籍管理
+    details: 持久化导入，按书名或作者搜索，批量选择、导出和恢复版本。
+  - title: Agent 对话
+    details: 引用一本或多本书，选择只检查或允许修复，随时追踪进度并补充要求。
+  - title: 本地实验
+    details: booklint-eval 提供浏览器与 HTTP 两种入口，支持固定样本、运行追踪和基准复跑。
 ---

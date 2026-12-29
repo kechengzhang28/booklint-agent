@@ -1,25 +1,58 @@
 # booklint-agent
 
-本地 EPUB 检查与修复应用（FastAPI + Python 3.12 / React 19 + TypeScript），正在开发中。
-
-当前已支持：
-- 单本 EPUB 只读预览、按阅读顺序切换章节与全文精确搜索
-- EPUBCheck 前后校验、单处重复中文标点审核与修订版导出
-- 开发者工作台（`/dev`）及 7 个工具：`inspect`、`list`、`read`、`search`、`check`、`edit`、`diff`
-- 按租户隔离的 disk-objectstore 文件级工作空间、PostgreSQL 版本清单与 RLS（`storage/postgres.py`）和工作副本服务（`workspace.py`）
-- 工作台支持容错导入、源码搜索与替换、导航目标检查，以及新增、移动和受控删除书内文件
-- 持久化书库 API（`/api/books`）、批量补丁预览与提交、版本恢复和下载
-
-首页提供 Agent 对话与书籍管理。上传会持久化到本地书库。只想临时阅读时，请在开发者工作台展开「临时阅读与搜索」。
+在本机管理 EPUB，和 Agent 对话检查或修复一本或多本书。可以先只读检查，再决定是否允许保存。修订后可比较版本、恢复旧版并导出 EPUB。
 
 ## 快速启动
 
+准备 Docker Compose。首次部署在仓库根目录生成数据库密码，已有 `.env` 时跳过第一条命令。
+
 ```sh
 docker run --rm -v "${PWD}:/work" python:3.12-slim python -c "import secrets; open('/work/.env','x').write('POSTGRES_PASSWORD='+secrets.token_hex(32))"
+```
+
+使用 Agent 前，将 `config/settings.example.toml` 复制为 `config/settings.toml`，设置默认模型和模型池。把供应商密钥写入 `.env` 中与 `api_key_env` 同名的变量，勿提交这两个文件。容器访问宿主机模型时，请使用能从容器访问的地址。未配置模型时仍可使用书库和开发工具。
+
+```sh
 docker compose up -d --build --wait
 ```
 
-访问 <http://127.0.0.1:18080>（新对话）或 <http://127.0.0.1:18080/dev>（工具工作台）。当前无登录功能，仅限本机访问。
+打开 [本地首页](http://127.0.0.1:18080)。当前没有登录功能，请保持本机访问。
+
+1. **书籍管理**　导入 EPUB，选中一本或多本发起对话。首页上传会保存到本地书库。
+2. **Agent 对话**　输入「检查目录和正文，先别修改」，选「仅检查」后发送。需要修改时开启「允许修复」，查看任务进度、修改记录及交付物。
+3. **验证与实验**　使用 [booklint-eval](evaluation/README.md) 验证公开样书套件、模拟用户操作和复跑本地基准。实际运行会向配置的模型发送内容，可能产生费用。
+
+## 离线验证
+
+已配置模型池后，在仓库根目录执行以下命令。校验配置不会请求模型。
+
+```sh
+uv run --project backend --locked pytest -q
+uv run --project evaluation --locked pytest evaluation/tests -q
+uv run --project evaluation --locked booklint-eval validate smoke
+uv run --project evaluation --locked booklint-eval validate full
+```
+
+[开发者工作台](http://127.0.0.1:18080/dev) 保留临时阅读、搜索和逐项工具调试。开发环境搭建和 PostgreSQL、Docker 验收见[贡献指南](CONTRIBUTING.md)。
+
+## 文档索引
+
+- [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
+- [核心概念](docs/concepts.md) — 两种版本摘要、三态诊断与预览/提交机制
+- [端到端修复流程](docs/guides/repair-workflow.md) — 用《灯塔来信》样书走通诊断、定位、修改与导出
+- [HTTP 接口](docs/reference/http-api.md) — API 路由、书库接口与错误状态码
+- [工作台工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式
+- [模型工具适配层](docs/reference/agent-tools.md) — Python 适配层白名单、锚点解析与错误恢复
+- [后端与项目架构](docs/architecture.md) — 数据流、模块职责与权限边界
+- [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、清单升级与冷备恢复
+- [测试与回归](docs/testing.md) — 本地测试、数据库验收、Docker E2E 与组合回归
+- [贡献指南](CONTRIBUTING.md) — 提交前检查与开发规范
+- [AGENTS.md](AGENTS.md) — 仓库编码约定与自动化检查清单
+
+
+
+<details>
+<summary>开发演练与分阶段说明（Phase 3–4.5）</summary>
 
 ## Phase 4.5 产品界面
 
@@ -110,20 +143,6 @@ PostgreSQL 保存会话、任务和最近一个完整 LangGraph 步骤的检查�
 
 主 Agent 用 read_proposal 查看证据与差异，通过 review_proposal 接受、拒绝或暂缓。接受后先更新任务私有工作副本，任务结束时复检有净变化的版本。report 任务拒绝采用修改。接受后若用户补充了要求，主 Agent 须重新核对并明确保留草稿，否则不发布。版本冲突时不会覆盖书库中的其他修改。
 
-## 文档索引
-
-- [快速开始](docs/getting-started.md) — Docker 部署、源码启动、环境变量与解析限制
-- [核心概念](docs/concepts.md) — 两种版本摘要、三态诊断与预览/提交机制
-- [端到端修复流程](docs/guides/repair-workflow.md) — 用《灯塔来信》样书走通诊断、定位、修改与导出
-- [HTTP 接口](docs/reference/http-api.md) — API 路由、书库接口与错误状态码
-- [工作台工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式
-- [模型工具适配层](docs/reference/agent-tools.md) — Python 适配层白名单、锚点解析与错误恢复
-- [后端与项目架构](docs/architecture.md) — 数据流、模块职责与权限边界
-- [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、清单升级与冷备恢复
-- [测试与回归](docs/testing.md) — 本地测试、数据库验收、Docker E2E 与组合回归
-- [贡献指南](CONTRIBUTING.md) — 提交前检查与开发规范
-- [AGENTS.md](AGENTS.md) — 仓库编码约定与自动化检查清单
-
 
 ## Phase 3.7 多书任务与交付
 
@@ -141,3 +160,6 @@ PostgreSQL 保存会话、任务和最近一个完整 LangGraph 步骤的检查�
 保护逻辑比较参数、结果与快照。新章节、分页游标及修改后的复检可继续执行。任务计划、书名、覆盖反馈和子任务报告均作为数据提供，不授予访问权限。图执行上限为 512 步，仍受运行超时约束。
 
 在隔离 PostgreSQL 库上配置 TEST_DATABASE_URL 后，运行 `uv run --project backend --locked pytest -q backend/tests/test_guard.py` 验证循环、恢复与越权场景。测试使用自制 EPUB 和脚本模型，不消耗在线模型额度。
+
+
+</details>

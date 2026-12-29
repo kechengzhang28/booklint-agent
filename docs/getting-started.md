@@ -19,7 +19,9 @@ docker run --rm -v "${PWD}:/work" python:3.12-slim \
   python -c "import secrets; open('/work/.env','x').write('POSTGRES_PASSWORD='+secrets.token_hex(32))"
 ```
 
-### 2. 启动服务
+### 2. 配置模型并启动服务
+
+启用对话需要将 `config/settings.example.toml` 复制为 `config/settings.toml`，设置默认模型和可选模型。供应商密钥写入本地 `.env` 中与 `api_key_env` 同名的变量。使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时可使用书库与开发工作台。
 
 ```sh
 docker compose up -d --build --wait
@@ -28,11 +30,17 @@ docker compose ps
 
 启动后可访问：
 
-- 阅读页：<http://127.0.0.1:18080>
+- 新对话与书籍管理：<http://127.0.0.1:18080>
 - 开发者工作台：<http://127.0.0.1:18080/dev>
 - 健康检查：<http://127.0.0.1:18080/api/health>
 
 应用容器以非 root 用户（`10001:10001`）运行，书库卷挂载在 `/data`。PostgreSQL 17 服务名为 `db`，数据库名为 `booklint`，仅在容器网络内可达。
+
+### 第一次检查
+
+在「书籍管理」导入 `cases/synthetic/station/input.epub`，选中它并发起对话。选择「仅检查」并发送「帮我检查目录链接」。需要修复时切换为「允许修复」，再要求修复失效链接。完成后查看修改、下载或恢复版本。
+
+开发者需要临时查看未入库的文件时，可在 `/dev` 使用临时阅读与搜索。开发工具的手工调用流程见[端到端修复](./guides/repair-workflow.md)。
 
 ### 常用运维命令
 
