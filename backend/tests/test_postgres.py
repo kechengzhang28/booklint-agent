@@ -182,3 +182,47 @@ def test_upgrade_v1_manifest(tmp_path):
     assert (
         workspace.download_bytes(tenant, workspace.load_book(tenant, "current")) == data
     )
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
+)
+def test_upgrade_keeps_manifest_and_cas_readable(tmp_path):
+    from psycopg.types.json import Jsonb
+    from test_epub import sample
+
+    from booklint.epub.snapshot import encode
+    from booklint.migrate import migrate_schema
+    from booklint.storage import FileStore
+    from booklint.storage.cas import ObjectStore
+
+    raw = sample()
+    store = FileStore(tmp_path)
+    original = store.put("tenant", raw)
+    objects = ObjectStore(store.root, "tenant")
+    frame = objects.ingest(raw, original.version)
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        conn.execute("CREATE SCHEMA upgrade_manifest")
+        conn.execute("SET LOCAL search_path=upgrade_manifest")
+        conn.execute(load_schema_sql())
+        conn.execute("CREATE TABLE booklint_migrations(version int PRIMARY KEY)")
+        conn.execute("INSERT INTO booklint_migrations VALUES (1),(2)")
+        conn.execute("SET LOCAL app.tenant_id='tenant'")
+        conn.execute(
+            "INSERT INTO books(tenant_id,book_id,title,original_version,current_version) VALUES ('tenant','book','test',%s,%s)",
+            (frame.version, frame.version),
+        )
+        conn.execute(
+            """INSERT INTO book_versions(tenant_id,book_id,version,kind,object_key,size_bytes,manifest)
+            VALUES ('tenant','book',%s,'original',%s,%s,%s)""",
+            (frame.version, original.object_key, len(raw), Jsonb(encode(frame.files))),
+        )
+        migrate_schema(conn)
+        migrate_schema(conn)
+        row = conn.execute("""SELECT b.tenant_id,b.current_version,v.size_bytes,v.object_key,v.manifest
+            FROM books b JOIN book_versions v ON (b.tenant_id,b.book_id,b.current_version)=(v.tenant_id,v.book_id,v.version)""").fetchone()
+        loaded = objects.load(StoredObject(*row))
+        assert loaded.files == frame.files
+        assert loaded.pack() == frame.pack()
+        assert store.get("tenant", loaded.version) == raw
+        conn.rollback()

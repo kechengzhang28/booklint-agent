@@ -18,7 +18,7 @@ jobs:
         env:
           PGPASSWORD: temporary_ci
         run: |
-          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE tester LOGIN PASSWORD 'temporary_test'; GRANT CREATE ON SCHEMA public TO tester;"
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE tester LOGIN PASSWORD 'temporary_test'; GRANT CREATE ON SCHEMA public TO tester; GRANT CREATE ON DATABASE postgres TO tester;"
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

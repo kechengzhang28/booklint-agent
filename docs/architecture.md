@@ -39,19 +39,20 @@ booklint-agent/
 │   ├── smoke.py                 # 冒烟测试（首页、JS 资源、健康检查）
 │   ├── src/booklint/
 │   │   ├── app.py               # FastAPI 入口、路由挂载、流式收包（64 MiB）与异常映射
-│   │   ├── library.py           # 书库列表、导入、单书、版本、补丁与下载路由
+│   │   ├── library.py           # 书库列表、导入、单书、版本与下载路由
 │   │   ├── shelf.py             # 封面读取、批量导出与事务性批量删除路由
 │   │   ├── sessions.py          # 会话、任务、引导、SSE 事件流、多书引用与用量路由
 │   │   ├── migrate.py           # 一次性 SQL 迁移（v1–v9）与受限角色授权
 │   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
 │   │   ├── workspace.py         # BookWorkspace 工作副本服务（协调存储与补丁）
-│   │   ├── agent/               # 模型接入与单书 Agent 基础能力
+│   │   ├── agent/               # 模型接入与主子 Agent 共用能力
 │   │   │   ├── models.py        # settings.toml 解析、模型池与供应商适配器
 │   │   │   ├── context.py       # Token 预算估算、证据引用分页与增量摘要
 │   │   │   ├── guard.py         # 重复调用检测与 NoProgressError 循环保护
 │   │   │   ├── local_trace.py   # 实验追踪采集（按 BOOKLINT_EVAL_CAPTURE 控制）
-│   │   │   ├── probe.py         # 模型工具调用探针与 Token 用量结构
+│   │   │   ├── probe.py         # 独立模型工具调用探针（不参与任务计量）
+│   │   │   ├── prompts.py       # 主子角色、交付约定与自主模式指令
 │   │   │   ├── review.py        # 校对循环状态、Decision / Outcome 模型
 │   │   │   └── skills/          # 内置技能正文（navigation、proofreading）
 │   │   ├── scheduler/           # 后台持久化调度与多 Agent 编排

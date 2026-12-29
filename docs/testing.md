@@ -123,7 +123,17 @@ uv run --project backend --locked --env-file .env python -m booklint.agent.probe
 uv run --project backend --locked --env-file .env python backend/tests/live_review.py
 ```
 
-### 3. 真实浏览器端到端验收
+### 3. 浏览器端到端验收
+
+离线验收使用脚本模型和模拟校验结果，不读取部署模型配置。先构建前端，安装 Chrome 并配置隔离的 TEST_DATABASE_URL。测试角色需要在测试数据库上拥有 CREATE 权限以支持隔离 schema 的升级测试，不应授予超级用户或绕过 RLS 的权限。
+
+```sh
+pnpm --dir frontend build
+uv run --project backend --locked --with playwright python -m pytest -q backend/tests/offline_browser.py
+```
+
+覆盖上传、对话、刷新、断线重连、引导与答复、等待中取消、切换会话、多书部分失败、交付包清单核对、下载与版本恢复。真实 EPUBCheck 另由 Docker 工具链测试覆盖。
+
 
 在独立的本机测试实例上设置 `BOOKLINT_E2E_PORT` 为实例端口，安装 Chrome 后运行（会在测试实例留下测试书与对话）：
 
