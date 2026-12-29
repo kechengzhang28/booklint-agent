@@ -2,32 +2,22 @@
 
 本页列出 `booklint-agent` 的全部 HTTP 路由、请求/响应约定与常见错误状态码。
 
-工具参数细节见 [工作台工具](/reference/tools)，模型侧白名单见 [模型工具适配层](/reference/agent-tools)。
+工具参数细节见 [书库工具](/reference/tools)，模型侧白名单见 [模型工具适配层](/reference/agent-tools)。
 
 ## 通用约定
 
-- 临时阅读、校验与临时工具接口通过请求体直接上传 EPUB 二进制文件。
-- 临时工具接口（`/api/dev/tools/{name}`）通过请求头 `X-Tool-Args` 传入 JSON 参数（非 ASCII 字符由前端自动做 Unicode 转义）。
+- 上传和校验接口通过请求体直接接收 EPUB 二进制文件。
 - 已入库书籍通过 `POST /api/books/{book_id}/tools/{name}` 直接以 JSON 请求体传参。
 - 租户身份由服务端依赖决定，HTTP 参数和请求头不能切换租户。
 
-## 基础与阅读页接口
+## 基础与校验接口
 
-`/dev` 保留临时预览用于调试解析和校验；实验框架也会调用 `POST /api/epub/validate` 对比修复前后的诊断。首页持久化上传请使用 `POST /api/books`。
+实验框架调用 `POST /api/epub/validate` 对比修复前后的诊断。持久化上传使用 `POST /api/books`。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/api/health` | 健康检查，返回 `{"service":"booklint-agent","status":"ok"}` |
-| `POST` | `/api/epub/inspect` | 严格解析 EPUB，返回版本 SHA-256、元数据与章节纯文本 |
 | `POST` | `/api/epub/validate` | 运行 EPUBCheck，返回前 `50` 条错误/警告及总数 |
-| `POST` | `/api/epub/revise` | 对单处重复中文逗号（`，`）或句号（`。`）生成修订副本；需通过修改前后两次 EPUBCheck 且无新增警告才允许下载 |
-
-## 开发者工作台接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| `GET` | `/api/dev/tools` | 列出已注册工具的名称、说明和 JSON Schema |
-| `POST` | `/api/dev/tools/{name}` | 执行临时工具，返回 `{ result, duration_ms }`（支持 `inspect`、`list`、`read`、`search`、`check`） |
 
 ## 持久化书库 API（`/api/books`）
 
@@ -53,12 +43,12 @@
 | `GET` | `/cover` | 读取 EPUB 2 或 3 声明的封面，支持 PNG、JPEG、GIF，上限 `12 MiB`；无可用封面或无法提取时返回 `204` |
 | `POST` | `/preview` | 预览批量变更，返回 `base`、`paths`、`changes`，不写入书库 |
 | `POST` | `/patches` | 提交整批变更，校验 `expected_version`，成功时额外返回新 `version` |
-| `POST` | `/tools/{name}` | 对已入库书籍调用 7 个工具之一（请求体为 JSON 参数），详见 [工作台工具](/reference/tools) |
+| `POST` | `/tools/{name}` | 对已入库书籍调用 7 个工具之一（请求体为 JSON 参数），详见 [书库工具](/reference/tools) |
 | `POST` | `/restore` | 传入 `expected_version` 与目标 `version`，切换当前指针（保留历史版本），返回新当前 `version` |
 | `GET` | `/download` | 可用 `version` 指定版本；原书原样返回，修订版须通过 EPUBCheck 导出检查 |
 
 ::: tip 支持的变更类型
-`POST /preview` 和 `POST /patches` 均接受同一套 `Batch` 参数，支持正文替换、源码替换、`create`、`move` 和 `delete` 五类变更。各类字段与约束见 [工作台工具 — `edit`](/reference/tools#edit-—-批量修改预览)。
+`POST /preview` 和 `POST /patches` 均接受同一套 `Batch` 参数，支持正文替换、源码替换、`create`、`move` 和 `delete` 五类变更。各类字段与约束见 [书库工具 — `edit`](/reference/tools#edit-—-批量修改预览)。
 :::
 
 ### 版本号与字节数语义
@@ -144,7 +134,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 
 ### 关键参数与默认行为
 
-- **`mode`**：`"report"`（API 默认，只检查不写入）或 `"repair"`（允许保存修复）。前端中，产品首页默认开启修复，`/dev` 工作台默认仅检查。
+- **`mode`**：`"report"`（API 默认，只检查不写入）或 `"repair"`（允许保存修复）。前端中，产品首页默认开启修复。
 - **`autonomy`**：`"writing"`、`"standard"`（默认）或 `"automatic"`。`book_id` 与 `book_ids` 互斥，同时传入返回 `422`；两者都省略时继承会话默认引用，传 `[]` 时仅允许查书目。
 - **运行中引导与提问**：新指令在下次推理前读取，`instructions` 中 `seq` 不大于 `seen` 的消息表示已读。无独立工作时任务进入 `waiting`，所有未答问题收到答复后重新入队；`paused` 状态不会被答复自动唤醒。
 - **取消与连带影响**：取消已开始的任务会暂停后续排队任务，错误标记为 `predecessor_cancelled`；取消父任务同时取消仍在排队或执行的子任务。

@@ -2,7 +2,7 @@
 
 本页列出 `booklint-agent` 面向模型的两层工具面：EPUB 适配层（`booklint.tools.agent`）与后台调度层（`booklint.scheduler`）。
 
-HTTP 接口仍保留原有名称和参数，见 [HTTP 接口](/reference/http-api) 与 [工作台工具](/reference/tools)。
+HTTP 接口仍保留原有名称和参数，见 [HTTP 接口](/reference/http-api) 与 [书库工具](/reference/tools)。
 
 ## 一、EPUB 适配层（`booklint.tools.agent`）
 
@@ -19,7 +19,7 @@ HTTP 接口仍保留原有名称和参数，见 [HTTP 接口](/reference/http-ap
 
 #### 只读工具（6 个）
 
-直接复用工作台实现：`inspect`、`list`、`read`、`search`、`check`、`diff`。参数说明见 [工作台工具](/reference/tools)。
+直接复用书库工具实现：`inspect`、`list`、`read`、`search`、`check`、`diff`。参数说明见 [书库工具](/reference/tools)。
 
 #### 预览工具（5 个）
 

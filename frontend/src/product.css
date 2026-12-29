@@ -1,3 +1,6 @@
+body {
+	margin: 0;
+}
 .product {
 	display: grid;
 	grid-template-columns: 250px minmax(0, 1fr);
@@ -21,7 +24,6 @@
 	letter-spacing: normal;
 }
 .product :where(button:not(.ant-btn)),
-.product :where(aside a),
 .dropbook {
 	cursor: pointer;
 	background: transparent;
@@ -37,7 +39,6 @@
 }
 .product :where(button:not(.ant-btn)):hover,
 .product .chosen,
-.product :where(aside a:hover),
 .product :where(button[aria-pressed="true"]) {
 	background: #ededed;
 }
@@ -106,18 +107,6 @@
 .product nav > :where(div):hover .deleteThread,
 .product nav .deleteThread:focus-visible {
 	opacity: 1;
-}
-.product aside a {
-	color: #666;
-	border-top: 1px solid #eee;
-	font-size: 13px;
-}
-.connected {
-	margin-left: auto;
-	width: 7px;
-	height: 7px;
-	background: #28a86a;
-	border-radius: 50%;
 }
 .workspace {
 	overflow: auto;
@@ -385,6 +374,9 @@
 	color: #216437;
 }
 @media (max-width: 800px) {
+	body {
+		margin: 0;
+	}
 	.product {
 		grid-template-columns: minmax(0, 1fr);
 	}

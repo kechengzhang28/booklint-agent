@@ -1,28 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-	Alert,
-	Button,
-	Checkbox,
-	Drawer,
-	Input,
-	Select,
-	Space,
-	Tag,
-} from "antd";
+import { Alert, Button, Input, Space, Tag } from "antd";
 import { Copy, Pencil, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ConfirmBooks, catalog, Delivery, References } from "./AgentBooks";
-import { sendAction } from "./agentEvents";
+import { ConfirmBooks, catalog, Delivery } from "./AgentBooks";
 import { Composer } from "./Composer";
 import { drafts, modelOptions, usePreferences } from "./preferences";
 
-import {
-	api,
-	type Question,
-	type Run,
-	type Session,
-	useSession,
-} from "./useSession";
+import { api, type Question, type Run, useSession } from "./useSession";
 
 type Action = (
 	path: string,
@@ -89,23 +73,12 @@ function Reply({
 	);
 }
 
-export function Conversation({
-	product = false,
-	id,
-	book,
-	childModel,
-}: {
-	id: string;
-	book?: string;
-	childModel?: string;
-	product?: boolean;
-}) {
+export function Conversation({ id }: { id: string }) {
 	const { snapshot, activity, offline, draft, progress } = useSession(id);
 	const prefs = usePreferences((s) => s.values);
 	const books = useQuery({
 		queryKey: ["catalog"],
 		queryFn: catalog,
-		enabled: product,
 	});
 	const [text, write] = useState(() => drafts.get(id) ?? "");
 	function setText(value: string) {
@@ -134,15 +107,15 @@ export function Conversation({
 	const bottom = useRef<HTMLDivElement>(null);
 	const client = useQueryClient();
 	const last = snapshot.data?.runs.at(-1);
-	const mode = choice ?? (product ? last?.autonomy : undefined) ?? "standard";
-	const repair = permission ?? (product && (!last || last.mode === "repair"));
+	const mode = choice ?? last?.autonomy ?? "standard";
+	const repair = permission ?? (!last || last.mode === "repair");
 	const scrollKey = last?.id + String(last?.status);
 	useEffect(() => {
-		if (product && scrollKey) {
+		if (scrollKey) {
 			bottom.current?.scrollIntoView({ block: "end" });
 			void client.invalidateQueries({ queryKey: ["sessions"] });
 		}
-	}, [scrollKey, product, client]);
+	}, [scrollKey, client]);
 	const runs = snapshot.data?.runs ?? [];
 	const active = runs.find(
 		(r) => r.started && !["completed", "cancelled"].includes(r.status),
@@ -180,9 +153,7 @@ export function Conversation({
 						prompt: replay ?? text,
 						mode: repair ? "repair" : "report",
 						autonomy: mode,
-						...(product
-							? modelOptions(prefs)
-							: { subagent_model_id: childModel }),
+						...modelOptions(prefs),
 					});
 		if (ok && !replay) setText("");
 	}
@@ -206,37 +177,35 @@ export function Conversation({
 							</small>
 						</Space>
 						<p className="requestText">{r.prompt}</p>
-						{product && (
-							<div className="messageOps">
-								{r.sent_books.map((k) => (
-									<small key={k}>
-										{books.data?.find((b) => b.book_id === k)?.title ??
-											(books.data ? "已删除的书籍" : k.slice(0, 6))}
-									</small>
-								))}
-								<Button
-									type="text"
-									size="small"
-									aria-label="复制要求"
-									icon={<Copy size={14} />}
-									onClick={() => copy(r.prompt, r.id)}
-								>
-									{copied === r.id ? "已复制" : ""}
-								</Button>
-								<Button
-									type="text"
-									size="small"
-									disabled={!!active || busy}
-									aria-label="编辑重发"
-									icon={<Pencil size={14} />}
-									onClick={() => {
-										setText(r.prompt);
-										bottom.current?.scrollIntoView();
-										bottom.current?.querySelector("textarea")?.focus();
-									}}
-								/>
-							</div>
-						)}
+						<div className="messageOps">
+							{r.sent_books.map((k) => (
+								<small key={k}>
+									{books.data?.find((b) => b.book_id === k)?.title ??
+										(books.data ? "已删除的书籍" : k.slice(0, 6))}
+								</small>
+							))}
+							<Button
+								type="text"
+								size="small"
+								aria-label="复制要求"
+								icon={<Copy size={14} />}
+								onClick={() => copy(r.prompt, r.id)}
+							>
+								{copied === r.id ? "已复制" : ""}
+							</Button>
+							<Button
+								type="text"
+								size="small"
+								disabled={!!active || busy}
+								aria-label="编辑重发"
+								icon={<Pencil size={14} />}
+								onClick={() => {
+									setText(r.prompt);
+									bottom.current?.scrollIntoView();
+									bottom.current?.querySelector("textarea")?.focus();
+								}}
+							/>
+						</div>
 						{r.access_request && r.status !== "cancelled" && (
 							<ConfirmBooks
 								key={r.access_request.id}
@@ -289,30 +258,28 @@ export function Conversation({
 						{r.result && (
 							<>
 								<p>{r.result.decision.summary}</p>
-								{product && (
-									<div className="replyOps">
-										<Button
-											type="text"
-											size="small"
-											icon={<Copy size={14} />}
-											onClick={() =>
-												copy(r.result?.decision.summary ?? "", `${r.id}answer`)
-											}
-										>
-											{copied === `${r.id}answer` ? "已复制" : "复制"}
-										</Button>
-										<Button
-											type="text"
-											size="small"
-											disabled={!!active || busy || !selected.length}
-											title="使用当前引用、权限和模式重新运行"
-											icon={<RotateCw size={14} />}
-											onClick={() => submit(true, r.prompt)}
-										>
-											重新生成
-										</Button>
-									</div>
-								)}
+								<div className="replyOps">
+									<Button
+										type="text"
+										size="small"
+										icon={<Copy size={14} />}
+										onClick={() =>
+											copy(r.result?.decision.summary ?? "", `${r.id}answer`)
+										}
+									>
+										{copied === `${r.id}answer` ? "已复制" : "复制"}
+									</Button>
+									<Button
+										type="text"
+										size="small"
+										disabled={!!active || busy || !selected.length}
+										title="使用当前引用、权限和模式重新运行"
+										icon={<RotateCw size={14} />}
+										onClick={() => submit(true, r.prompt)}
+									>
+										重新生成
+									</Button>
+								</div>
 								{r.result.report && (
 									<Delivery id={r.id} report={r.result.report} />
 								)}
@@ -325,7 +292,7 @@ export function Conversation({
 								{r.result.version && (
 									<div>已保存版本 {r.result.version.slice(0, 12)}</div>
 								)}
-								<details open={product && prefs.expanded}>
+								<details open={prefs.expanded}>
 									<summary>工具记录 · {r.result.events.length} 次</summary>
 									<ol className="trace">
 										{r.result.events.map((e, i) => (
@@ -453,226 +420,24 @@ export function Conversation({
 						)}
 					</div>
 				))}
-				{product ? (
-					<Composer
-						ids={selected}
-						select={(ids) =>
-							void act(`/${id}/references`, { book_ids: ids }, "PUT")
-						}
-						text={text}
-						write={setText}
-						busy={busy || !snapshot.data}
-						send={(later) => void submit(later)}
-						mode={mode}
-						change={setMode}
-						repair={repair}
-						permit={setRepair}
-						active={!!active}
-						queue={queue}
-						later={setQueue}
-					/>
-				) : (
-					<>
-						<References
-							book={book}
-							value={selected}
-							disabled={busy || !snapshot.data}
-							onChange={(ids) =>
-								act(`/${id}/references`, { book_ids: ids }, "PUT")
-							}
-						/>
-						<Input.TextArea
-							value={text}
-							maxLength={16000}
-							disabled={busy}
-							autoSize={{ minRows: 3, maxRows: 8 }}
-							onChange={(e) => setText(e.target.value)}
-							placeholder={
-								active ? "补充要求，或 Alt + Enter 排队" : "输入检查或修复要求"
-							}
-							onKeyDown={(e) => {
-								const action = sendAction(
-									e.shiftKey,
-									e.altKey,
-									e.nativeEvent.isComposing,
-									queue,
-								);
-								if (e.key === "Enter" && action !== "newline") {
-									e.preventDefault();
-									void submit(action === "queue");
-								}
-							}}
-						/>
-						<Space wrap>
-							{active && !queue && (
-								<span>引导当前任务 · {active.book_ids.length} 本</span>
-							)}
-							{
-								<>
-									<Select
-										aria-label="自主模式"
-										value={mode}
-										onChange={setMode}
-										options={["writing", "standard", "automatic"].map(
-											(value) => ({
-												value,
-												label: labels[value],
-											}),
-										)}
-									/>
-									<Checkbox
-										checked={repair}
-										onChange={(e) => setRepair(e.target.checked)}
-									>
-										允许保存修复
-									</Checkbox>
-								</>
-							}
-							{active && (
-								<Select
-									aria-label="发送方式"
-									value={queue ? "queue" : "steer"}
-									onChange={(v) => setQueue(v === "queue")}
-									options={[
-										{ value: "steer", label: "引导当前任务" },
-										{ value: "queue", label: "完成后发送" },
-									]}
-								/>
-							)}
-							<Button
-								type="primary"
-								loading={busy}
-								disabled={!text.trim() || !snapshot.data}
-								onClick={() => submit(queue)}
-							>
-								发送
-							</Button>
-						</Space>
-					</>
-				)}
+				<Composer
+					ids={selected}
+					select={(ids) =>
+						void act(`/${id}/references`, { book_ids: ids }, "PUT")
+					}
+					text={text}
+					write={setText}
+					busy={busy || !snapshot.data}
+					send={(later) => void submit(later)}
+					mode={mode}
+					change={setMode}
+					repair={repair}
+					permit={setRepair}
+					active={!!active}
+					queue={queue}
+					later={setQueue}
+				/>
 			</div>
 		</div>
-	);
-}
-
-export function AgentPanel({ book }: { book?: string }) {
-	const [open, setOpen] = useState(false);
-	const [id, setId] = useState("");
-	const [error, setError] = useState("");
-	const sessions = useQuery({
-		queryKey: ["sessions"],
-		queryFn: () => api<Session[]>(""),
-		enabled: open,
-		retry: false,
-	});
-	const selected = id || sessions.data?.[0]?.id;
-	const [childModel, setChildModel] = useState<string>();
-	const [saving, setSaving] = useState(false);
-	const settings = useQuery({
-		queryKey: ["delegation"],
-		queryFn: () =>
-			api<{ max_children: number; models: string[] }>("/settings/delegation"),
-		enabled: open,
-		retry: false,
-	});
-	async function saveLimit(value: number) {
-		setSaving(true);
-		try {
-			await api("/settings/delegation", { max_children: value }, "PUT");
-			await settings.refetch();
-			setError("");
-		} catch (e) {
-			setError(String(e));
-		} finally {
-			setSaving(false);
-		}
-	}
-	async function create() {
-		try {
-			const { id } = await api<Session>(
-				"",
-				{ title: `校对 · ${new Date().toLocaleString()}` },
-				"POST",
-			);
-			setId(id);
-			setError("");
-			await sessions.refetch();
-		} catch (e) {
-			setError(String(e));
-		}
-	}
-	return (
-		<>
-			<Button onClick={() => setOpen(true)}>Agent 对话</Button>
-			<Drawer
-				title="Agent 对话"
-				open={open}
-				onClose={() => setOpen(false)}
-				size={580}
-			>
-				<Space wrap>
-					<Select
-						style={{ width: 260 }}
-						aria-label="选择对话"
-						placeholder="选择对话"
-						value={selected}
-						options={sessions.data?.map((s) => ({
-							label: s.title,
-							value: s.id,
-						}))}
-						onChange={setId}
-					/>
-					<Button disabled={sessions.isError} onClick={create}>
-						新建对话
-					</Button>
-				</Space>
-				{settings.data && (
-					<details style={{ margin: "14px 0" }}>
-						<summary>
-							子 Agent ·{" "}
-							{settings.data.max_children === 0
-								? "已关闭"
-								: `并发上限 ${settings.data.max_children}`}
-						</summary>
-						<Space wrap style={{ marginTop: 10 }}>
-							所有对话共享
-							<Select
-								aria-label="子任务并发上限"
-								value={settings.data.max_children}
-								disabled={saving}
-								onChange={saveLimit}
-								options={Array.from({ length: 9 }, (_, value) => ({
-									value,
-									label: value === 0 ? "关闭" : String(value),
-								}))}
-							/>
-							<Select
-								aria-label="下一任务子模型"
-								style={{ minWidth: 170 }}
-								allowClear
-								placeholder="跟随主模型"
-								value={childModel}
-								onChange={setChildModel}
-								options={settings.data.models.map((value) => ({
-									value,
-									label: value,
-								}))}
-							/>
-						</Space>
-					</details>
-				)}
-				{(error || sessions.isError) && (
-					<Alert type="error" message={error || sessions.error?.message} />
-				)}
-				{open && selected && (
-					<Conversation
-						key={selected}
-						id={selected}
-						book={book}
-						childModel={childModel}
-					/>
-				)}
-			</Drawer>
-		</>
 	);
 }

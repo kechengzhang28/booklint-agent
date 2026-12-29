@@ -23,7 +23,9 @@ export function PreferencesButton() {
 	const [tab, change] = useState(0);
 	const [notice, setNotice] = useState("");
 	const [confirm, setConfirm] = useState(false);
-	const dirty = JSON.stringify(values) !== JSON.stringify(draft);
+	const [limit, setLimit] = useState<number>();
+	const [saving, setSaving] = useState(false);
+	const localDirty = JSON.stringify(values) !== JSON.stringify(draft);
 	const pool = useQuery({
 		queryKey: ["delegation"],
 		enabled: open,
@@ -37,6 +39,8 @@ export function PreferencesButton() {
 			};
 		},
 	});
+	const limitDirty = limit !== undefined && limit !== pool.data?.max_children;
+	const dirty = localDirty || limitDirty;
 	function update(patch: Partial<Preferences>) {
 		setNotice("");
 		setDraft({ ...draft, ...patch });
@@ -47,9 +51,27 @@ export function PreferencesButton() {
 		show();
 		setConfirm(false);
 	}
-	function commit() {
-		if (!dirty || !draft.name.trim()) return;
-		const local = save(draft);
+	async function commit() {
+		if (saving || !dirty || !draft.name.trim()) return;
+		if (limitDirty) {
+			setSaving(true);
+			try {
+				const response = await fetch("/api/sessions/settings/delegation", {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ max_children: limit }),
+				});
+				if (!response.ok) throw Error();
+				await pool.refetch();
+				setLimit(undefined);
+			} catch {
+				setNotice("未能保存子任务并发上限，请重试");
+				return;
+			} finally {
+				setSaving(false);
+			}
+		}
+		const local = !localDirty || save(draft);
 		setNotice(local ? "保存成功" : "浏览器存储不可用，仅本页生效");
 	}
 	useEffect(() => {
@@ -75,6 +97,7 @@ export function PreferencesButton() {
 				aria-label="个人设置"
 				onClick={() => {
 					setDraft(values);
+					setLimit(undefined);
 					setNotice("");
 					setOpen(true);
 				}}
@@ -87,10 +110,11 @@ export function PreferencesButton() {
 				open={open}
 				width={790}
 				title="个人设置"
-				onCancel={() => (dirty ? setConfirm(true) : close())}
+				closable={!saving}
+				onCancel={() => !saving && (dirty ? setConfirm(true) : close())}
 				footer={null}
 			>
-				<div className="preferences">
+				<div className="preferences" inert={saving}>
 					<div className="prefTabs">
 						{sections.map(({ title, icon: Icon }, index) => (
 							<Button
@@ -196,10 +220,26 @@ export function PreferencesButton() {
 										/>
 									</label>
 								))}
+								<label htmlFor="child-limit">
+									子任务并发上限
+									<Select
+										id="child-limit"
+										disabled={!pool.data}
+										value={limit ?? pool.data?.max_children}
+										options={Array.from({ length: 9 }, (_, value) => ({
+											value,
+											label: value ? String(value) : "关闭子任务",
+										}))}
+										onChange={(value) => {
+											setLimit(value);
+											setNotice("");
+										}}
+									/>
+								</label>
 								<p>
 									{pool.isError
 										? "模型池不可用。"
-										: "使用部署者配置的模型。修改只应用于新任务。"}
+										: "模型选择用于新任务。并发上限保存在服务端，同一租户共享。"}
 								</p>
 							</>
 						)}
@@ -222,7 +262,9 @@ export function PreferencesButton() {
 				<div className="prefFoot">
 					<Button
 						type="text"
-						onClick={() =>
+						disabled={saving}
+						onClick={() => {
+							if (tab === 2 && pool.data) setLimit(3);
 							update(
 								Object.fromEntries(
 									sections[tab].keys.map((k) => [
@@ -230,17 +272,20 @@ export function PreferencesButton() {
 										defaults[k as keyof Preferences],
 									]),
 								),
-							)
-						}
+							);
+						}}
 					>
 						恢复默认
 					</Button>
 					<span role="status">
 						{notice || (!draft.name.trim() ? "请输入显示名称" : "")}
 					</span>
-					<Button onClick={close}>取消</Button>
+					<Button disabled={saving} onClick={close}>
+						取消
+					</Button>
 					<Button
 						type="primary"
+						loading={saving}
 						disabled={!dirty || !draft.name.trim()}
 						onClick={commit}
 					>

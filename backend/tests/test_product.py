@@ -169,3 +169,16 @@ def test_interrupted_usage(job):
             assert not cur.execute(
                 "SELECT 1 FROM agent_model_calls WHERE run_id=%s", (task,)
             ).fetchone()
+
+
+def test_delegation_preferences(job):
+    scheduler, _ = job
+    url = "/api/sessions/settings/delegation"
+    with client(scheduler) as http:
+        assert http.get(url).json()["max_children"] == 3
+        for value in (0, 8, 3):
+            assert http.put(url, json={"max_children": value}).status_code == 200
+            assert http.get(url).json()["max_children"] == value
+        for value in (-1, 9):
+            assert http.put(url, json={"max_children": value}).status_code == 422
+        assert http.get(url).json()["max_children"] == 3

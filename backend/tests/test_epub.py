@@ -1,12 +1,15 @@
+from functools import partial
 from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from booklint.app import app
 from booklint.epub import MIME, inspect_book
 from booklint.patch import Patch, apply_patch
+from booklint.tools import TOOLS, ToolError, run_tool
 
 
 def sample(broken=False):
@@ -32,9 +35,7 @@ def sample(broken=False):
 
 
 def test_inspect():
-    r = TestClient(app).post("/api/epub/inspect", content=sample())
-    assert r.status_code == 200
-    assert [c["paragraphs"] for c in r.json()["chapters"]] == [
+    assert [c["paragraphs"] for c in inspect_book(sample())["chapters"]] == [
         ["风声起", "风声起"],
         ["尾声"],
     ]
@@ -46,7 +47,7 @@ def test_missing():
 
 def test_invalid():
     assert (
-        TestClient(app).post("/api/epub/inspect", content=b"broken").status_code == 422
+        TestClient(app).post("/api/epub/validate", content=b"broken").status_code == 422
     )
 
 
@@ -102,14 +103,13 @@ def test_cross_node():
 
 def test_review(monkeypatch):
     data = valid_sample()
-    params = {
-        "version": inspect_book(data)["version"],
-        "chapter": 1,
-        "paragraph": 2,
-        "start": 2,
-        "mark": "，",
-    }
-    client = TestClient(app)
+    from fastapi import HTTPException
+
+    from booklint.validation import validated
+
+    revised = apply_patch(
+        data, Patch(inspect_book(data)["version"], 1, 2, 2, "，，", "，")
+    )
     results = iter(
         [
             [],
@@ -119,67 +119,42 @@ def test_review(monkeypatch):
         ]
     )
     monkeypatch.setattr("booklint.validation.check", lambda _: next(results))
-    r = client.post("/api/epub/revise", params=params, content=data)
-    assert r.status_code == 200
-    assert inspect_book(r.content)["chapters"][0]["paragraphs"][1] == "风声，起。"
-    assert (
-        client.post("/api/epub/revise", params=params, content=data).status_code == 422
-    )
-    assert (
-        client.post(
-            "/api/epub/revise", params={**params, "mark": "风"}, content=data
-        ).status_code
-        == 422
-    )
+    response = validated(data, working_copy=revised)
+    assert inspect_book(response.body)["chapters"][0]["paragraphs"][1] == "风声，起。"
+    with pytest.raises(HTTPException) as error:
+        validated(data, working_copy=revised)
+    assert error.value.status_code == 422
 
 
-def test_playground():
-    client = TestClient(app)
-    url = "/api/dev/tools"
-    assert client.get(url).json()[0]["schema"]["additionalProperties"] is False
-    r = client.post(url + "/inspect", content=sample(True))
-    assert r.status_code == 200
-    result = r.json()["result"]
+def call_tool(name, **args):
+    model, _ = TOOLS[name]
+    return run_tool(sample(True), name, model.model_validate(args))["result"]
+
+
+def test_inspect_tool():
+    result = call_tool("inspect")
     assert result["spine"] == {"total": 2, "readable": 1, "failed": 1, "skipped": 0}
     assert result["exceptions"][0]["spine_index"] == 2
     assert result["paragraphs"] == 2 and result["characters"] == 6
     assert "chapters" not in result
-    assert (
-        client.post(
-            url + "/inspect",
-            content=sample(),
-            headers={"X-Tool-Args": '{"path":"test"}'},
-        ).status_code
-        == 422
-    )
-    assert client.post(url + "/unknown", content=sample()).status_code == 404
-    assert client.post(url + "/inspect", content=b"broken").status_code == 422
+    with pytest.raises(ValidationError):
+        call_tool("inspect", path="test")
 
 
 def test_list_views():
-    import json
-
-    client = TestClient(app)
-
-    def call(**args):
-        return client.post(
-            "/api/dev/tools/list",
-            content=sample(True),
-            headers={"X-Tool-Args": json.dumps(args)},
-        )
-
-    first = call(limit=1).json()["result"]
+    call = partial(call_tool, "list")
+    first = call(limit=1)
     assert first["items"][0]["path"] == "O/a 1.xhtml"
     assert first["next_offset"] == 1
-    last = call(offset=1).json()["result"]
+    last = call(offset=1)
     assert last["next_offset"] is None
-    errors = call(view="exceptions").json()["result"]
+    errors = call(view="exceptions")
     assert errors["items"] == last["items"]
     assert errors["items"][0]["spine_index"] == 2
-    resources = call(view="resources").json()["result"]
+    resources = call(view="resources")
     assert resources["version"] == first["version"]
     assert [r["status"] for r in resources["items"]] == ["missing", "present"]
-    assert call(offset=10).json()["result"]["items"] == []
+    assert call(offset=10)["items"] == []
     for invalid in [
         {"view": "files"},
         {"limit": 51},
@@ -187,37 +162,22 @@ def test_list_views():
         {"limit": True},
         {"path": "other"},
     ]:
-        assert call(**invalid).status_code == 422
+        with pytest.raises((ToolError, ValidationError)):
+            call(**invalid)
 
 
 def test_read_views():
-    import json
-
-    client = TestClient(app)
-
-    def call(**args):
-        return client.post(
-            "/api/dev/tools/read",
-            content=sample(True),
-            headers={"X-Tool-Args": json.dumps(args)},
-        )
-
-    first = call(spine_index=1, max_chars=2).json()["result"]
+    call = partial(call_tool, "read")
+    first = call(spine_index=1, max_chars=2)
     assert first["items"] == [{"number": 1, "column": 0, "text": "风声"}]
-    rest = call(spine_index=1, **first["next"]).json()["result"]
+    rest = call(spine_index=1, **first["next"])
     assert [i["text"] for i in rest["items"]] == ["起", "风声起"]
     assert rest["next"] is None
-    source = call(path=first["path"]).json()["result"]
+    source = call(path=first["path"])
     assert source["version"] == first["version"]
     assert "<em>声</em>" in source["items"][0]["text"]
-    assert (
-        call(path="O/style.css").json()["result"]["items"][0]["text"]
-        == "p{color:green}"
-    )
-    assert (
-        call(spine_index=1, start=2, limit=1).json()["result"]["items"][0]["number"]
-        == 2
-    )
+    assert call(path="O/style.css")["items"][0]["text"] == "p{color:green}"
+    assert call(spine_index=1, start=2, limit=1)["items"][0]["number"] == 2
     for bad in [
         {},
         {"spine_index": 2},
@@ -228,23 +188,12 @@ def test_read_views():
         {"spine_index": 1, "column": 99},
         {"path": "O/style.css", "max_chars": 12001},
     ]:
-        assert call(**bad).status_code == 422
+        with pytest.raises((ToolError, ValidationError)):
+            call(**bad)
 
 
 def test_search_content_and_source():
-    import json
-
-    client = TestClient(app)
-    book_data = sample(True)
-
-    def call_tool(name, **args):
-        return client.post(
-            f"/api/dev/tools/{name}",
-            content=book_data,
-            headers={"X-Tool-Args": json.dumps(args)},
-        )
-
-    first = call_tool("search", query="风声", limit=1).json()["result"]
+    first = call_tool("search", query="风声", limit=1)
     assert first["total"] == 2
     assert first["skipped"] == 1
     assert first["truncated"] is False
@@ -269,17 +218,15 @@ def test_search_content_and_source():
         column=hit["start"],
         max_chars=len(hit["match"]),
         limit=1,
-    ).json()["result"]
+    )
     assert reproduced["items"][0]["text"] == hit["match"]
 
-    second = call_tool("search", query="风声", offset=1, limit=1).json()["result"]
+    second = call_tool("search", query="风声", offset=1, limit=1)
     assert second["next_offset"] is None
     assert second["items"][0]["paragraph"] == 2
 
     # Source search finds markup and CSS, and reproduces via read.
-    source_hit = call_tool("search", query="color:green", scope="source").json()[
-        "result"
-    ]
+    source_hit = call_tool("search", query="color:green", scope="source")
     assert source_hit["total"] == 1
     assert source_hit["items"][0]["path"] == "O/style.css"
     reproduced_src = call_tool(
@@ -289,11 +236,11 @@ def test_search_content_and_source():
         column=source_hit["items"][0]["column"],
         max_chars=len("color:green"),
         limit=1,
-    ).json()["result"]
+    )
     assert reproduced_src["items"][0]["text"] == "color:green"
 
     # Empty result and invalid parameter combinations.
-    empty = call_tool("search", query="不存在").json()["result"]
+    empty = call_tool("search", query="不存在")
     assert empty["total"] == 0 and empty["items"] == [] and empty["next_offset"] is None
     for bad in [
         {"query": ""},
@@ -304,16 +251,13 @@ def test_search_content_and_source():
         {"query": "风", "scope": "source", "path": "../app.py"},
         {"query": "风", "limit": 51},
     ]:
-        assert call_tool("search", **bad).status_code == 422
+        with pytest.raises((ToolError, ValidationError)):
+            call_tool("search", **bad)
 
 
 def test_check_tool(monkeypatch):
-    import json
-
     from fastapi import HTTPException
 
-    client = TestClient(app)
-    book_data = sample()
     fake_issues = [
         {
             "code": "W1",
@@ -336,38 +280,35 @@ def test_check_tool(monkeypatch):
     ]
     monkeypatch.setattr("booklint.validation.check", lambda _: fake_issues)
 
-    def call_check(**args):
-        return client.post(
-            "/api/dev/tools/check",
-            content=book_data,
-            headers={"X-Tool-Args": json.dumps(args)},
-        )
-
-    first = call_check(limit=2).json()["result"]
+    call_check = partial(call_tool, "check")
+    first = call_check(limit=2)
     assert first["status"] == "issues_found"
     assert first["summary"] == {"total": 3, "fatal": 1, "error": 1, "warning": 1}
     assert [i["code"] for i in first["items"]] == ["F1", "E1"]
     assert first["next_offset"] == 2
 
-    only_a = call_check(path="O/a 1.xhtml").json()["result"]
+    only_a = call_check(path="O/a 1.xhtml")
     assert [i["code"] for i in only_a["items"]] == ["E1", "W1"]
     assert only_a["filtered_total"] == 2
 
-    only_warn = call_check(severity="warning").json()["result"]
+    only_warn = call_check(severity="warning")
     assert [i["code"] for i in only_warn["items"]] == ["W1"]
 
     for bad in [{"severity": "info"}, {"limit": 51}, {"offset": -1}]:
-        assert call_check(**bad).status_code == 422
+        with pytest.raises((ToolError, ValidationError)):
+            call_check(**bad)
 
     monkeypatch.setattr("booklint.validation.check", lambda _: [])
-    clean = call_check().json()["result"]
+    clean = call_check()
     assert clean["status"] == "ok" and clean["summary"]["total"] == 0
 
     def fail_unavailable(_):
         raise HTTPException(503, "未配置 EPUBCheck")
 
     monkeypatch.setattr("booklint.validation.check", fail_unavailable)
-    assert call_check().status_code == 503
+    with pytest.raises(HTTPException) as error:
+        call_check()
+    assert error.value.status_code == 503
 
 
 def test_batch_rejects_incomplete_chapter():

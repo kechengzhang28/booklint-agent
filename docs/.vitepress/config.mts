@@ -34,7 +34,7 @@ export default defineConfig({
         text: "参考手册",
         items: [
           { text: "HTTP 接口", link: "/reference/http-api" },
-          { text: "工作台工具", link: "/reference/tools" },
+          { text: "书库工具", link: "/reference/tools" },
           { text: "模型工具适配层", link: "/reference/agent-tools" },
         ],
       },

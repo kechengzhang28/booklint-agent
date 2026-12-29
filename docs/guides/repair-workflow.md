@@ -3,12 +3,12 @@
 本页用仓库自带的虚构测试样书 `cases/001-lighthouse/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
 
 ::: info 示例数据说明
-下文 `inspect`、`list`、`search`、`read` 和 `preview` 的 JSON 响应均直接运行自 `cases/001-lighthouse/input.epub`；你可以用同一本样书在 `/dev` 工作台里完全复现。
+下文 `inspect`、`list`、`search`、`read` 和 `preview` 的 JSON 响应均直接运行自 `cases/001-lighthouse/input.epub`；你可以用同一本样书通过书库 API 完全复现。
 :::
 
 ## 第 1 步：导入书库
 
-在工作台上传 `input.epub` 并点击「保存到本地书库」，或直接调用：
+通过书库 API 上传 `input.epub`。
 
 ```sh
 curl -sS -X POST http://127.0.0.1:18080/api/books \
@@ -154,7 +154,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
 
 ## 第 6 步：预览修改（`edit`）
 
-在工作台可直接点击搜索结果旁的「带入 edit」，把 `replacement` 改成 `迎着光举起，`；也可以调用 `POST /api/books/<book_id>/tools/edit` 或 `/preview`。
+将 `replacement` 设为 `迎着光举起，`，调用 `POST /api/books/<book_id>/tools/edit` 或 `/preview`。
 
 请求体：
 
@@ -195,13 +195,13 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
 
 ## 第 7 步：确认提交（`POST /patches`）
 
-工作台点击「确认提交到工作副本」，或把**完全相同的请求体**发到 `POST /api/books/<book_id>/patches`。
+把**完全相同的请求体**发到 `POST /api/books/<book_id>/patches`。
 
 响应会在预览字段基础上额外返回新版本号 `version`（书库工作版本采用文件清单 SHA-256）。如果期间书籍已被其他请求修改，会收到 `409`，需刷新版本并重新预览。
 
 ## 第 8 步：查看差异（`diff`）
 
-工作台点击「填入本次 diff 参数」，或调用 `diff` 工具比较两个版本：
+调用 `diff` 工具比较两个版本：
 
 ```json
 {

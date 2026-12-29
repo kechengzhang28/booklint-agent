@@ -48,7 +48,7 @@ def client(tmp_path, monkeypatch):
 )
 def test_file_diagnostics(client, changes, stage):
     data = rewrite(changes)
-    assert client.post("/api/epub/inspect", content=data).status_code == 422
+    assert client.post("/api/epub/validate", content=data).status_code == 422
     book = client.post("/api/books", content=data, headers=HEADERS).json()
     url = "/api/books/" + book["book_id"]
 
@@ -107,7 +107,7 @@ def test_reject_unsafe_or_unrelated_zip(client, tmp_path, name):
                 archive.writestr(name, b"y")
     data = buf.getvalue()
     assert client.post("/api/books", content=data, headers=HEADERS).status_code == 422
-    assert client.post("/api/dev/tools/inspect", content=data).status_code == 422
+    assert client.post("/api/epub/validate", content=data).status_code == 422
     assert not list(tmp_path.iterdir())
 
 

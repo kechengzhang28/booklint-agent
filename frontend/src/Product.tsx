@@ -10,13 +10,11 @@ import {
 	PinOff,
 	Search,
 	SquarePen,
-	Terminal,
 	Trash2,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Conversation } from "./AgentPanel";
 import { Composer } from "./Composer";
-import { checkHealth } from "./health";
 import { PreferencesButton } from "./PersonalSettings";
 import { drafts, modelOptions, usePreferences } from "./preferences";
 import { Shelf } from "./Shelf";
@@ -230,11 +228,6 @@ export function Product() {
 				: false,
 		retry: false,
 	});
-	const health = useQuery({
-		queryKey: ["health"],
-		queryFn: checkHealth,
-		retry: 1,
-	});
 	const shelf = page === "shelf";
 	function go(id: string) {
 		setPage(id);
@@ -348,14 +341,6 @@ export function Product() {
 						使用情况
 					</button>
 					<PreferencesButton />
-					<a href="/dev">
-						<Terminal />
-						开发者工作台{" "}
-						<span
-							className={health.isSuccess ? "connected" : ""}
-							title={health.isSuccess ? "服务已连接" : "检查服务连接"}
-						/>
-					</a>
 				</aside>
 				<section className="workspace">
 					<div className="top">
@@ -382,7 +367,7 @@ export function Product() {
 					) : shelf ? (
 						<Shelf start={start} />
 					) : page ? (
-						<Conversation key={page} id={page} product />
+						<Conversation key={page} id={page} />
 					) : (
 						<Welcome
 							key={generation}

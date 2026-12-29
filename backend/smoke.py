@@ -32,8 +32,9 @@ def main():
                 script = re.search(r'src="(/assets/[^"]+\.js)"', page)
                 assert script and "BookLint Agent" in page
                 assert (
-                    b"/api/health" in client.get(script[1]).raise_for_status().content
+                    b"/api/sessions" in client.get(script[1]).raise_for_status().content
                 )
+                assert client.get("/dev").status_code == 404
                 assert client.get("/api/health").raise_for_status().json() == {
                     "service": "booklint-agent",
                     "status": "ok",

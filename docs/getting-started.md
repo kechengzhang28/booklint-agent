@@ -27,7 +27,7 @@ docker run --rm -v "${PWD}:/work" python:3.12-slim \
 `compose.yaml` 默认只把 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY` 和 `BOOKLINT_MODEL_KEY` 传入应用容器。如果 `config/settings.toml` 使用了其他 `api_key_env` 名称，请在 `compose.yaml` 的 `app.environment` 中显式转发。
 :::
 
-使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时仍可使用书库与开发工作台。
+使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时仍可使用书库与书库工具。
 
 ```sh
 docker compose up -d --build --wait
@@ -37,7 +37,6 @@ docker compose ps
 启动后可访问：
 
 - 新对话与书籍管理：<http://127.0.0.1:18080>
-- 开发者工作台：<http://127.0.0.1:18080/dev>
 - 健康检查：<http://127.0.0.1:18080/api/health>
 
 应用容器以非 root 用户（`10001:10001`）运行，书库卷挂载在 `/data`。PostgreSQL 17 服务名为 `db`，数据库名为 `booklint`，仅在容器网络内可达。
@@ -52,10 +51,10 @@ docker compose ps
 - `cases/001-lighthouse/input.epub`：带封面与 15 处植入问题的《灯塔来信》，适合走通[端到端修复流程](./guides/repair-workflow.md)与工具链测试。
 
 ::: tip 默认模式说明
-产品首页默认选中「允许修复」，`/dev` 开发者工作台与 HTTP 接口默认均为「仅检查」（`mode: "report"`）。发送前可按需切换。
+产品首页默认选中「允许修复」，HTTP 接口默认为「仅检查」（`mode: "report"`）。发送前可按需切换。
 :::
 
-开发者需要临时查看未入库的文件时，可在 `/dev` 使用临时阅读与搜索。
+在「个人设置 → 模型」修改子任务并发上限，范围为 0 到 8，默认 3。设为 0 关闭子任务。该设置保存在服务端，同一租户共享。
 
 ### 常用运维命令
 
@@ -91,7 +90,7 @@ pnpm --dir frontend dev
 
 ::: info 静态资源与持久化说明
 - 前端构建会清空并重新生成 `backend/src/booklint/static/`，请勿手动编辑该目录。
-- 源码模式默认未配置 `BOOKLINT_ROOT`，书库 API 会返回 `503`，但临时阅读、校验和只读工具仍可用。完整持久化流程请用 Compose 运行。
+- 源码模式默认未配置 `BOOKLINT_ROOT`，书库 API 会返回 `503`，但独立校验接口仍可用。完整持久化流程请用 Compose 运行。
 :::
 
 ### 源码模式启用 EPUBCheck
@@ -132,5 +131,5 @@ pnpm --dir frontend dev
 - 理解版本摘要、三态诊断与预览/提交：[核心概念](/concepts)
 - 用样书完整走通一次修复：[端到端修复流程](/guides/repair-workflow)
 - 了解升级、备份与恢复：[运维、备份与恢复](/guides/operations)
-- 查看 API 与工具参数：[HTTP 接口](/reference/http-api) · [工作台工具](/reference/tools)
+- 查看 API 与工具参数：[HTTP 接口](/reference/http-api) · [书库工具](/reference/tools)
 - 运行本地与端到端测试：[测试与回归](/testing)

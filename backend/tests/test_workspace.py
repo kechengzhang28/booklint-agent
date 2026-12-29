@@ -317,16 +317,19 @@ def test_version_tools(tmp_path):
 
 
 def test_long_diff_and_raw_upload(tmp_path):
-    from fastapi.testclient import TestClient
     from test_epub import sample
 
-    from booklint.app import app
     from booklint.tools import run_tool
     from booklint.tools.comparison import DiffArgs
     from booklint.tools.revisions import BookContext
 
     data = sample()
-    assert TestClient(app).post("/api/dev/tools/diff", content=data).status_code == 422
+    import pytest
+
+    from booklint.tools import ToolError
+
+    with pytest.raises(ToolError):
+        run_tool(data, "diff", DiffArgs())
     space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
     saved = space.import_book("tenant-a", data)
     version = saved.current_version

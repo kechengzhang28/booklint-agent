@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Button, Checkbox, Select, Space, Tag } from "antd";
+import { Button, Checkbox, Space, Tag } from "antd";
 import { useState } from "react";
 import { Download, HistoryButton } from "./History";
 import type { Counts } from "./Usage";
@@ -56,69 +56,6 @@ export async function catalog() {
 		offset = page.next_offset;
 	}
 	return books;
-}
-
-export function References({
-	book,
-	value,
-	disabled,
-	onChange,
-}: {
-	book?: string;
-	value: string[];
-	disabled: boolean;
-	onChange: (ids: string[]) => void;
-}) {
-	const library = useQuery({
-		queryKey: ["catalog", book],
-		queryFn: catalog,
-		retry: false,
-	});
-	const options = (library.data ?? []).map((item) => ({
-		value: item.book_id,
-		label: [item.title, item.author, item.language, item.book_id.slice(0, 6)]
-			.filter(Boolean)
-			.join(" · "),
-	}));
-	return (
-		<div>
-			<Space>
-				下一任务引用 · {value.length} 本
-				<Button
-					type="link"
-					size="small"
-					disabled={!options.length || disabled}
-					onClick={() => onChange(options.map((o) => o.value))}
-				>
-					全部
-				</Button>
-				{book && !value.includes(book) && (
-					<Button
-						type="link"
-						size="small"
-						disabled={disabled}
-						onClick={() => onChange([...value, book])}
-					>
-						引用工作台书籍
-					</Button>
-				)}
-			</Space>
-			<Select
-				style={{ width: "100%" }}
-				mode="multiple"
-				allowClear
-				aria-label="引用书籍"
-				showSearch={{ optionFilterProp: "label" }}
-				maxTagCount={3}
-				options={options}
-				value={value}
-				disabled={disabled}
-				onChange={onChange}
-				placeholder="未引用书籍，可先搜索书库"
-			/>
-			{library.isError && <div role="alert">书库加载失败</div>}
-		</div>
-	);
 }
 
 export function ConfirmBooks({

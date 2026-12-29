@@ -26,12 +26,7 @@
     │                            ├── /patches      ──▶ revisions.commit_edits ──▶ BookWorkspace.commit_batch
     │                            └── /download     ──▶ 原书直出 / 修订版经 EPUBCheck 守卫
     │
-    ├── 临时工具 (/dev) ───────▶ app.py (/api/dev/tools/*)
-    │                            └── tools.run_tool (inspect / list / read / search / check)
-    │
-    └── 临时预览 (/dev) ───────▶ app.py (/api/epub/*)
-                                 ├── inspect ──▶ epub.inspect_book (严格解析)
-                                 └── validate / revise ──▶ patch.apply_patch + validation.validated (EPUBCheck)
+    └── 独立校验 ────────────▶ app.py (/api/epub/validate) ──▶ validation.validated
 ```
 
 独立的实验框架 `evaluation/` 通过 HTTP 或浏览器驱动产品：每轮使用独立 Compose 项目，每次运行使用不同租户的应用进程。生产镜像不安装实验包。
@@ -124,10 +119,7 @@ booklint-agent/
         ├── Usage.tsx            # Token 用量汇总页
         ├── useSession.ts        # 会话快照与 SSE 事件流断线重连
         ├── preferences.ts       # 浏览器本地偏好与草稿暂存
-        ├── agentEvents.ts       # SSE 事件归并逻辑
-        ├── Reader.tsx           # 阅读预览、EPUBCheck 校验与重复标点复核
-        ├── playgroundTools.ts   # /dev 参数模板、搜索命中转换与提交条件
-        └── Playground.tsx       # /dev 开发者工具工作台
+        └── agentEvents.ts       # SSE 事件归并逻辑
 ```
 
 ## 核心调用关系
@@ -136,14 +128,14 @@ booklint-agent/
 - **主子 Agent 协作**：子任务在 `worker.py` 中基于冻结快照运行，仅可调用只读、预览和技能/证据回读工具；主 Agent 通过 `read_proposal` 与 `review_proposal` 审阅提案并写入私有草稿，任务结束时统一复检有净变化的版本并在事务内提交工作版本。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用写入 `agent_model_calls`，独立于检查点和最终报告，中断任务也能保留已知 Token。
 - **持久化书库与批量操作**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`；`shelf.py` 负责封面读取、批量 ZIP 导出及在锁保护下校验活动任务占用后的事务性删除。
-- **阅读与临时工具**：`app.py` 经线程池调用 `epub.inspect_book`、`tools.run_tool` 和 `validation.validated`（`BoundedSemaphore(1)` 控制 EPUBCheck 单并发）。
+- **独立校验**：实验框架通过 `/api/epub/validate` 对上传内容执行 EPUBCheck，不写入书库。
 
 ## 文件级工作版本设计
 
 - **原书保留**：原书按上传字节完整保存；每次导入同时将 ZIP 条目写入租户独立的 `disk-objectstore`。
 - **清单快照**：PostgreSQL 的 `book_versions.manifest` 使用 JSONB 数组记录路径、对象摘要、未压缩长度和压缩方式（数组顺序即条目顺序）。版本与清单内容绑定，恢复只切换当前指针。
 - **按需打包**：工具直接读取快照，预览仅在内存中叠加变更，提交只写入变化对象。原书校验使用原始 ZIP，工作版本仅在执行 `check` 或下载时才打包；资源差异直接对比清单中的摘要。
-- **容错导入**：书库先校验 ZIP 安全性（要求至少含合法 `mimetype`、`META-INF/container.xml` 或 `.opf` 之一）。包结构解析失败时以 `container_only` 状态入库并按路径诊断；独立接口 `/api/epub/inspect` 仍严格解析。
+- **容错导入**：书库先校验 ZIP 安全性（要求至少含合法 `mimetype`、`META-INF/container.xml` 或 `.opf` 之一）。包结构解析失败时以 `container_only` 状态入库并按路径诊断；独立接口 `/api/epub/validate` 仍严格解析。
 - **五类受控修改**：
   - 正文补丁：仅处理可定位的 UTF-8 正文，拒绝签名、加密与不安全跨标签修改。
   - 源码补丁：按路径和行列定位单行替换，与正文补丁复用同一套版本检查、预览与提交入口，改后回读并验证包结构。
@@ -160,5 +152,4 @@ booklint-agent/
 - **预览与提交分离**：工具注册表中的 `edit` 只生成内存预览；书库的 `POST /api/books/{book_id}/patches` 单独调用 `commit_edits`，工作空间会重新核对版本并应用补丁。`diff` 由 `tools/comparison.py` 计算，无需提交权限。
 - **模型侧隔离**：`tools/agent.py` 仅开放 `6` 个只读工具和 `5` 个预览工具，经 `tools/anchors.py` 解析原文锚点后复用 `preview_batch`，不暴露 `edit` 或 `commit_edits`。
 - **多书授权隔离**：`search_library` 只返回书目元数据；新增内容访问必须经用户通过 `POST /api/sessions/runs/{run}/references/{token}` 确认（即使 `automatic` 模式也不例外）。
-- **界面不是授权**：工作台仅允许确认当前文件、本次成功预览且未修改的参数；这只属于交互保护，后端提交接口仍可直接调用。
 - **身份边界**：租户由服务端依赖提供，HTTP 参数与请求头不能切换租户；当前免登录实例仅限本机，未实现账号登录体系。

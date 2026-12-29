@@ -1,6 +1,6 @@
-# 工作台工具
+# 书库工具
 
-打开 <http://127.0.0.1:18080/dev> 可使用工具工作台。临时上传支持 5 个只读工具（`inspect`、`list`、`read`、`search`、`check`）；点击「保存到本地书库」显式入库后，可额外使用 `edit`（预览）和 `diff`。
+通过 `POST /api/books` 导入书籍后，向 `POST /api/books/{book_id}/tools/{name}` 提交 JSON 参数。
 
 ::: info 执行与持久化
 - 工具耗时（`duration_ms`）仅统计后端函数执行时间。
@@ -111,7 +111,7 @@
 
 ### `edit` — 批量修改预览
 
-`edit` **只生成内存预览**，返回 `base`、`paths` 和 `changes`；不会写入书库。在工作台点击「确认提交到工作副本」后，前端才会向 `POST /api/books/{book_id}/patches` 发送同一批参数。
+`edit` 只生成内存预览，返回 `base`、`paths` 和 `changes`。确认后向 `POST /api/books/{book_id}/patches` 提交同一批参数。
 
 ::: warning 授权与版本校验
 - 修改参数后必须重新预览。
@@ -121,7 +121,7 @@
 
 #### 1. 正文替换
 
-默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`（工作台可点击「带入 edit」）。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法；正文补丁不能与源码或文件操作混批。
+默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法；正文补丁不能与源码或文件操作混批。
 
 请求体格式见 [HTTP 接口 — 预览与提交请求体示例](/reference/http-api#预览与提交请求体示例-正文替换)。
 
@@ -150,7 +150,7 @@
 
 #### 3. 新增文件（`op: "create"`）
 
-工作台可点击「填入缺失的 mimetype」快速填充示例：
+补充缺失的 mimetype 文件示例
 
 ```json
 { "op": "create", "path": "mimetype", "content": "application/epub+zip" }
@@ -162,7 +162,7 @@
 
 #### 4. 移动或重命名（`op: "move"`）
 
-在「全部文件」视图点击「移动文件」填写目标路径，或直接传参（使用实际文件名，**不要**预先 URL 编码）：
+移动文件时使用实际文件名，不要预先 URL 编码。
 
 ```json
 {
@@ -182,7 +182,7 @@
 
 #### 5. 删除书内文件（`op: "delete"`）
 
-在「全部文件」视图点击「准备删除」，预览通过后才会出现确认按钮：
+删除前请先检查引用和预览结果。
 
 ```json
 {
@@ -204,7 +204,6 @@
 { "view": "all", "offset": 0, "limit": 20 }
 ```
 
-- 在工作台点击「填入本次 diff 参数」可对比刚提交前后的版本。
 - 分页时应沿用响应返回的 `base`、`target` 和 `next_offset`，避免并发提交影响比较范围。
 
 | `view` | 返回内容 |

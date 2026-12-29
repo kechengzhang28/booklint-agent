@@ -9,7 +9,6 @@ from threading import BoundedSemaphore
 from fastapi import HTTPException, Response
 
 from .epub import inspect_book
-from .patch import apply_patch
 
 slots = BoundedSemaphore(1)
 
@@ -77,14 +76,14 @@ def warnings(issues):
     )
 
 
-def validated(data, patch=None, *, working_copy: bytes | None = None):
+def validated(data, *, working_copy: bytes | None = None):
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "已有校验任务，请稍后重试")
     try:
-        if patch is None and working_copy is None:
+        if working_copy is None:
             inspect_book(data)
             return summarize(check(data))
-        revised = working_copy if working_copy is not None else apply_patch(data, patch)
+        revised = working_copy
         before = check(data)
         after = check(revised)
         if any(i["level"] != "WARNING" for i in after) or warnings(after) - warnings(
