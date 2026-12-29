@@ -28,3 +28,6 @@ for cmd in [
     runner.clean,
 ]:
     app.command()(cmd)
+from .baseline import baseline
+
+app.add_typer(baseline, name="baseline")

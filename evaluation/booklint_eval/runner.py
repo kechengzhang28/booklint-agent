@@ -64,7 +64,20 @@ def verify(data):
             raise ValueError("Input changed: " + n)
 
 
-def run(config: str, books: str = "", repeat: int | None = None):
+def run(
+    config: str = "",
+    books: str = "",
+    repeat: int | None = None,
+    from_baseline: str = "",
+):
+    if from_baseline:
+        from .baseline import restore
+
+        if config or books or repeat is not None:
+            raise ValueError("Baseline parameters are frozen")
+        return launch(restore(from_baseline))
+    if not config:
+        raise ValueError("Specify config or --from-baseline")
     launch(plan(config, books, repeat))
 
 
