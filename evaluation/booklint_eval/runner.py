@@ -2,7 +2,6 @@ import json
 import subprocess
 import threading
 import time
-from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,44 +26,30 @@ def project(name):
     return path
 
 
-def totals(row, models):
+def totals(row):
     calls = list(row.get("usage", []))
     for item in row.get("simulation", []):
-        spec = models["simulated_user"]
         u = item["usage"] or {}
-        if (
-            spec["input_usd_per_million"] is not None
-            and spec["output_usd_per_million"] is not None
-        ):
-            u["estimated_usd"] = (
-                sum(
-                    Decimal(spec[k + "_usd_per_million"]) * u.get(k + "_tokens", 0)
-                    for k in ("input", "output")
-                )
-                / 1000000
-            )
         calls.append(u)
 
     def total(field):
         if not calls or any(c.get(field) is None for c in calls):
             return None
-        return sum(Decimal(str(c[field])) for c in calls)
+        return sum(int(c[field]) for c in calls)
 
     a, b = total("input_tokens"), total("output_tokens")
     return {
         "tokens": int(a + b) if None not in (a, b) else None,
-        "cost": total("estimated_usd"),
     }
 
 
 def budget_hit(rows, limits, seconds):
-    for name, field in [("max_tokens", "tokens"), ("max_cost_usd", "cost")]:
-        cap = limits.get(name)
-        if cap and (
-            any(r.get(field) is None for r in rows)
-            or sum(Decimal(str(r[field])) for r in rows) >= Decimal(str(cap))
-        ):
-            return name
+    cap = limits.get("max_tokens")
+    if cap and (
+        any(r.get("tokens") is None for r in rows)
+        or sum(int(r["tokens"]) for r in rows) >= cap
+    ):
+        return "max_tokens"
     if limits.get("max_duration") and seconds >= limits["max_duration"]:
         return "max_duration"
 
@@ -239,13 +224,17 @@ def worker(folder, data, i):
         print(tenant, type(exc).__name__, flush=True)
     if level == "minimal":
         row.pop("goal", None)
-    row.update(elapsed=time.time() - row["started"], **totals(row, data["models"]))
+    row.update(elapsed=time.time() - row["started"], **totals(row))
     save(path, row)
     return row
 
 
 def execute(folder, data, resuming=False):
     cfg = data["config"]
+    if cfg["budget"].get("max_cost_usd") is not None:
+        raise ValueError(
+            "Legacy cost budget unsupported. Set a token or duration budget before resuming."
+        )
     rows = loadrows(folder)
     statefile = folder / "state.json"
     state = read(statefile) if resuming else {"seconds": 0}
@@ -323,12 +312,6 @@ def resume(name: str, budget: str = ""):
         verify(data)
         if budget:
             new = Budget.model_validate(read(Path(budget))).model_dump()
-            if new["max_cost_usd"] and any(
-                m["input_usd_per_million"] is None
-                or m["output_usd_per_million"] is None
-                for m in data["models"].values()
-            ):
-                raise ValueError("Missing prices")
             data.setdefault("budget_history", []).append(
                 {"at": time.time(), "previous": data["config"]["budget"]}
             )

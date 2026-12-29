@@ -32,8 +32,9 @@ class ModelSpec(BaseModel):
     base_url: HttpUrl | None = None
     max_concurrency_per_tenant: int = Field(gt=0, strict=True)
     context_window: int = Field(default=32768, ge=4096, strict=True)
-    input_usd_per_million: Decimal | None = Field(default=None, ge=0)
-    output_usd_per_million: Decimal | None = Field(default=None, ge=0)
+    # Accept legacy settings without exporting prices to new runs.
+    input_usd_per_million: Decimal | None = Field(default=None, ge=0, exclude=True)
+    output_usd_per_million: Decimal | None = Field(default=None, ge=0, exclude=True)
 
     @model_validator(mode="after")
     def check_endpoint(self) -> Self:

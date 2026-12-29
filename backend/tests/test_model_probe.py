@@ -1,7 +1,6 @@
 import asyncio
 import json
 import shutil
-from decimal import Decimal
 from pathlib import Path
 
 import httpx2
@@ -63,7 +62,7 @@ def test_settings(tmp_path, monkeypatch):
 
 
 def test_unknown_usage():
-    assert usage(AIMessage(content="ok"), spec(provider="ollama")).input_tokens is None
+    assert usage(AIMessage(content="ok")).input_tokens is None
 
 
 @pytest.mark.parametrize("invoke_tool", [True, False])
@@ -113,13 +112,13 @@ def test_compatible_roundtrip(monkeypatch, invoke_tool):
     model = spec(
         provider="openai-compatible",
         base_url="http://localhost:1234/v1",
-        input_usd_per_million=1,
-        output_usd_per_million=2,
     )
     report = asyncio.run(probe(model, "custom" if invoke_tool else ""))
     assert report.passed is invoke_tool
     assert len(requests) == len(report.calls) == (2 if invoke_tool else 1)
-    assert report.estimated_usd == Decimal("0.00002") * len(requests)
+    assert report.model_dump()["calls"] == [
+        {"input_tokens": 10, "output_tokens": 5}
+    ] * len(requests)
     for path, auth, data in requests:
         assert path == "/v1/chat/completions"
         assert auth == "Bearer local-no-key"

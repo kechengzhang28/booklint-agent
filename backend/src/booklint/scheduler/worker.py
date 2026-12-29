@@ -68,7 +68,7 @@ async def perform(team, task_id, item, history):
             response = await compressor.ainvoke(
                 [("system", SUMMARY_PROMPT), ("human", material)]
             )
-        state.context.calls.append(usage(response, compression))
+        state.context.calls.append(usage(response))
         return response.text
 
     @wrap_model_call
@@ -135,7 +135,7 @@ async def perform(team, task_id, item, history):
                 saved = await saver.aget_tuple(config)
                 transcript = saved.checkpoint["channel_values"]["messages"]
                 calls = [
-                    usage(m, spec).model_dump(mode="json")
+                    usage(m).model_dump(mode="json")
                     for m in transcript[len(history) :]
                     if isinstance(m, AIMessage)
                 ]
@@ -159,7 +159,7 @@ async def perform(team, task_id, item, history):
             if not isinstance(response, AIMessage) or not response.text.strip():
                 raise ValueError("子任务未生成报告")
             calls = [
-                usage(m, spec).model_dump(mode="json")
+                usage(m).model_dump(mode="json")
                 for m in messages[len(history) :]
                 if isinstance(m, AIMessage)
             ]

@@ -287,8 +287,7 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 			<small>
 				模型调用 {report.usage.calls} 次 · 输入{" "}
 				{report.usage.input_tokens ?? "未知"} · 输出{" "}
-				{report.usage.output_tokens ?? "未知"} Token · 预估费用（美元）{" "}
-				{report.usage.estimated_usd ?? "未知"} · 含等待{" "}
+				{report.usage.output_tokens ?? "未知"} Token · 含等待{" "}
 				{report.elapsed_seconds ?? "未知"} 秒
 			</small>
 			<Space wrap>

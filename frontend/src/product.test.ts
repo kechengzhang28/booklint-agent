@@ -37,15 +37,10 @@ describe("product controls", () => {
 				calls: 2,
 				input_tokens: "950000000",
 				output_tokens: "50000000",
-				estimated_usd: null,
 			},
 		};
 		expect(format(stats([row]).total)).toBe("1B");
 		expect(format(stats([row]).input)).toBe("950M");
-		expect(format(stats([row]).cost, true)).toBe("未知");
 		expect(stats([row, { ...row, usage: undefined }]).total).toBeNull();
-		expect(
-			stats([{ ...row, usage: { ...row.usage, estimated_usd: "0" } }]).cost,
-		).toBe(0);
 	});
 });

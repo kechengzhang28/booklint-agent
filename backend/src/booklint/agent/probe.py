@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import secrets
 import sys
-from decimal import Decimal
 from pathlib import Path
 
 from langchain.agents import create_agent
@@ -16,13 +15,11 @@ from .models import ConfigurationError, ModelSpec, create_model, load_settings
 
 MAX_GRAPH_STEPS = 8
 TIMEOUT_SECONDS = 90
-MILLION = 1_000_000
 
 
 class Usage(BaseModel):
     input_tokens: int | None
     output_tokens: int | None
-    estimated_usd: Decimal | None
 
 
 class Report(BaseModel):
@@ -30,24 +27,13 @@ class Report(BaseModel):
     passed: bool
     tool_calls: int
     calls: list[Usage]
-    estimated_usd: Decimal | None
 
 
-def usage(message: AIMessage, spec: ModelSpec) -> Usage:
+def usage(message: AIMessage) -> Usage:
     counts = message.usage_metadata or {}
     inputs = counts.get("input_tokens")
     outputs = counts.get("output_tokens")
-    cost = None
-    if (
-        inputs is not None
-        and outputs is not None
-        and spec.input_usd_per_million is not None
-        and spec.output_usd_per_million is not None
-    ):
-        cost = (
-            inputs * spec.input_usd_per_million + outputs * spec.output_usd_per_million
-        ) / MILLION
-    return Usage(input_tokens=inputs, output_tokens=outputs, estimated_usd=cost)
+    return Usage(input_tokens=inputs, output_tokens=outputs)
 
 
 async def probe(spec: ModelSpec, instructions: str = "") -> Report:
@@ -72,8 +58,7 @@ async def probe(spec: ModelSpec, instructions: str = "") -> Report:
         )
     messages = result["messages"]
     tools = [m for m in messages if isinstance(m, ToolMessage)]
-    calls = [usage(m, spec) for m in messages if isinstance(m, AIMessage)]
-    costs = [c.estimated_usd for c in calls if c.estimated_usd is not None]
+    calls = [usage(m) for m in messages if isinstance(m, AIMessage)]
     passed = (
         len(tools) == 1
         and tools[0].content == nonce
@@ -85,9 +70,6 @@ async def probe(spec: ModelSpec, instructions: str = "") -> Report:
         passed=passed,
         tool_calls=len(tools),
         calls=calls,
-        estimated_usd=sum(costs, Decimal(0))
-        if costs and len(costs) == len(calls)
-        else None,
     )
 
 

@@ -59,7 +59,7 @@ uv run --project evaluation --locked booklint-eval validate full
 - 在「书籍管理」中切换列表和书架，搜索书名或作者，勾选当前结果即可发起对话、导出或删除。多书导出生成 ZIP。删除会移除书库记录、版本和便签，保留历史对话及其中的证据。原始归档和未引用的内容对象不会立即擦除，目前没有自动回收任务。
 - 在侧栏搜索、重命名、置顶或删除对话。切换对话时暂存输入草稿，刷新后草稿丢失。编辑后重发会把内容放回输入框，重新生成使用当前书籍和设置。
 - 个人设置中的外观、快捷键、模型选择和自定义指令保存在当前浏览器。新任务使用保存的偏好，模型必须来自部署者配置的模型池。
-- 「使用情况」汇总保留对话中的已完成任务。删除对话会影响统计，缺少定价时费用显示未知。对账请以模型服务商记录为准。
+- 「使用情况」汇总保留对话中的已完成任务。删除对话会影响统计，缺失的 Token 用量显示为未知。实际费用以网关或模型服务商记录为准。
 
 ## Phase 4 单书校对
 
@@ -79,7 +79,7 @@ uv run --project evaluation --locked booklint-eval validate full
 uv run --project backend --locked --env-file .env python -m booklint.agent.probe --model deepseek
 ```
 
-此开发命令会向选定模型发送测试提示和可选的 `config/BOOKLINT.md`，可能产生费用。只提供随机码工具，不读取 EPUB。一次工具调用后模型原样返回随机码才通过。退出码 0 表示通过，1 表示执行或校验失败，2 表示配置错误。报告展示每次请求的输入输出 Token。可填写每百万 Token 的美元单价估算费用，未配置价格或用量缺失时费用为 null，未区分缓存等优惠。
+此开发命令会向选定模型发送测试提示和可选的 `config/BOOKLINT.md`，可能产生费用。只提供随机码工具，不读取 EPUB。一次工具调用后模型原样返回随机码才通过。退出码 0 表示通过，1 表示执行或校验失败，2 表示配置错误。报告展示每次请求的输入输出 Token。
 
 支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。前四种需填写 `api_key_env` 环境变量名。兼容接口必须显式提供 `base_url`，无密钥时省略 `api_key_env`。Ollama 使用本地服务。每个条目的 `max_concurrency_per_tenant` 为正整数，由后台调度器执行限流。此入口仅用于本地开发，不改变现有 Web 服务启动方式。
 

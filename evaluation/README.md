@@ -71,7 +71,7 @@ booklint-eval run --from-baseline core
 booklint-eval clean ID
 ```
 
-ID 为 run 打印的实验编号。可在另一终端停止派发并取消在途任务。恢复继续未执行项，重试另建实验。超时项按从 0 开始的索引重试。预算文件直接写 max_tokens、max_cost_usd 或 max_duration（秒）。默认不限制预算，调度前按已落盘结果检查，在途任务仍可能超额。无定价时不可启用费用上限。
+ID 为 run 打印的实验编号。可在另一终端停止派发并取消在途任务。恢复继续未执行项，重试另建实验。超时项按从 0 开始的索引重试。预算文件直接写 max_tokens 或 max_duration（秒）。默认不限制预算，调度前按已落盘结果检查，在途任务仍可能超额。包含旧金额上限的实验需先改用 Token 或时长预算。
 
 完整导出后自动清理本轮环境。使用 run --keep 保留，结束后用 clean 清理。导出失败时保留现场供检查。基准引用位于 experiments/baselines.yaml，复跑沿用任务清单与输入哈希，使用当前代码创建新实验。
 

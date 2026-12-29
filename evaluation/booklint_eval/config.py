@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+from pydantic import BaseModel, ConfigDict, PositiveInt
 
 from .books import OUT, ROOT, catalog, digest, key, matches, metadata, read
 from .semantic import settings
@@ -19,7 +19,6 @@ class Execution(Strict):
 
 class Budget(Strict):
     max_tokens: PositiveInt | None = None
-    max_cost_usd: PositiveFloat | None = None
     max_duration: PositiveInt | None = None
 
 
@@ -95,18 +94,9 @@ def plan(config, books=None, repeat=None):
     ).model_dump(mode="json")
     for role in ("generator", "simulated_user"):
         models[role] = pool.resolve(cfg.models.get(role)).main.model_dump(mode="json")
-    for role, spec in models.items():
+    for spec in models.values():
         spec.pop("base_url")
         spec.pop("api_key_env")
-        if role == "generator" or (
-            role == "simulated_user" and cfg.user.strategy != "persona"
-        ):
-            continue
-        if cfg.budget.max_cost_usd and None in (
-            spec["input_usd_per_million"],
-            spec["output_usd_per_million"],
-        ):
-            raise ValueError("Missing prices: " + role)
     ids = cfg.books
     if isinstance(ids, dict):
         ids = sorted(n for n, p in catalog().items() if matches(metadata(p), ids))

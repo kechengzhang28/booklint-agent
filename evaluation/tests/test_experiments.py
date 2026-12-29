@@ -73,9 +73,17 @@ def test_injection():
     assert {e["status"] for e in evidence(path, clean)} == {"restored"}
 
 
-def test_budget():
+def test_budget(tmp_path):
     assert runner.budget_hit([{"tokens": 12}], {"max_tokens": 12}, 0) == "max_tokens"
-    assert runner.budget_hit([{"cost": None}], {"max_cost_usd": 1}, 0) == "max_cost_usd"
+    with pytest.raises(ValueError, match="Legacy cost budget"):
+        runner.execute(tmp_path, {"config": {"budget": {"max_cost_usd": 1}}})
+    assert not (tmp_path / "state.json").exists()
+    assert runner.totals(
+        {
+            "usage": [{"input_tokens": "5", "output_tokens": 3}],
+            "simulation": [{"usage": {"input_tokens": 2, "output_tokens": 1}}],
+        }
+    ) == {"tokens": 11}
     assert runner.budget_hit([], {"max_duration": 10}, 10) == "max_duration"
     seen = []
     dispatch(range(6), 1, seen.append, lambda: len(seen) >= 2)

@@ -164,7 +164,7 @@ def usage_report(outcome, team):
         for item in rounds:
             calls.extend(item.get("calls", []) + item.get("compression_calls", []))
     result = {"calls": len(calls)}
-    for field in ("input_tokens", "output_tokens", "estimated_usd"):
+    for field in ("input_tokens", "output_tokens"):
         values = [c.get(field) for c in calls]
         result[field] = (
             sum(Decimal(str(v)) for v in values)
@@ -338,7 +338,6 @@ def markdown(report):
         "## 模型用量",
         f"总耗时（含排队和等待） {report.get('elapsed_seconds', '未知')} 秒",
         f"调用 {usage['calls']} 次 · 输入 {usage['input_tokens'] if usage['input_tokens'] is not None else '未知'} · 输出 {usage['output_tokens'] if usage['output_tokens'] is not None else '未知'} Token",
-        f"预估费用（美元） {usage['estimated_usd'] if usage['estimated_usd'] is not None else '未知'}",
     ]
     for row in report["books"]:
         lines.extend(

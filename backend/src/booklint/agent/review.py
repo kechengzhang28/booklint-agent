@@ -276,9 +276,7 @@ async def review_book(
         events=state.events,
         plan=state.context.plan,
         compression_calls=state.context.calls,
-        calls=[
-            usage(m, spec) for m in messages[len(history) :] if isinstance(m, AIMessage)
-        ],
+        calls=[usage(m) for m in messages[len(history) :] if isinstance(m, AIMessage)],
     )
     if saver is None and decision.preview_id is not None:
         saved = await asyncio.to_thread(state.save, decision.preview_id)

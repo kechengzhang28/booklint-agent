@@ -13,9 +13,6 @@ model = "replace-with-model-name"
 base_url = "http://localhost:8001/v1"
 api_key_env = "BOOKLINT_MODEL_KEY"
 max_concurrency_per_tenant = 3
-# Optional estimated USD per million tokens
-# input_usd_per_million = 1.0
-# output_usd_per_million = 2.0
 
 [[models]]
 id = "deepseek"

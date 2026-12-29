@@ -141,7 +141,7 @@
 | GET /runs/{run}/report.md | 下载已生成的逐书报告。结构化数据位于任务 result.report |
 | POST /runs/{run}/bundle | 提交报告内非空书籍 ID 列表，返回 ZIP。重新校验访问权，按记录版本导出可交付 EPUB。report.md 保留完整报告，manifest.json 列出文件和跳过项 |
 
-报告 elapsed_seconds 包含排队和等待。usage 汇总主模型、压缩和子任务，未知费用保留为空。coverage.snapshot 是检查证据所属版本，可能早于发布版本。报告无章节声明时不能推断全书完成。
+报告 elapsed_seconds 包含排队和等待。usage 汇总主模型、压缩和子任务，仅记录调用次数与输入、输出 Token，缺失用量为空。coverage.snapshot 是检查证据所属版本，可能早于发布版本。报告无章节声明时不能推断全书完成。
 
 
 ## 无进展暂停

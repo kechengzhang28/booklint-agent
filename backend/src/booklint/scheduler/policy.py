@@ -85,7 +85,7 @@ def context_policy(scheduler, run, state, selection):
                 )
             except Exception as exc:
                 raise SummaryError from exc
-        context.calls.append(usage(response, compression))
+        context.calls.append(usage(response))
         return response.text
 
     @wrap_model_call
