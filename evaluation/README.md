@@ -4,6 +4,8 @@
 
 ## 快速开始
 
+公开合成 EPUB 已随仓库提供，无须手工生成。全新检出可复制 `config/settings.example.toml` 为 `config/settings.toml` 做离线校验，无需密钥。
+
 ```bash
 uv sync --project evaluation --locked
 uv run --project evaluation booklint-eval books list
