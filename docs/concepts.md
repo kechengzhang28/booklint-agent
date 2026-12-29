@@ -9,7 +9,7 @@
 | 模式 | 入口 | 是否落盘 | 可用工具 |
 | --- | --- | --- | --- |
 | 独立校验 | `POST /api/epub/validate` | 不入库 | EPUBCheck |
-| 书库模式 | 首页上传或 `POST /api/books` | 是（PostgreSQL + 对象存储） | 七项书库工具 |
+| 书库模式 | 首页上传或 `POST /api/books` | 是（PostgreSQL + 对象存储） | 通过 Agent 执行检查与修复 |
 
 在书库模式中，重复上传**同一本原书**会直接返回已有记录，不会重复导入。
 
@@ -68,10 +68,10 @@
   读取与定位 (inspect / list / search / read)
        │
        ▼
-  内存预览 (edit 或 /preview)  ── 不写入数据库，不产生新版本
+  内存预览 (内部 edit)  ── 不写入数据库，不产生新版本
        │  检查 base、paths、changes 与引用影响
        ▼
-  显式提交 (POST /patches)     ── 校验 expected_version，写入新版本
+  服务端确认并发布     ── 校验 expected_version，写入新版本
        │
        ▼
   复检与导出 (diff / check / GET /download)

@@ -23,7 +23,9 @@ type Difference = {
 	status?: string;
 };
 type Page = {
-	result: { items: Difference[]; total: number; next_offset: number | null };
+	items: Difference[];
+	total: number;
+	next_offset: number | null;
 };
 async function request(book: string, path: string, data?: object) {
 	const response = await fetch(
@@ -107,7 +109,7 @@ function Versions({ book, base, target }: Props) {
 		retry: false,
 		queryFn: async () =>
 			(
-				await request(book, "/tools/diff", {
+				await request(book, "/compare", {
 					base: left,
 					target: right,
 					view,
@@ -128,7 +130,7 @@ function Versions({ book, base, target }: Props) {
 			setSaving(false);
 		}
 	}
-	const page = diff.data?.result;
+	const page = diff.data;
 	return (
 		<div className="revisions">
 			{history.isError && <Alert type="error" title={history.error.message} />}

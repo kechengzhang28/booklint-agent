@@ -47,7 +47,7 @@ pnpm --dir docs build
 uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
 ```
 
-常规 pytest 收集不启动 Docker。CI 在常规测试后单独运行工具链和冷备恢复测试。测试自动建立独立的 Compose 项目、随机本地端口和临时卷，通过真实 HTTP 调用应用、PostgreSQL 和 EPUBCheck，结束时清理测试资源。无需配置个人数据库或模型密钥。
+常规 pytest 收集不启动 Docker。CI 在常规测试后单独运行工具链和冷备恢复测试。测试自动建立独立的 Compose 项目、随机本地端口和临时卷，通过产品 HTTP 接口上传、查看详情、对比、下载和恢复，在容器内直接调用 Python 工具准备修改，使用隔离的 PostgreSQL 和 EPUBCheck，结束时清理测试资源。无需配置个人数据库或模型密钥。
 
 测试根据 expected.json 选择检索词和预期位置，通过 search 和 read 生成补丁，验证预览、重叠拒绝、版本冲突和四种差异视图。下载后逐章比较规范化 XHTML，并检查其余资源保持原样。另有搜索截断、缺失章节与损坏链接阻止导出的用例。此套件验证工具链，不衡量模型自主发现错误的能力。跨租户访问由 test_workspace.py 和 test_postgres.py 覆盖。
 

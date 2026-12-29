@@ -27,7 +27,7 @@ docker run --rm -v "${PWD}:/work" python:3.12-slim \
 `compose.yaml` 默认只把 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY` 和 `BOOKLINT_MODEL_KEY` 传入应用容器。如果 `config/settings.toml` 使用了其他 `api_key_env` 名称，请在 `compose.yaml` 的 `app.environment` 中显式转发。
 :::
 
-使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时仍可使用书库与书库工具。
+使用宿主机上的模型服务时注意容器内的 `localhost` 指向容器本身。未配置模型时仍可管理书籍、比较版本和导出。
 
 ```sh
 docker compose up -d --build --wait

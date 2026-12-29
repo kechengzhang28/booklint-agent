@@ -21,9 +21,8 @@
     ├── 书架与批量操作 ────────▶ shelf.py (/api/books/cover、/export、/delete)
     │
     ├── 持久化书库 ────────────▶ library.py (/api/books/*)
-    │                            ├── /tools/{name} ──▶ BookContext ──▶ tools.run_tool (含 edit 预览 / diff)
-    │                            ├── /preview      ──▶ revisions.edit (内存预览，不写入)
-    │                            ├── /patches      ──▶ revisions.commit_edits ──▶ BookWorkspace.commit_batch
+    │                            ├── GET 单书 ──▶ inspect（元数据及统计）
+    │                            ├── /compare ──▶ diff（版本比较）
     │                            └── /download     ──▶ 原书直出 / 修订版经 EPUBCheck 守卫
     │
     └── 独立校验 ────────────▶ app.py (/api/epub/validate) ──▶ validation.validated
@@ -149,7 +148,7 @@ booklint-agent/
 
 ## 编辑工具与写入边界
 
-- **预览与提交分离**：工具注册表中的 `edit` 只生成内存预览；书库的 `POST /api/books/{book_id}/patches` 单独调用 `commit_edits`，工作空间会重新核对版本并应用补丁。`diff` 由 `tools/comparison.py` 计算，无需提交权限。
+- **预览与提交分离**。内部工具 `edit` 只生成预览，调度器按权限与版本检查发布修改。HTTP 不提供直接提交补丁的入口。
 - **模型侧隔离**：`tools/agent.py` 仅开放 `6` 个只读工具和 `5` 个预览工具，经 `tools/anchors.py` 解析原文锚点后复用 `preview_batch`，不暴露 `edit` 或 `commit_edits`。
 - **多书授权隔离**：`search_library` 只返回书目元数据；新增内容访问必须经用户通过 `POST /api/sessions/runs/{run}/references/{token}` 确认（即使 `automatic` 模式也不例外）。
 - **身份边界**：租户由服务端依赖提供，HTTP 参数与请求头不能切换租户；当前免登录实例仅限本机，未实现账号登录体系。

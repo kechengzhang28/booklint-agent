@@ -4,7 +4,9 @@ import json
 import os
 import secrets
 import subprocess
+from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -61,11 +63,20 @@ def isolated_stack(tmp_path_factory):
         compose("down", "--volumes", "--rmi", "local")
 
 
+@dataclass(frozen=True)
+class Stack:
+    address: str
+    compose: Callable
+
+    def book(self, key):
+        return Stack(self.address + "/" + key, self.compose)
+
+
 def start_stack(compose):
     compose("up", "--build", "-d", "--wait", "--wait-timeout", "120")
     address = compose("port", "app", "8000", capture=True).strip()
     assert address.startswith("127.0.0.1:")
-    return f"http://{address}/api/books"
+    return Stack(f"http://{address}/api/books", compose)
 
 
 @pytest.fixture(scope="module")
@@ -102,7 +113,42 @@ def request(url, body=None, *, status=200, book_version=None):
 
 
 def tool(url, name, **params):
-    return request(f"{url}/tools/{name}", params)["result"]
+    if name == "diff":
+        return request(url.address + "/compare", params)
+    if name == "inspect" and not params:
+        return request(url.address)
+    return internal(url, name, params)
+
+
+def commit(url, batch, expected=None):
+    return internal(url, "commit", batch, expected)
+
+
+def internal(url, name, params, expected=None):
+    source = Path(__file__).with_name("fixtures") / "workspace_call.py"
+    payload = json.dumps([url.address.rsplit("/", 1)[1], name, params]).encode()
+    output = url.compose(
+        "exec",
+        "-T",
+        "app",
+        "python",
+        "-c",
+        source.read_text(encoding="utf8"),
+        capture=True,
+        binary=True,
+        payload=payload,
+    )
+    answer = json.loads(output)
+    if expected == "invalid":
+        assert answer.get("error") in {
+            "ValueError",
+            "ToolError",
+            "StructureError",
+            "XMLSyntaxError",
+        }, answer
+    else:
+        assert answer.get("error") == expected, answer
+    return answer if expected else answer["result"]
 
 
 def locate(url, answers):
@@ -177,8 +223,8 @@ def assert_export(data):
 def test_lighthouse(api):
     source = (CASE / "input.epub").read_bytes()
     answers = json.loads((CASE / "expected.json").read_text(encoding="utf8"))
-    created = request(api, source)
-    url = api + "/" + created["book_id"]
+    created = request(api.address, source)
+    url = api.book(created["book_id"])
     base = created["current_version"]
     assert base == answers["expected_version"] == sha256(source).hexdigest()
     assert tool(url, "inspect")["spine"]["readable"] == 8
@@ -191,17 +237,17 @@ def test_lighthouse(api):
     batch = locate(url, answers)
     preview = tool(url, "edit", **batch)
     assert len(preview["changes"]) == 15
-    # Declining a preview means never calling the separate commit route.
+    # Declining a preview means never invoking the internal commit operation.
     assert tool(url, "diff")["total"] == 0
-    assert len(request(url + "/versions")) == 1
+    assert len(request(url.address + "/versions")) == 1
     overlap = dict(batch, changes=batch["changes"] * 2)
-    request(url + "/patches", overlap, status=409)
+    commit(url, overlap, expected="PatchConflictError")
     assert tool(url, "inspect")["version"] == base
-    saved = request(url + "/patches", batch)
+    saved = commit(url, batch)
     target = saved["version"]
     assert target != base and saved["changes"] == preview["changes"]
-    request(url + "/patches", batch, status=409)
-    assert len(request(url + "/versions")) == 2
+    commit(url, batch, expected="VersionConflictError")
+    assert len(request(url.address + "/versions")) == 2
     assert_diff(url, base, target)
     for keep in answers["keep"]:
         assert tool(url, "search", query=keep)["total"] >= 1
@@ -210,23 +256,26 @@ def test_lighthouse(api):
         == "我按下播放键。先是一声鹅叫。"
     )
     assert tool(url, "check")["summary"]["total"] == 0
-    data = request(url + "/download", book_version=target)
+    data = request(url.address + "/download", book_version=target)
     assert_export(data)
-    assert request(url + "/download?version=" + base) == source
+    assert request(url.address + "/download?version=" + base) == source
     assert (
-        request(url + "/restore", dict(expected_version=target, version=base))[
+        request(url.address + "/restore", dict(expected_version=target, version=base))[
             "version"
         ]
         == base
     )
-    assert request(url + "/download", book_version=base) == source
-    assert request(url + "/download?version=" + target, book_version=target) == data
-    assert len(request(url + "/versions")) == 2
+    assert request(url.address + "/download", book_version=base) == source
+    assert (
+        request(url.address + "/download?version=" + target, book_version=target)
+        == data
+    )
+    assert len(request(url.address + "/versions")) == 2
 
 
 def test_truncated_search(api):
     case = next(c for c in CASES if c.slug == "07-limit")
-    url = api + "/" + request(api, make_book(case))["book_id"]
+    url = api.book(request(api.address, make_book(case))["book_id"])
     page = tool(url, "search", query=case.query, offset=4980)
     assert page["truncated"] and page["total"] == 5000 and page["next_offset"] is None
     assert tool(url, "search", query=case.query, spine_index=6)["total"] == 1
@@ -234,19 +283,19 @@ def test_truncated_search(api):
 
 def test_missing_chapter(api):
     case = next(c for c in CASES if c.slug == "08-missing")
-    book = request(api, make_book(case))
-    url = api + "/" + book["book_id"]
+    book = request(api.address, make_book(case))
+    url = api.book(book["book_id"])
     hit = tool(url, "search", query=case.query)["items"][0]
     change = {
         key: hit[key] for key in ("spine_index", "paragraph", "start", "original")
     }
-    request(
-        url + "/patches",
+    commit(
+        url,
         dict(
             expected_version=book["current_version"],
             changes=[change | {"replacement": "，"}],
         ),
-        status=422,
+        expected="invalid",
     )
     assert tool(url, "diff")["total"] == 0
 
@@ -260,24 +309,24 @@ def test_export_rejects_broken_link(api):
             if entry.filename == "EPUB/nav.xhtml":
                 data = data.replace(b'chapter-1.xhtml"', b'chapter-1.xhtml#absent"')
             target.writestr(entry, data)
-    book = request(api, buffer.getvalue())
-    url = api + "/" + book["book_id"]
+    book = request(api.address, buffer.getvalue())
+    url = api.book(book["book_id"])
     hit = tool(url, "search", query=case.query)["items"][0]
     change = {
         key: hit[key] for key in ("spine_index", "paragraph", "start", "original")
     }
-    saved = request(
-        url + "/patches",
+    saved = commit(
+        url,
         dict(
             expected_version=book["current_version"],
             changes=[change | {"replacement": "，"}],
         ),
     )
     assert tool(url, "check")["summary"]["error"] > 0
-    request(url + "/download", status=422)
+    request(url.address + "/download", status=422)
     assert tool(url, "inspect")["version"] == saved["version"]
     assert (
-        request(url + "/download?version=" + book["original_version"])
+        request(url.address + "/download?version=" + book["original_version"])
         == buffer.getvalue()
     )
 
@@ -290,8 +339,8 @@ def test_container_diagnostics(api):
             if entry.filename == "META-INF/container.xml":
                 data = data.replace(b"EPUB/book.opf", b"EPUB/lost.opf")
             target.writestr(entry, data)
-    book = request(api, buf.getvalue())
-    url = api + "/" + book["book_id"]
+    book = request(api.address, buf.getvalue())
+    url = api.book(book["book_id"])
     info = tool(url, "inspect")
     assert info["stage"] == "package" and info["opf"] == "EPUB/lost.opf"
     entries = tool(url, "list", view="container")["items"]
@@ -299,7 +348,7 @@ def test_container_diagnostics(api):
     assert tool(url, "search", query="lost.opf", scope="source")["total"] == 1
     assert tool(url, "read", path="EPUB/book.opf")["items"]
     assert tool(url, "check")["status"] == "issues_found"
-    assert request(url + "/download") == buf.getvalue()
+    assert request(url.address + "/download") == buf.getvalue()
 
     hit = tool(url, "search", query="lost.opf", scope="source")["items"][0]
     change = {key: hit[key] for key in ("path", "line", "column", "match")}
@@ -308,23 +357,24 @@ def test_container_diagnostics(api):
         changes=[change | {"replacement": "book.opf"}],
     )
     assert tool(url, "edit", **batch)["paths"] == ["META-INF/container.xml"]
-    assert request(url + "/download") == buf.getvalue()
-    saved = request(url + "/patches", batch)
-    request(url + "/patches", batch, status=409)
+    assert request(url.address + "/download") == buf.getvalue()
+    saved = commit(url, batch)
+    commit(url, batch, expected="VersionConflictError")
     assert tool(url, "diff")["items"] == [
         dict(kind="resource", path=hit["path"], status="modified")
     ]
     assert tool(url, "inspect")["opf"] == "EPUB/book.opf"
     assert tool(url, "check")["summary"]["total"] == 0
     with (
-        ZipFile(BytesIO(request(url + "/download"))) as fixed,
+        ZipFile(BytesIO(request(url.address + "/download"))) as fixed,
         ZipFile(CASE / "input.epub") as reference,
     ):
         assert {p: fixed.read(p) for p in fixed.namelist()} == {
             p: reference.read(p) for p in reference.namelist()
         }
     assert (
-        request(url + "/download?version=" + book["original_version"]) == buf.getvalue()
+        request(url.address + "/download?version=" + book["original_version"])
+        == buf.getvalue()
     )
     assert saved["version"] != book["original_version"]
 
@@ -336,8 +386,8 @@ def test_create_mimetype(api):
             if entry.filename != "mimetype":
                 dest.writestr(entry, src.read(entry))
     original = buf.getvalue()
-    book = request(api, original)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, original)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     assert tool(url, "inspect")["stage"] == "mimetype"
     batch = dict(
@@ -345,14 +395,14 @@ def test_create_mimetype(api):
         changes=[dict(op="create", path="mimetype", content="application/epub+zip")],
     )
     assert tool(url, "edit", **batch)["paths"] == ["mimetype"]
-    assert request(url + "/download") == original
-    target = request(url + "/patches", batch)["version"]
+    assert request(url.address + "/download") == original
+    target = commit(url, batch)["version"]
     assert tool(url, "diff")["items"] == [
         dict(kind="resource", path="mimetype", status="added")
     ]
     assert tool(url, "check")["summary"]["total"] == 0
     with (
-        ZipFile(BytesIO(request(url + "/download"))) as fixed,
+        ZipFile(BytesIO(request(url.address + "/download"))) as fixed,
         ZipFile(CASE / "input.epub") as src,
     ):
         assert (
@@ -362,8 +412,8 @@ def test_create_mimetype(api):
         assert {p: fixed.read(p) for p in fixed.namelist()} == {
             p: src.read(p) for p in src.namelist()
         }
-    request(url + "/restore", dict(expected_version=target, version=base))
-    assert request(url + "/download") == original
+    request(url.address + "/restore", dict(expected_version=target, version=base))
+    assert request(url.address + "/download") == original
 
 
 def test_repair_navigation(api):
@@ -376,8 +426,8 @@ def test_repair_navigation(api):
                     b"ch2.xhtml", b"ch2.xhtml#absent"
                 )
             dest.writestr(info, data)
-    book = request(api, buf.getvalue())
-    url = api + "/" + book["book_id"]
+    book = request(api.address, buf.getvalue())
+    url = api.book(book["book_id"])
     nav = tool(url, "list", view="navigation")
     assert nav["summary"] == {"present": 5, "missing_anchor": 1, "missing_file": 1}
     changes = []
@@ -399,11 +449,11 @@ def test_repair_navigation(api):
     batch = dict(expected_version=nav["version"], changes=changes)
     assert tool(url, "edit", **batch)["paths"] == ["EPUB/nav.xhtml"]
     assert tool(url, "list", view="navigation")["summary"] == nav["summary"]
-    request(url + "/patches", batch)
+    commit(url, batch)
     assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
     assert tool(url, "check")["summary"]["total"] == 0
     with (
-        ZipFile(BytesIO(request(url + "/download"))) as result,
+        ZipFile(BytesIO(request(url.address + "/download"))) as result,
         ZipFile(CASE / "input.epub") as source,
     ):
         assert result.read("EPUB/nav.xhtml") == source.read("EPUB/nav.xhtml")
@@ -438,9 +488,9 @@ def repair_stage(url, base, changes):
     preview = tool(url, "edit", **batch)
     assert preview["paths"] == sorted({change["path"] for change in changes})
     assert tool(url, "inspect")["version"] == base
-    saved = request(url + "/patches", batch)
+    saved = commit(url, batch)
     assert saved["changes"] == preview["changes"]
-    request(url + "/patches", batch, status=409)
+    commit(url, batch, expected="VersionConflictError")
     return saved["version"]
 
 
@@ -453,8 +503,8 @@ def repair_declaration(url, version, path, original, replacement):
 
 def test_repair_css(api):
     damaged = damaged_stylesheet()
-    book = request(api, damaged)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, damaged)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     report = tool(url, "check")
     assert report["summary"]["error"] > 0, report
@@ -491,19 +541,21 @@ def test_repair_css(api):
     assert tool(url, "diff", view="paragraph")["total"] == 0
     assert tool(url, "check")["summary"]["total"] == 0
     with (
-        ZipFile(BytesIO(request(url + "/download", book_version=final))) as fixed,
+        ZipFile(
+            BytesIO(request(url.address + "/download", book_version=final))
+        ) as fixed,
         ZipFile(CASE / "input.epub") as reference,
     ):
         assert {n: fixed.read(n) for n in fixed.namelist()} == {
             n: reference.read(n) for n in reference.namelist()
         }
-    assert request(url + "/download?version=" + base) == damaged
+    assert request(url.address + "/download?version=" + base) == damaged
 
 
 def test_move_chapter_and_stylesheet(api):
     original = (CASE / "input.epub").read_bytes()
-    book = request(api, original)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, original)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     chapter = "EPUB/Text/Chapter 1.xhtml"
     css = "EPUB/Styles/book.css"
@@ -519,10 +571,10 @@ def test_move_chapter_and_stylesheet(api):
         r["path"] == "EPUB/ch1.xhtml" and r["replacement"] == "../Styles/book.css"
         for r in preview["references"]
     )
-    assert request(url + "/download") == original
-    saved = request(url + "/patches", batch)
+    assert request(url.address + "/download") == original
+    saved = commit(url, batch)
     assert saved["references"] == preview["references"]
-    request(url + "/patches", batch, status=409)
+    commit(url, batch, expected="VersionConflictError")
     assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
     changes = {i["path"]: i["status"] for i in tool(url, "diff")["items"]}
     assert changes[chapter] == "added" and changes["EPUB/ch1.xhtml"] == "removed"
@@ -530,21 +582,21 @@ def test_move_chapter_and_stylesheet(api):
         r["replacement"] == "Text/Chapter%201.xhtml" for r in saved["references"]
     )
     assert any(issue["code"] == "PKG-010" for issue in tool(url, "check")["items"])
-    request(url + "/download", status=422)
+    request(url.address + "/download", status=422)
     target = "EPUB/Text/Chapter-1.xhtml"
     rename = dict(
         expected_version=saved["version"],
         changes=[dict(op="move", path=chapter, destination=target)],
     )
     assert tool(url, "edit", **rename)["reference_count"] >= 2
-    saved = request(url + "/patches", rename)
+    saved = commit(url, rename)
     chapter = target
     assert tool(url, "list", view="navigation")["summary"] == {"present": 7}
     report = tool(url, "check")
     assert report["summary"]["total"] == 0, report["items"]
     with (
         ZipFile(
-            BytesIO(request(url + "/download", book_version=saved["version"]))
+            BytesIO(request(url.address + "/download", book_version=saved["version"]))
         ) as moved,
         ZipFile(BytesIO(original)) as src,
     ):
@@ -556,8 +608,10 @@ def test_move_chapter_and_stylesheet(api):
             "EPUB/ch1.xhtml" not in moved.namelist()
             and "EPUB/book.css" not in moved.namelist()
         )
-    request(url + "/restore", dict(expected_version=saved["version"], version=base))
-    assert request(url + "/download") == original
+    request(
+        url.address + "/restore", dict(expected_version=saved["version"], version=base)
+    )
+    assert request(url.address + "/download") == original
 
 
 def test_delete_stylesheet(api):
@@ -575,13 +629,13 @@ def test_delete_stylesheet(api):
             out.writestr(info, data)
         out.writestr(target, b".legacy { color: red; }")
     original = buf.getvalue()
-    book = request(api, original)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, original)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     batch = dict(expected_version=base, changes=[dict(op="delete", path=target)])
     for path, query in [("EPUB/book.opf", manifest), ("EPUB/ch1.xhtml", link)]:
-        for route in ("/tools/edit", "/patches"):
-            blocked = request(url + route, batch, status=409)
+        for operation in ("edit", "commit"):
+            blocked = internal(url, operation, batch, expected="DeleteConflictError")
             assert target in blocked["detail"] and path in blocked["detail"]
         hit = tool(url, "search", scope="source", path=path, query=query)["items"][0]
         batch["changes"].append(
@@ -590,11 +644,11 @@ def test_delete_stylesheet(api):
         )
     preview = tool(url, "edit", **batch)
     assert preview["paths"] == ["EPUB/book.opf", "EPUB/ch1.xhtml", target]
-    assert len(request(url + "/versions")) == 1
-    assert request(url + "/download") == original
-    saved = request(url + "/patches", batch)
+    assert len(request(url.address + "/versions")) == 1
+    assert request(url.address + "/download") == original
+    saved = commit(url, batch)
     assert saved["changes"] == preview["changes"]
-    request(url + "/patches", batch, status=409)
+    commit(url, batch, expected="VersionConflictError")
     assert (
         dict(kind="resource", path=target, status="removed")
         in tool(url, "diff", view="resource")["items"]
@@ -603,15 +657,17 @@ def test_delete_stylesheet(api):
     assert tool(url, "check")["summary"]["total"] == 0
     with (
         ZipFile(
-            BytesIO(request(url + "/download", book_version=saved["version"]))
+            BytesIO(request(url.address + "/download", book_version=saved["version"]))
         ) as fixed,
         ZipFile(CASE / "input.epub") as src,
     ):
         assert {p: fixed.read(p) for p in fixed.namelist()} == {
             p: src.read(p) for p in src.namelist()
         }
-    request(url + "/restore", dict(expected_version=saved["version"], version=base))
-    assert request(url + "/download") == original
+    request(
+        url.address + "/restore", dict(expected_version=saved["version"], version=base)
+    )
+    assert request(url.address + "/download") == original
 
 
 def assert_mixed_export(url, base, version, damaged, original, faults):
@@ -620,24 +676,25 @@ def assert_mixed_export(url, base, version, damaged, original, faults):
     assert tool(url, "check")["summary"]["total"] == 0
     diff = tool(url, "diff", view="resource", base=base, target=version)
     assert {item["path"] for item in diff["items"]} == {f.path for f in faults}
-    exported = request(url + "/download", book_version=version)
+    exported = request(url.address + "/download", book_version=version)
     with ZipFile(BytesIO(exported)) as fixed, ZipFile(BytesIO(original)) as clean:
         assert fixed.namelist() == clean.namelist()
         assert fixed.getinfo("mimetype").compress_type == 0
         assert all(fixed.read(path) == clean.read(path) for path in clean.namelist())
-    assert request(url + "/download?version=" + base) == damaged
-    request(url + "/restore", dict(expected_version=version, version=base))
-    assert request(url + "/download") == damaged
+    assert request(url.address + "/download?version=" + base) == damaged
+    request(url.address + "/restore", dict(expected_version=version, version=base))
+    assert request(url.address + "/download") == damaged
     assert (
-        request(url + "/download?version=" + version, book_version=version) == exported
+        request(url.address + "/download?version=" + version, book_version=version)
+        == exported
     )
 
 
 def test_mixed_container_damage(api):
     original = (CASE / "original.epub").read_bytes()
     damaged = damage(original, CONTAINER_ERRORS)
-    book = request(api, damaged)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, damaged)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     info = tool(url, "inspect")
     assert info["status"] == "container_only" and info["stage"] == "mimetype"
@@ -653,10 +710,10 @@ def test_mixed_container_damage(api):
     # The spine error is masked until both earlier checks succeed.
     for count in (1, 2):
         partial = dict(expected_version=base, changes=package[:count])
-        for route in ("/tools/edit", "/patches"):
-            request(url + route, partial, status=422)
-        assert len(request(url + "/versions")) == 1
-        assert request(url + "/download") == damaged
+        for operation in ("edit", "commit"):
+            internal(url, operation, partial, expected="invalid")
+        assert len(request(url.address + "/versions")) == 1
+        assert request(url.address + "/download") == damaged
     first = repair_stage(url, base, package)
     assert tool(url, "inspect")["status"] == "ready"
     assert tool(url, "list", view="navigation_issues")["summary"] == {
@@ -666,7 +723,7 @@ def test_mixed_container_damage(api):
     assert (
         tool(url, "check", path="EPUB/book.css", severity="error")["filtered_total"] > 0
     )
-    request(url + "/download", status=422)
+    request(url.address + "/download", status=422)
     final = repair_stage(
         url,
         first,
@@ -685,8 +742,8 @@ def test_mixed_container_damage(api):
 def test_mixed_chapter_damage(api):
     original = (CASE / "original.epub").read_bytes()
     damaged = damage(original, CHAPTER_ERRORS)
-    book = request(api, damaged)
-    url = api + "/" + book["book_id"]
+    book = request(api.address, damaged)
+    url = api.book(book["book_id"])
     base = book["current_version"]
     info = tool(url, "inspect")
     assert info["status"] == "partial" and info["spine"]["failed"] == 2
@@ -705,9 +762,10 @@ def test_mixed_chapter_damage(api):
         source_change(url, base, "EPUB/ch1.xhtml", "missing.css", "book.css"),
     ]
     invalid = changes[:-1] + [changes[-1] | {"column": 0}]
-    request(url + "/patches", dict(expected_version=base, changes=invalid), status=422)
+    commit(url, dict(expected_version=base, changes=invalid), expected="invalid")
     assert (
-        len(request(url + "/versions")) == 1 and request(url + "/download") == damaged
+        len(request(url.address + "/versions")) == 1
+        and request(url.address + "/download") == damaged
     )
     first = repair_stage(url, base, changes)
     assert tool(url, "check")["summary"]["total"] == 0

@@ -7,7 +7,7 @@
 ## 通用约定
 
 - 上传和校验接口通过请求体直接接收 EPUB 二进制文件。
-- 已入库书籍通过 `POST /api/books/{book_id}/tools/{name}` 直接以 JSON 请求体传参。
+- 书库仅暴露产品操作。通用工具和补丁提交保留在内部 Python 模块。
 - 租户身份由服务端依赖决定，HTTP 参数和请求头不能切换租户。
 
 ## 基础与校验接口
@@ -38,18 +38,14 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/` | 查看章节及正文，可用查询参数 `version` 读取历史版本（容错模式） |
+| `GET` | `/` | 返回元数据、版本、字符与章节统计及解析状态，不含章节正文。可用查询参数 `version` 指定历史版本 |
 | `GET` | `/versions` | 查看内容版本、父版本、`kind`、`size_bytes`、`size_kind` 与 `current` 标记（按内容去重） |
 | `GET` | `/cover` | 读取 EPUB 2 或 3 声明的封面，支持 PNG、JPEG、GIF，上限 `12 MiB`；无可用封面或无法提取时返回 `204` |
-| `POST` | `/preview` | 预览批量变更，返回 `base`、`paths`、`changes`，不写入书库 |
-| `POST` | `/patches` | 提交整批变更，校验 `expected_version`，成功时额外返回新 `version` |
-| `POST` | `/tools/{name}` | 对已入库书籍调用 7 个工具之一（请求体为 JSON 参数），详见 [书库工具](/reference/tools) |
+| `POST` | `/compare` | 只读版本比较，接受 `base`、`target`、`view`、`offset`、`limit`，默认比较原书和当前版本。直接返回 `items`、`total`、`next_offset` 等字段 |
 | `POST` | `/restore` | 传入 `expected_version` 与目标 `version`，切换当前指针（保留历史版本），返回新当前 `version` |
 | `GET` | `/download` | 可用 `version` 指定版本；原书原样返回，修订版须通过 EPUBCheck 导出检查 |
 
-::: tip 支持的变更类型
-`POST /preview` 和 `POST /patches` 均接受同一套 `Batch` 参数，支持正文替换、源码替换、`create`、`move` 和 `delete` 五类变更。各类字段与约束见 [书库工具 — `edit`](/reference/tools#edit-—-批量修改预览)。
-:::
+版本比较请求示例：`{"view":"resource","limit":10}`。参数约束见[内部工具 diff](/reference/tools)。
 
 ### 版本号与字节数语义
 
@@ -57,27 +53,6 @@
 - 提交或恢复时**必须**使用服务端返回的 `version`，不能对下载文件计算 SHA-256 反推。
 - 下载响应头：`X-Book-Version` 标识书库版本，`X-EPUB-SHA256` 用于核对下载字节。
 - `size_kind` 为 `archive` 时，`size_bytes` 表示整包字节数；为 `uncompressed` 时表示各文件未压缩字节数之和。
-
-### 预览与提交请求体示例（正文替换）
-
-```json
-{
-  "expected_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "changes": [
-    {
-      "spine_index": 1,
-      "paragraph": 2,
-      "start": 2,
-      "original": "，，",
-      "replacement": "，"
-    }
-  ]
-}
-```
-
-- `spine_index` 和 `paragraph` 从 `1` 开始，`start` 从 `0` 开始（Unicode 码点）。
-- 每批 `1` 至 `100` 处；每处 `original` 和 `replacement` 最多各 `4096` 个码点，`original` 不能为空。
-- 同一批坐标均相对 `expected_version`，按位置逆序应用，提交前会重新读取全书并核对正文。
 
 ## 会话与后台任务 API（`/api/sessions`）
 

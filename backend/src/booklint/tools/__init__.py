@@ -27,7 +27,7 @@ def run_tool(data, name, args):
     start = perf_counter()
     if name in {"edit", "diff"}:
         if not isinstance(data, BookContext):
-            raise ToolError("请先入库，再使用书库工具接口")
+            raise ToolError("此操作需要已入库书籍的工作区上下文")
     elif isinstance(data, BookContext):
         current = data.load()
         # Diagnose the uploaded container itself, including its exact ZIP layout.

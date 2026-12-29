@@ -21,16 +21,12 @@ import { usePreferences } from "./preferences";
 
 function Details({ book, close }: { book: Book; close: () => void }) {
 	const meta = useQuery({
-		queryKey: ["inspect", book.book_id],
+		queryKey: ["inspect", book.book_id, book.current_version],
 
 		queryFn: async () => {
-			const res = await fetch(`/api/books/${book.book_id}/tools/inspect`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: "{}",
-			});
+			const res = await fetch(`/api/books/${encodeURIComponent(book.book_id)}`);
 			if (!res.ok) throw Error("无法读取书籍详情");
-			return (await res.json()).result as {
+			return (await res.json()) as {
 				title: string;
 				author: string;
 				language: string;

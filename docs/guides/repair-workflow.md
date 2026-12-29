@@ -3,7 +3,7 @@
 本页用仓库自带的虚构测试样书 `cases/001-lighthouse/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
 
 ::: info 示例数据说明
-下文 `inspect`、`list`、`search`、`read` 和 `preview` 的 JSON 响应均直接运行自 `cases/001-lighthouse/input.epub`；你可以用同一本样书通过书库 API 完全复现。
+下文结合内部 Python 工具和产品 HTTP 接口。运行 `uv run --project backend pytest backend/tests/toolchain_e2e.py -k lighthouse` 可在隔离 Docker 环境复现完整流程。
 :::
 
 ## 第 1 步：导入书库
@@ -16,11 +16,11 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
   --data-binary @cases/001-lighthouse/input.epub
 ```
 
-保存返回的 `book_id` 和 `current_version`（下文用 `<book_id>` 代替）。后续所有工具请求都发往 `POST /api/books/<book_id>/tools/{name}`。
+保存返回的 `book_id` 和 `current_version`。下文的工具参数用于容器内的 Python 调用，示例见 `backend/tests/fixtures/workspace_call.py`。
 
 ## 第 2 步：概览书籍状态（`inspect`）
 
-请求体：`{}`
+通过 `GET /api/books/<book_id>` 获取详情。
 
 响应节选：
 
@@ -154,7 +154,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
 
 ## 第 6 步：预览修改（`edit`）
 
-将 `replacement` 设为 `迎着光举起，`，调用 `POST /api/books/<book_id>/tools/edit` 或 `/preview`。
+将 `replacement` 设为 `迎着光举起，`，用内部 `edit` 工具预览。
 
 请求体：
 
@@ -193,15 +193,15 @@ curl -sS -X POST http://127.0.0.1:18080/api/books \
 }
 ```
 
-## 第 7 步：确认提交（`POST /patches`）
+## 第 7 步：验证提交
 
-把**完全相同的请求体**发到 `POST /api/books/<book_id>/patches`。
+测试在隔离容器中将同一份 Batch 交给 `commit_edits`。正常使用时通过 Agent 任务请求修复。
 
-响应会在预览字段基础上额外返回新版本号 `version`（书库工作版本采用文件清单 SHA-256）。如果期间书籍已被其他请求修改，会收到 `409`，需刷新版本并重新预览。
+提交成功后返回新版本号 `version`。若当前版本已变化，工作区会抛出 `VersionConflictError`，需刷新版本并重新预览。
 
 ## 第 8 步：查看差异（`diff`）
 
-调用 `diff` 工具比较两个版本：
+通过 `POST /api/books/<book_id>/compare` 比较两个版本。
 
 ```json
 {

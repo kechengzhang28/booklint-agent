@@ -5,12 +5,16 @@ from zipfile import ZipFile, ZipInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from lxml.etree import XMLSyntaxError
 from test_epub import sample
 from test_workspace import _MemoryRepository
 
 from booklint.app import app
-from booklint.library import workspace
-from booklint.storage import FileStore
+from booklint.library import current_tenant, workspace
+from booklint.patch import PatchConflictError
+from booklint.storage import FileStore, VersionConflictError
+from booklint.tools import TOOLS, run_tool
+from booklint.tools.revisions import Batch, BookContext, commit_edits, edit
 from booklint.workspace import BookWorkspace
 
 HEADERS = {"Content-Type": "application/epub+zip"}
@@ -24,6 +28,19 @@ def rewrite(changes):
             if data is not None:
                 dest.writestr(path, data)
     return buf.getvalue()
+
+
+def context(client, url):
+    return BookContext(
+        client.app.dependency_overrides[workspace](),
+        current_tenant(),
+        url.rsplit("/", 1)[1],
+    )
+
+
+def tool(book, name, **params):
+    schema, _ = TOOLS[name]
+    return run_tool(book, name, schema.model_validate(params))["result"]
 
 
 @pytest.fixture
@@ -53,25 +70,29 @@ def test_file_diagnostics(client, changes, stage):
     url = "/api/books/" + book["book_id"]
 
     def call(name, **params):
-        return client.post(url + "/tools/" + name, json=params)
+        return tool(context(client, url), name, **params)
 
-    info = call("inspect").json()["result"]
+    info = call("inspect")
     assert info["stage"] == stage and info["status"] == "container_only"
     assert info["spine"] is None and info["version"] == book["current_version"]
     assert client.get(url).json()["status"] == "container_only"
-    first = call("list", view="container", limit=2).json()["result"]
+    first = call("list", view="container", limit=2)
     assert first["next_offset"] == 2
-    rest = call("list", view="container", offset=2).json()["result"]
+    rest = call("list", view="container", offset=2)
     with ZipFile(BytesIO(data)) as archive:
         assert [i["path"] for i in first["items"] + rest["items"]] == archive.namelist()
-    assert call("read", path="O/b.xhtml").status_code == 200
-    assert call("search", scope="source", query="尾声").json()["result"]["total"] == 1
-    assert call("read", spine_index=1).status_code == 422
-    assert call("search", query="尾声").status_code == 422
+    assert call("read", path="O/b.xhtml")["items"]
+    assert call("search", scope="source", query="尾声")["total"] == 1
+    with pytest.raises(ValueError):
+        call("read", spine_index=1)
+    with pytest.raises(ValueError):
+        call("search", query="尾声")
     change = dict(spine_index=1, paragraph=1, start=0, original="风", replacement="雨")
     batch = dict(expected_version=book["current_version"], changes=[change])
-    assert call("edit", **batch).status_code == 422
-    assert client.post(url + "/patches", json=batch).status_code == 422
+    with pytest.raises(ValueError):
+        call("edit", **batch)
+    with pytest.raises(ValueError):
+        commit_edits(context(client, url), Batch.model_validate(batch))
     assert len(client.get(url + "/versions").json()) == 1
     assert client.get(url + "/download").content == data
 
@@ -127,31 +148,31 @@ def test_source_batch(client):
         ("尾声", "新尾声"),
         ("样", "测试"),
     ]:
-        result = client.post(
-            url + "/tools/search",
-            json=dict(
-                scope="source",
-                query=query,
-                path="O/b.xhtml" if query == "尾声" else "O/style.css",
-            ),
-        ).json()["result"]
+        result = tool(
+            context(client, url),
+            "search",
+            scope="source",
+            query=query,
+            path="O/b.xhtml" if query == "尾声" else "O/style.css",
+        )
         hit = result["items"][0]
         changes.append(
             {k: hit[k] for k in ("path", "line", "column", "match")}
             | dict(replacement=replacement)
         )
     batch = dict(expected_version=version, changes=changes)
-    preview = client.post(url + "/preview", json=batch).json()
+    preview = edit(context(client, url), Batch.model_validate(batch))
     assert preview["paths"] == ["O/b.xhtml", "O/style.css"]
     assert len(client.get(url + "/versions").json()) == 1
-    saved = client.post(url + "/patches", json=batch).json()
+    saved = commit_edits(context(client, url), Batch.model_validate(batch))
     assert saved["changes"] == preview["changes"]
-    assert client.post(url + "/patches", json=batch).status_code == 409
-    assert client.get(url).json()["chapters"][1]["paragraphs"] == ["新尾声"]
-    assert (
-        client.post(url + "/tools/read", json={"path": "O/style.css"}).status_code
-        == 200
-    )
+    with pytest.raises(VersionConflictError):
+        commit_edits(context(client, url), Batch.model_validate(batch))
+    assert [
+        item["text"]
+        for item in tool(context(client, url), "read", spine_index=2)["items"]
+    ] == ["新尾声"]
+    assert tool(context(client, url), "read", path="O/style.css")["items"]
     assert client.get(url + "/download?version=" + version).content == data
 
 
@@ -184,25 +205,32 @@ def test_invalid_source_batch_is_atomic(client):
         dict(spine_index=1, paragraph=1, start=0, original="风", replacement="雨"),
     ]:
         batch = dict(expected_version=version, changes=[invalid, css])
-        assert client.post(url + "/patches", json=batch).status_code == 422
+        with pytest.raises((ValueError, XMLSyntaxError)):
+            commit_edits(context(client, url), Batch.model_validate(batch))
     overlap = dict(expected_version=version, changes=[css, css])
-    assert client.post(url + "/patches", json=overlap).status_code == 409
+    with pytest.raises(PatchConflictError):
+        commit_edits(context(client, url), Batch.model_validate(overlap))
     assert len(client.get(url + "/versions").json()) == 1
     assert client.get(url + "/download").content == data
 
 
 def test_reject_broken_spine_reference(client):
     url, version = import_sample(client, sample())
-    hit = client.post(
-        url + "/tools/search",
-        json=dict(query="b.xhtml", scope="source", path="O/book.opf"),
-    ).json()["result"]["items"][0]
+    hit = tool(
+        context(client, url),
+        "search",
+        query="b.xhtml",
+        scope="source",
+        path="O/book.opf",
+    )["items"][0]
     change = {k: hit[k] for k in ("path", "line", "column", "match")}
     batch = dict(
         expected_version=version, changes=[change | dict(replacement="lost.xhtml")]
     )
-    assert client.post(url + "/preview", json=batch).status_code == 422
-    assert client.post(url + "/patches", json=batch).status_code == 422
+    with pytest.raises(ValueError):
+        edit(context(client, url), Batch.model_validate(batch))
+    with pytest.raises(ValueError):
+        commit_edits(context(client, url), Batch.model_validate(batch))
     assert len(client.get(url + "/versions").json()) == 1
 
 
@@ -211,28 +239,29 @@ def create(path, content="body {}"):
 
 
 @pytest.mark.parametrize(
-    ("path", "status"),
+    ("path", "error"),
     [
-        ("../bad.css", 422),
-        ("C:/bad.css", 422),
-        ("a\\b.css", 422),
-        ("a//b.css", 422),
-        ("x.bin", 422),
-        ("META-INF/encryption.xml", 422),
-        ("bad.xml", 422),
-        ("O/style.css", 409),
-        ("o/STYLE.css", 409),
-        ("O/style.css/child.css", 409),
-        ("mimetype", 409),
-        ("new.css", 409),
+        ("../bad.css", ValueError),
+        ("C:/bad.css", ValueError),
+        ("a\\b.css", ValueError),
+        ("a//b.css", ValueError),
+        ("x.bin", ValueError),
+        ("META-INF/encryption.xml", ValueError),
+        ("bad.xml", XMLSyntaxError),
+        ("O/style.css", PatchConflictError),
+        ("o/STYLE.css", PatchConflictError),
+        ("O/style.css/child.css", PatchConflictError),
+        ("mimetype", PatchConflictError),
+        ("new.css", PatchConflictError),
     ],
 )
-def test_create_is_atomic(client, path, status):
+def test_create_is_atomic(client, path, error):
     data = sample()
     url, version = import_sample(client, data)
     batch = dict(expected_version=version, changes=[create("new.css"), create(path)])
-    for route in ("/preview", "/patches"):
-        assert client.post(url + route, json=batch).status_code == status
+    for operation in (edit, commit_edits):
+        with pytest.raises(error):
+            operation(context(client, url), Batch.model_validate(batch))
     assert len(client.get(url + "/versions").json()) == 1
     assert client.get(url + "/download").content == data
 
@@ -251,15 +280,18 @@ def test_create_and_repair(client):
             create("O/new.xhtml", "<html><body><p>新章</p></body></html>"),
         ],
     )
-    hit = client.post(
-        url + "/tools/search",
-        json=dict(scope="source", query="b.xhtml", path="O/book.opf"),
-    ).json()["result"]["items"][0]
+    hit = tool(
+        context(client, url),
+        "search",
+        scope="source",
+        query="b.xhtml",
+        path="O/book.opf",
+    )["items"][0]
     batch["changes"].append(
         {k: hit[k] for k in ("path", "line", "column", "match")}
         | dict(replacement="new.xhtml")
     )
-    preview = client.post(url + "/preview", json=batch).json()
+    preview = edit(context(client, url), Batch.model_validate(batch))
     assert preview["paths"] == [
         "META-INF/container.xml",
         "O/book.opf",
@@ -267,10 +299,14 @@ def test_create_and_repair(client):
         "mimetype",
     ]
     assert client.get(url + "/download").content == data
-    saved = client.post(url + "/patches", json=batch).json()
+    saved = commit_edits(context(client, url), Batch.model_validate(batch))
     assert saved["changes"] == preview["changes"]
-    assert client.get(url).json()["chapters"][1]["paragraphs"] == ["新章"]
-    assert client.post(url + "/patches", json=batch).status_code == 409
+    assert [
+        item["text"]
+        for item in tool(context(client, url), "read", spine_index=2)["items"]
+    ] == ["新章"]
+    with pytest.raises(VersionConflictError):
+        commit_edits(context(client, url), Batch.model_validate(batch))
 
 
 def test_create_mimetype_raw_archive():
@@ -295,7 +331,8 @@ def test_move_rejected_batch_keeps_original(client):
     first = dict(op="move", path="O/style.css", destination="Styles/main.css")
     second = dict(op="move", path="O/b.xhtml", destination="O/a 1.xhtml")
     batch = dict(expected_version=version, changes=[first, second])
-    for route in ("/tools/edit", "/patches"):
-        assert client.post(url + route, json=batch).status_code == 409
+    for operation in (edit, commit_edits):
+        with pytest.raises(PatchConflictError):
+            operation(context(client, url), Batch.model_validate(batch))
     assert len(client.get(url + "/versions").json()) == 1
     assert client.get(url + "/download").content == data

@@ -2,6 +2,7 @@
 
 from toolchain_e2e import (
     CASE,
+    commit,
     isolated_stack,
     request,
     source_change,
@@ -48,17 +49,15 @@ def test_cold_restore(tmp_path_factory):
     original = (CASE / "original.epub").read_bytes()
     with isolated_stack(tmp_path_factory) as source:
         api = start_stack(source)
-        book = request(api, original)
-        url = api + "/" + book["book_id"]
+        book = request(api.address, original)
+        url = api.book(book["book_id"])
         base = book["current_version"]
         change = source_change(
             url, base, "EPUB/book.css", "line-height: 1.85", "line-height: 1.9"
         )
-        first = request(
-            url + "/patches", dict(expected_version=base, changes=[change])
-        )["version"]
-        second = request(
-            url + "/patches",
+        first = commit(url, dict(expected_version=base, changes=[change]))["version"]
+        second = commit(
+            url,
             dict(
                 expected_version=first,
                 changes=[
@@ -70,37 +69,37 @@ def test_cold_restore(tmp_path_factory):
                 ],
             ),
         )["version"]
-        versions = request(url + "/versions")
+        versions = request(url.address + "/versions")
         assert len(versions) == 3
         downloads = {
-            v: request(url + "/download?version=" + v, book_version=v)
+            v: request(url.address + "/download?version=" + v, book_version=v)
             for v in (base, first, second)
         }
         assert downloads[base] == original
         dump, books = backup(source)
     # The original instance and both its volumes are gone before restore begins.
     with isolated_stack(tmp_path_factory) as fresh:
-        url = restore(fresh, dump, books) + "/" + book["book_id"]
+        url = restore(fresh, dump, books).book(book["book_id"])
         assert tool(url, "inspect")["version"] == second
-        assert request(url + "/versions") == versions
+        assert request(url.address + "/versions") == versions
         for version, expected in downloads.items():
             assert (
-                request(url + "/download?version=" + version, book_version=version)
+                request(
+                    url.address + "/download?version=" + version, book_version=version
+                )
                 == expected
             )
         assert tool(url, "list", view="navigation_issues")["total"] == 0
         assert tool(url, "check")["summary"]["total"] == 0
-        request(url + "/restore", dict(expected_version=second, version=first))
+        request(url.address + "/restore", dict(expected_version=second, version=first))
         change = source_change(
             url, first, "EPUB/book.css", "line-height: 1.9", "line-height: 2"
         )
-        saved = request(
-            url + "/patches", dict(expected_version=first, changes=[change])
-        )
-        assert len(request(url + "/versions")) == 4
+        saved = commit(url, dict(expected_version=first, changes=[change]))
+        assert len(request(url.address + "/versions")) == 4
         assert tool(url, "inspect")["version"] == saved["version"]
         assert (
-            request(url + "/download", book_version=saved["version"])
+            request(url.address + "/download", book_version=saved["version"])
             != downloads[first]
         )
-        assert request(url + "/download?version=" + base) == original
+        assert request(url.address + "/download?version=" + base) == original

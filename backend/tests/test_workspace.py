@@ -1,8 +1,9 @@
 import pytest
+from pydantic import ValidationError
 from test_epub import sample
 
 from booklint.epub import inspect_book
-from booklint.patch import Patch
+from booklint.patch import Patch, PatchConflictError
 from booklint.storage import (
     BookNotFoundError,
     BookRecord,
@@ -11,6 +12,7 @@ from booklint.storage import (
     StoredObject,
     VersionConflictError,
 )
+from booklint.tools.revisions import Batch, BookContext, commit_edits, edit
 from booklint.workspace import BookWorkspace
 
 
@@ -214,42 +216,37 @@ def test_library_http(tmp_path):
             dict(chapter=2, paragraph=1, start=0, original="尾", replacement="回"),
         ]
         batch = dict(expected_version=base, changes=edits)
-        assert client.post(url + "/preview", json=batch).json()["paths"] == [
-            "O/a 1.xhtml",
-            "O/b.xhtml",
-        ]
-        assert (
-            client.post(
-                url + "/patches", json={**batch, "changes": edits + [edits[0]]}
-            ).status_code
-            == 409
+        ctx = BookContext(
+            app.dependency_overrides[workspace](), current_tenant(), created["book_id"]
         )
-        assert (
-            client.post(
-                url + "/patches",
-                json={**batch, "changes": [{**edits[0], "original": "错"}, edits[2]]},
-            ).status_code
-            == 422
-        )
+        args = Batch.model_validate(batch)
+        assert edit(ctx, args)["paths"] == ["O/a 1.xhtml", "O/b.xhtml"]
+        with pytest.raises(PatchConflictError):
+            commit_edits(
+                ctx, Batch.model_validate({**batch, "changes": edits + [edits[0]]})
+            )
+        with pytest.raises(ValueError):
+            commit_edits(
+                ctx,
+                Batch.model_validate(
+                    {**batch, "changes": [{**edits[0], "original": "错"}, edits[2]]}
+                ),
+            )
         assert len(client.get(url + "/versions").json()) == 1
-        result = client.post(url + "/patches", json=batch).json()
+        result = commit_edits(ctx, args)
         assert result["changes"][0]["replacement"] == "白云"
-        assert client.get(url).json()["chapters"][0]["paragraphs"] == [
+        assert inspect_book(ctx.load().data)["chapters"][0]["paragraphs"] == [
             "风声起",
             "白云声落",
         ]
-        assert client.post(url + "/patches", json=batch).status_code == 409
+        with pytest.raises(VersionConflictError):
+            commit_edits(ctx, args)
         restore = dict(expected_version=result["version"], version=base)
         app.dependency_overrides[current_tenant] = lambda: "tenant-b"
         client.headers["X-Tenant-Id"] = "default"
         for suffix in ["", "/versions", "/download"]:
             assert client.get(url + suffix).status_code == 404
-        for suffix, body in [
-            ("/restore", restore),
-            ("/patches", batch),
-            ("/preview", batch),
-        ]:
-            assert client.post(url + suffix, json=body).status_code == 404
+        assert client.post(url + "/restore", json=restore).status_code == 404
         del app.dependency_overrides[current_tenant]
         assert client.post(url + "/restore", json=restore).status_code == 200
         assert client.get(url + "/download").content == data
@@ -274,7 +271,7 @@ def test_version_tools(tmp_path):
             "/api/books", content=data, headers={"Content-Type": "application/epub+zip"}
         ).json()
         url = "/api/books/" + book["book_id"]
-        tools = url + "/tools/"
+        ctx = BookContext(space, current_tenant(), book["book_id"])
         base = book["current_version"]
         batch = dict(
             expected_version=base,
@@ -282,35 +279,31 @@ def test_version_tools(tmp_path):
                 dict(chapter=1, paragraph=2, start=0, original="风", replacement="白云")
             ],
         )
-        assert (
-            client.post(tools + "edit", json={**batch, "approved": True}).status_code
-            == 422
-        )
-        assert client.post(tools + "edit", json=batch).json()["result"]["paths"] == [
-            "O/a 1.xhtml"
-        ]
-        assert client.post(tools + "diff", json={}).json()["result"]["total"] == 0
-        version = client.post(url + "/patches", json=batch).json()["version"]
-        assert client.post(tools + "edit", json=batch).status_code == 409
-        page = client.post(tools + "diff", json={"limit": 1}).json()["result"]
+        with pytest.raises(ValidationError):
+            Batch.model_validate({**batch, "approved": True})
+        args = Batch.model_validate(batch)
+        assert edit(ctx, args)["paths"] == ["O/a 1.xhtml"]
+        assert client.post(url + "/compare", json={}).json()["total"] == 0
+        version = commit_edits(ctx, args)["version"]
+        with pytest.raises(VersionConflictError):
+            edit(ctx, args)
+        page = client.post(url + "/compare", json={"limit": 1}).json()
         assert page["next_offset"] == 1 and page["items"][0]["status"] == "modified"
-        item = client.post(tools + "diff", json={"offset": 1}).json()["result"][
-            "items"
-        ][0]
+        item = client.post(url + "/compare", json={"offset": 1}).json()["items"][0]
         assert item["paragraph"] == 2 and item["replacement"] == "白云"
         reverse = client.post(
-            tools + "diff", json=dict(base=version, target=base)
-        ).json()["result"]
+            url + "/compare", json=dict(base=version, target=base)
+        ).json()
         assert reverse["items"][1]["replacement"] == "风"
-        assert client.post(tools + "diff", json={"base": "0" * 64}).status_code == 404
-        assert client.post(tools + "diff", json={"limit": 51}).status_code == 422
-        assert (
-            client.post(tools + "inspect", json={}).json()["result"]["version"]
-            == version
-        )
+        assert client.post(url + "/compare", json={"base": "0" * 64}).status_code == 404
+        assert client.post(url + "/compare", json={"limit": 51}).status_code == 422
+        details = client.get(url).json()
+        assert details["version"] == version and "chapters" not in details
+        assert details["spine"]["total"] == 2
+        assert client.get(url, params={"version": base}).json()["version"] == base
         app.dependency_overrides[current_tenant] = lambda: "tenant-b"
-        for name, params in [("edit", batch), ("diff", {}), ("inspect", {})]:
-            assert client.post(tools + name, json=params).status_code == 404
+        assert client.post(url + "/compare", json={}).status_code == 404
+        assert client.get(url).status_code == 404
     finally:
         app.dependency_overrides.pop(current_tenant, None)
         app.dependency_overrides.pop(workspace, None)

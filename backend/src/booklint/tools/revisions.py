@@ -151,7 +151,7 @@ def preview_batch(current, args: Batch):
 
 
 def commit_edits(book: BookContext, args: Batch):
-    """Write through the explicit commit route only. Never register as a tool."""
+    """Internal explicit commit. Never register as a model tool."""
     saved, result = book.space.commit_batch(
         book.tenant, book.book_id, args.expected_version, args.patches()
     )

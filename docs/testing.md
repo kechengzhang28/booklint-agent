@@ -66,7 +66,7 @@ TEST_DATABASE_URL=postgresql://<user>:<pass>@localhost/<db> \
 
 ## Docker 端到端测试（`toolchain_e2e.py`）
 
-需要 Docker Compose。测试自动启动独立的临时 Compose 项目、随机本地端口与临时卷，通过真实 HTTP 调用应用、PostgreSQL 与 EPUBCheck，结束后自动清理资源。
+需要 Docker Compose。测试自动启动独立的临时 Compose 项目、随机本地端口与临时卷，上传、详情、比较、恢复和下载走产品 HTTP 接口。其余工具与修改由测试通过 Docker exec 在隔离容器中直接调用 Python，使用真实 PostgreSQL 与 EPUBCheck，结束后自动清理资源。
 
 | 命令 | 覆盖内容 |
 | --- | --- |

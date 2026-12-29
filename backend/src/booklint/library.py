@@ -10,13 +10,11 @@ from zipfile import BadZipFile
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from lxml.etree import XMLSyntaxError
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from .epub import LIMIT, inspect_book
-from .epub.deletion import DeleteConflictError
+from .epub import LIMIT
 from .epub.inspector import StructureError
-from .patch import PatchConflictError
 from .storage import (
     DEFAULT_TENANT_ID,
     BookNotFoundError,
@@ -25,8 +23,10 @@ from .storage import (
     StorageError,
     VersionConflictError,
 )
-from .tools import TOOLS, ToolError, run_tool
-from .tools.revisions import Batch, BookContext, Version, commit_edits, edit
+from .tools import ToolError
+from .tools.comparison import DiffArgs, diff
+from .tools.inspect import InspectArgs, inspect
+from .tools.revisions import BookContext, Version
 from .validation import validated
 from .workspace import BookWorkspace
 
@@ -81,7 +81,7 @@ def guarded(operation, *args, **kwargs):
         raise HTTPException(422, str(exc)) from exc
     except BookNotFoundError as exc:
         raise HTTPException(404, "书籍或版本不存在") from exc
-    except (PatchConflictError, VersionConflictError, DeleteConflictError) as exc:
+    except VersionConflictError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (StorageError, OSError, psycopg.Error) as exc:
         raise HTTPException(503, "书库暂不可用或文件校验失败") from exc
@@ -135,7 +135,12 @@ def inspect_version(
     book_id: str, tenant: Tenant, space: Space, version: Version | None = None
 ):
     loaded = guarded(space.load_book, tenant, book_id, version)
-    return guarded(inspect_book, loaded.data, tolerant=True)
+    return guarded(inspect, loaded.data, InspectArgs())
+
+
+@router.post("/{book_id}/compare")
+def compare(book_id: str, options: DiffArgs, tenant: Tenant, space: Space):
+    return guarded(diff, BookContext(space, tenant, book_id), options)
 
 
 @router.get("/{book_id}/versions")
@@ -152,30 +157,6 @@ def history(book_id: str, tenant: Tenant, space: Space):
         )
         for v in guarded(space.list_versions, tenant, book_id)
     ]
-
-
-@router.post("/{book_id}/preview")
-def preview(book_id: str, batch: Batch, tenant: Tenant, space: Space):
-    return guarded(edit, BookContext(space, tenant, book_id), batch)
-
-
-@router.post("/{book_id}/patches")
-def commit(book_id: str, batch: Batch, tenant: Tenant, space: Space):
-    return guarded(commit_edits, BookContext(space, tenant, book_id), batch)
-
-
-@router.post("/{book_id}/tools/{name}")
-def execute_saved(book_id: str, name: str, params: dict, tenant: Tenant, space: Space):
-    if name not in TOOLS:
-        raise HTTPException(404, "未注册的工具")
-    model, _ = TOOLS[name]
-    try:
-        args = model.model_validate(params)
-    except ValidationError as exc:
-        error = exc.errors(include_input=False, include_url=False)[0]
-        key = ".".join(map(str, error["loc"]))[:64]
-        raise HTTPException(422, f"参数不符合工具定义 {key} {error['msg']}") from exc
-    return guarded(run_tool, BookContext(space, tenant, book_id), name, args)
 
 
 @router.post("/{book_id}/restore")

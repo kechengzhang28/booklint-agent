@@ -2,7 +2,7 @@
 
 本页列出 `booklint-agent` 面向模型的两层工具面：EPUB 适配层（`booklint.tools.agent`）与后台调度层（`booklint.scheduler`）。
 
-HTTP 接口仍保留原有名称和参数，见 [HTTP 接口](/reference/http-api) 与 [书库工具](/reference/tools)。
+产品操作和内部工具分别见 [HTTP 接口](/reference/http-api) 与 [书库工具](/reference/tools)。
 
 ## 一、EPUB 适配层（`booklint.tools.agent`）
 

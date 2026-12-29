@@ -18,7 +18,9 @@ def test_unknown_api():
 def test_retired_workbench_routes():
     routes = app.openapi()["paths"]
     assert "/api/epub/validate" in routes
-    assert "/api/books/{book_id}/tools/{name}" in routes
+    assert "/api/books/{book_id}/compare" in routes
+    for suffix in ("tools/{name}", "preview", "patches"):
+        assert "/api/books/{book_id}/" + suffix not in routes
     assert not any(path.startswith("/api/dev/") for path in routes)
     assert "/api/epub/inspect" not in routes
     assert "/api/epub/revise" not in routes

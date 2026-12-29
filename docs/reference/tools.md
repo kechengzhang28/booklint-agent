@@ -1,10 +1,10 @@
-# 书库工具
+# 内部 EPUB 工具
 
-通过 `POST /api/books` 导入书籍后，向 `POST /api/books/{book_id}/tools/{name}` 提交 JSON 参数。
+七项工具供 Agent 适配层和测试使用。Python 调用方通过 `BookContext` 绑定工作区、租户和书籍，按 `TOOLS[name]` 的参数模型校验输入，再调用 `run_tool(book, name, args)`。产品界面使用[专用 HTTP 接口](/reference/http-api)。
 
 ::: info 执行与持久化
 - 工具耗时（`duration_ms`）仅统计后端函数执行时间。
-- 刷新页面会清空调用历史，但不会删除已入库的书籍和版本。
+- 版本比较直接复用 `diff`。预览结果不授予写入权限。
 - 面向模型的 Python 工具白名单见 [模型工具适配层](/reference/agent-tools)。
 :::
 
@@ -111,7 +111,7 @@
 
 ### `edit` — 批量修改预览
 
-`edit` 只生成内存预览，返回 `base`、`paths` 和 `changes`。确认后向 `POST /api/books/{book_id}/patches` 提交同一批参数。
+`edit` 只生成内存预览，返回 `base`、`paths` 和 `changes`。写入由服务端单独授权。
 
 ::: warning 授权与版本校验
 - 修改参数后必须重新预览。
@@ -123,7 +123,27 @@
 
 默认操作无需填写 `op` 字段。从 `search(scope="content")` 取 `spine_index`、`paragraph`、`start`、`original`，补上 `replacement`。旧字段 `chapter` 和 `match` 作为别名保留，但不要同时传入新旧写法；正文补丁不能与源码或文件操作混批。
 
-请求体格式见 [HTTP 接口 — 预览与提交请求体示例](/reference/http-api#预览与提交请求体示例-正文替换)。
+正文替换的内部 Batch 示例
+
+```json
+{
+  "expected_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "changes": [
+    {
+      "spine_index": 1,
+      "paragraph": 2,
+      "start": 2,
+      "original": "，，",
+      "replacement": "，"
+    }
+  ]
+}
+```
+
+- `spine_index` 和 `paragraph` 从 `1` 开始，`start` 从 `0` 开始（Unicode 码点）。
+- 每批 `1` 至 `100` 处；每处 `original` 和 `replacement` 最多各 `4096` 个码点，`original` 不能为空。
+- 同一批坐标均相对 `expected_version`，按位置逆序应用，提交前会重新读取全书并核对正文。
+
 
 #### 2. 源码替换
 
