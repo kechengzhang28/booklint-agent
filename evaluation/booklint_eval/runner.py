@@ -133,6 +133,24 @@ def loadrows(folder):
     )
 
 
+def resume_turn(driver, job, dest, row, deadline, stop):
+    runs = driver.snapshot()
+    # A crash may occur after the second request but before saving its ID.
+    if job["scenario"] == "B1" and len(runs) > 1:
+        row["run"] = runs[-1]["id"]
+    status = observe(driver, job["scenario"], dest, row, deadline, stop)
+    if (
+        job["scenario"] == "B1"
+        and len(runs) == 1
+        and status == "completed"
+        and not stop.exists()
+    ):
+        row["run"] = driver.send("现在请修复刚才发现的问题。", False)
+        save(dest / "progress.json", row)
+        status = observe(driver, job["scenario"], dest, row, deadline, stop)
+    return status
+
+
 def worker(folder, data, i):
     job = data["tasks"][i]
     tenant = "run" + str(i)
@@ -170,11 +188,12 @@ def worker(folder, data, i):
             )
             if previous:
                 driver.session = row.get("session")
+                driver.mode = (
+                    "automatic" if driver.cfg["mode"] == "auto" else driver.cfg["mode"]
+                )
                 if not driver.session or not row.get("run"):
                     raise RuntimeError("Missing task binding")
-                status = observe(
-                    driver, job["scenario"], dest, row, deadline, folder / "stop"
-                )
+                status = resume_turn(driver, job, dest, row, deadline, folder / "stop")
             else:
                 status = perform(driver, job, dest, row, deadline, folder / "stop")
             row["status"] = status

@@ -24,7 +24,14 @@ def damage(data, types, seed, proposals):
                     "missing": r"([\u4e00-\u9fff]{6})",
                     "similar": r"([已未日人])",
                 }[kind]
-                hits = list(re.finditer(pattern, text))
+                hits = [
+                    m
+                    for m in re.finditer(pattern, text)
+                    if not any(
+                        p == path and m.start(1) < start + len(o) and start < m.end(1)
+                        for p, o, _, _, start in proposals
+                    )
+                ]
                 if not hits or (kind == "nav" and "nav" not in text):
                     continue
                 match = rng.choice(hits)
@@ -83,6 +90,9 @@ def generate(config: Path):
     key(cfg["variant"])
     if cfg["variant"] == "input":
         raise ValueError("Reserved variant name")
+    dest = OUT / "variants" / folder.name / key(cfg["variant"])
+    if dest.exists():
+        raise FileExistsError(dest)
     seed = cfg.get("seed", 0)
     types = cfg.get("types", ["duplicate"])
     proposals = []
@@ -92,7 +102,6 @@ def generate(config: Path):
 
         proposals, usage = suggest(data, cfg)
     output, errors = damage(data, types, seed, proposals)
-    dest = OUT / "variants" / folder.name / key(cfg["variant"])
     dest.mkdir(parents=True)
     (dest / "input.epub").write_bytes(output)
     save(

@@ -126,3 +126,48 @@ def test_no_private_fallback():
         config.plan("full", books="station")
     with pytest.raises(ValueError):
         books.key("../secret")
+
+
+def test_reconnect_second_turn_does_not_resubmit(tmp_path):
+    class Completed:
+        def snapshot(self):
+            return [
+                {"id": rid, "status": "completed", "book_ids": ["b"]}
+                for rid in ("first", "second")
+            ]
+
+    row = {"run": "first"}
+    assert (
+        runner.resume_turn(
+            Completed(), {"scenario": "B1"}, tmp_path, row, 0, tmp_path / "stop"
+        )
+        == "completed"
+    )
+    assert row["run"] == "second"
+
+
+def test_changed_paragraphs():
+    from booklint_eval.capture import losses
+
+    original = config.source("station").read_bytes()
+    damaged = config.source("station:input").read_bytes()
+    delta = changes(original, damaged)
+    assert any(
+        row["path"].endswith("chapter-1.xhtml")
+        for row in losses(original, damaged, delta)
+    )
+
+
+def test_generated_copy_is_immutable(tmp_path, monkeypatch):
+    from booklint_eval import generate
+
+    monkeypatch.setattr(generate, "OUT", tmp_path)
+    cfg = tmp_path / "generate.yaml"
+    cfg.write_text("book: station\nvariant: demo\nseed: 1\ntypes: [nav, duplicate]\n")
+    generate.generate(cfg)
+    assert (
+        config.source("station:demo").read_bytes()
+        == config.source("station:input").read_bytes()
+    )
+    with pytest.raises(FileExistsError):
+        generate.generate(cfg)

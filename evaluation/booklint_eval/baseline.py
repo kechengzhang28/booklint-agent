@@ -1,5 +1,6 @@
 import typer
 import yaml
+from filelock import FileLock
 
 from .books import OUT, ROOT, digest, key, read, save
 from .runner import loadrows, project, verify
@@ -26,9 +27,10 @@ def frozen(name):
 @baseline.command("set")
 def assign(label: str, name: str):
     frozen(name)
-    mapping = references()
-    mapping[key(label)] = name
-    save(OUT / "baselines.yaml", mapping)
+    with FileLock(OUT / "baseline.lock"):
+        mapping = references()
+        mapping[key(label)] = name
+        save(OUT / "baselines.yaml", mapping)
 
 
 @baseline.command("list")

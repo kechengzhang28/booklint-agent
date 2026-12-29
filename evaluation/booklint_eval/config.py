@@ -8,7 +8,7 @@ from .semantic import settings
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
 class Execution(Strict):
@@ -81,6 +81,8 @@ def plan(config, books=None, repeat=None):
     names = ["A2" if n == "proofread" else n for n in names]
     if set(names) - {"A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "C1", "C2"}:
         raise ValueError("Unknown scenario")
+    if len(set(names)) != len(names):
+        raise ValueError("Repeated scenario; use execution.repeat")
     if cfg.user.persona and cfg.user.prompt:
         raise ValueError("Choose persona or prompt")
     pool = settings()

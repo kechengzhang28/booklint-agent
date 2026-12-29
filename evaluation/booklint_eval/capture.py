@@ -3,8 +3,9 @@ import json
 
 import httpx
 from booklint.agent.local_trace import scrub
+from lxml.etree import XMLSyntaxError
 
-from .books import open_container, read, save
+from .books import open_container, parse, read, save
 from .config import source
 
 
@@ -33,7 +34,33 @@ def changes(before, after):
     return result
 
 
-def evidence(path, output):
+def losses(before, after, delta):
+    # A missing paragraph may be an intentional edit. Keep coordinates for review.
+    findings = []
+    with open_container(before) as a, open_container(after) as b:
+        for path in delta:
+            if not path.endswith((".xhtml", ".html")) or path not in a.namelist():
+                continue
+            try:
+                old = parse(a.read(path))
+                text = (
+                    "".join(parse(b.read(path)).itertext())
+                    if path in b.namelist()
+                    else ""
+                )
+            except (XMLSyntaxError, ValueError):
+                findings.append({"path": path, "unparsed": True})
+                continue
+            for index, p in enumerate(old.findall(".//{*}p")):
+                value = "".join(p.itertext()).strip()
+                if value and value not in text:
+                    findings.append(
+                        {"path": path, "paragraph": index, "characters": len(value)}
+                    )
+    return findings
+
+
+def evidence(path, output, summary=""):
     file = path.with_name("errors.json")
     if path.name != "input.epub" or not file.exists():
         return []
@@ -53,7 +80,9 @@ def evidence(path, output):
                 {
                     "id": e["id"],
                     "confirmed": e["confirmed"],
-                    "detected": None,
+                    "detected": True
+                    if e["injected"] in summary and len(e["injected"]) >= 3
+                    else None,
                     "status": "restored"
                     if original and not injected
                     else "accepted"
@@ -105,13 +134,19 @@ def collect(d, folder, task, state):
                 else {"error": response.status_code}
             )
 
+        delta = changes(before, after)
+        summary = "\n".join(
+            ((r.get("result") or {}).get("decision") or {}).get("summary", "")
+            for r in runs
+        )
         save(
             folder / f"{bid}.json",
             {
                 "book": name,
                 "before": check(before),
                 "after": check(after),
-                "changes": changes(before, after),
-                "errors": evidence(path, after),
+                "changes": delta,
+                "review_paragraphs": losses(before, after, delta),
+                "errors": evidence(path, after, summary),
             },
         )
