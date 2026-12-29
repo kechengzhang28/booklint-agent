@@ -17,3 +17,14 @@ app.command()(generate)
 from .config import validate
 
 app.command()(validate)
+from . import runner
+
+for cmd in [
+    runner.run,
+    runner.status,
+    runner.stop,
+    runner.resume,
+    runner.retry,
+    runner.clean,
+]:
+    app.command()(cmd)
