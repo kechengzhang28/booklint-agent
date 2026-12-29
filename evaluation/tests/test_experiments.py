@@ -1,0 +1,128 @@
+import json
+
+import pytest
+from booklint.agent.local_trace import scrub
+from booklint.agent.models import ModelSpec, Settings
+from booklint_eval import baseline, books, config, runner
+from booklint_eval.capture import changes, evidence
+from booklint_eval.cli import app
+from booklint_eval.generate import damage
+from booklint_eval.queue import dispatch
+from booklint_eval.scenarios import persist
+from typer.testing import CliRunner
+
+
+@pytest.fixture(autouse=True)
+def pool(monkeypatch, tmp_path):
+    spec = ModelSpec(
+        id="local", provider="ollama", model="test", max_concurrency_per_tenant=1
+    )
+    for module in (config, baseline):
+        monkeypatch.setattr(
+            module, "settings", lambda: Settings(default_model="local", models=[spec])
+        )
+    for module in (config, baseline, runner):
+        monkeypatch.setattr(module, "OUT", tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("suite", "count"), [("full", 11), ("smoke", 2), ("core", 6), ("interaction", 3)]
+)
+def test_suites(suite, count):
+    data = config.plan(suite)
+    assert len(data["tasks"]) == count
+    assert data["config"]["capture"]["level"] == "standard"
+    assert data["config"]["execution"]["concurrency"] == 1
+    assert all(set(t["books"]) <= data["hashes"].keys() for t in data["tasks"])
+
+
+def test_cli(monkeypatch):
+    results = []
+    monkeypatch.setattr(runner, "launch", results.append)
+    result = CliRunner().invoke(app, ["run", "smoke", "--repeat", "2"])
+    assert result.exit_code == 0, result.output
+    assert len(results[0]["tasks"]) == 4
+
+
+def test_filter_and_capture(tmp_path):
+    record = {
+        "automatic": {"language": "zh", "characters": 123},
+        "manual": {"tags": ["a", "b"]},
+    }
+    assert books.matches(
+        record, {"language": "zh", "min_characters": 122, "tags": ["b"]}
+    )
+    assert not books.matches(record, {"tags": ["c"]})
+    persist(
+        tmp_path, {"goal": "secret", "guided": True}, {"capture": {"level": "minimal"}}
+    )
+    assert books.read(tmp_path / "progress.json") == {"guided": True}
+    assert scrub({"authorization": "never", "events": [{"api_key": "unknown"}]}) == {
+        "events": [{}]
+    }
+
+
+def test_injection():
+    path = config.source("station:input")
+    clean = config.source("station").read_bytes()
+    data, errors = damage(clean, ["nav", "duplicate"], 1, [])
+    assert data == path.read_bytes()
+    assert len(changes(data, clean)) == 2
+    assert len(errors) == 2
+    assert {e["status"] for e in evidence(path, data)} == {"unchanged"}
+    assert {e["status"] for e in evidence(path, clean)} == {"restored"}
+
+
+def test_budget():
+    assert runner.budget_hit([{"tokens": 12}], {"max_tokens": 12}, 0) == "max_tokens"
+    assert runner.budget_hit([{"cost": None}], {"max_cost_usd": 1}, 0) == "max_cost_usd"
+    assert runner.budget_hit([], {"max_duration": 10}, 10) == "max_duration"
+    seen = []
+    dispatch(range(6), 1, seen.append, lambda: len(seen) >= 2)
+    assert seen == [0, 1]
+
+
+def test_recovery_and_baseline(tmp_path, monkeypatch):
+    data = config.plan("smoke")
+    data["config"]["budget"]["max_tokens"] = 1
+    folder = tmp_path / "sample"
+    books.save(folder / "manifest.json", data)
+    calls = []
+
+    def worker(folder, data, i):
+        calls.append(i)
+        return {"tokens": 1, "index": i, "status": "failed" if not i else "completed"}
+
+    monkeypatch.setattr(runner, "worker", worker)
+    monkeypatch.setattr(runner, "prepare", lambda _: None)
+    monkeypatch.setattr(runner, "clean_env", lambda _: None)
+    runner.execute(folder, data)
+    assert calls == [0]
+    with pytest.raises(ValueError):
+        baseline.assign("smoke", "sample")
+    replacement = tmp_path / "budget.yaml"
+    replacement.write_text("max_tokens: 10")
+    runner.resume("sample", str(replacement))
+    assert calls == [0, 1]
+    baseline.assign("smoke", "sample")
+    assert baseline.restore("smoke")["baseline"] == "sample"
+    results = []
+    monkeypatch.setattr(runner, "launch", results.append)
+    runner.retry("sample", failed=True)
+    assert len(results[0]["tasks"]) == 1
+    assert len(baseline.restore("smoke")["tasks"]) == 2
+    assert (
+        json.loads((folder / "manifest.json").read_text())["config"]["budget"][
+            "max_tokens"
+        ]
+        == 10
+    )
+
+
+def test_no_private_fallback():
+    with pytest.raises(ValueError):
+        config.plan("quality")
+    with pytest.raises(ValueError):
+        config.plan("full", books="station")
+    with pytest.raises(ValueError):
+        books.key("../secret")

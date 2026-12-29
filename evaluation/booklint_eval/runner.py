@@ -1,13 +1,21 @@
-import json, subprocess, time, threading, shutil
-from uuid import uuid4
+import json
+import subprocess
+import threading
+import time
 from decimal import Decimal
-from .config import plan, source
-from .books import OUT, ROOT, save, read, key, digest
-from .environment import prepare, clean_env, start, connect, docker
-from .queue import dispatch
-from .drivers import Driver
-from .scenarios import perform, observe
+from pathlib import Path
+from uuid import uuid4
+
+import typer
+from filelock import FileLock
+
+from .books import OUT, ROOT, digest, key, read, save
 from .capture import collect
+from .config import Budget, plan, source
+from .drivers import Driver
+from .environment import clean_env, connect, docker, prepare, start
+from .queue import dispatch
+from .scenarios import observe, perform
 
 
 def project(name):
@@ -36,14 +44,15 @@ def totals(row, models):
         calls.append(u)
 
     def total(field):
-        if not calls or any(c.get(field) == None for c in calls):
+        if not calls or any(c.get(field) is None for c in calls):
             return None
         return sum(Decimal(str(c[field])) for c in calls)
 
     a, b = total("input_tokens"), total("output_tokens")
-    return dict(
-        tokens=int(a + b) if None not in (a, b) else None, cost=total("estimated_usd")
-    )
+    return {
+        "tokens": int(a + b) if None not in (a, b) else None,
+        "cost": total("estimated_usd"),
+    }
 
 
 def budget_hit(rows, limits, seconds):
@@ -65,7 +74,7 @@ def verify(data):
 
 
 def run(
-    config: str = "",
+    config: str = typer.Argument(""),
     books: str = "",
     repeat: int | None = None,
     from_baseline: str = "",
@@ -90,8 +99,21 @@ def launch(data):
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
     data["created"] = time.time()
+    data["scenario_version"] = digest(
+        (ROOT / "evaluation/booklint_eval/scenarios.py").read_bytes()
+    )
+    data["changes"] = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, text=True
+    ).splitlines()
+    data["diff_hash"] = digest(
+        subprocess.check_output(
+            ["git", "diff", "HEAD", "--", "backend/src", "frontend/src", "evaluation"],
+            cwd=ROOT,
+        )
+    )
     save(folder / "manifest.json", data)
-    execute(folder, data)
+    with FileLock(folder / "runner.lock", timeout=0):
+        execute(folder, data)
 
 
 def loadrows(folder):
@@ -114,10 +136,15 @@ def worker(folder, data, i):
     row = (
         read(path)
         if previous
-        else dict(
-            index=i, started=time.time(), status="running", scenario=job["scenario"]
-        )
+        else {
+            "index": i,
+            "started": time.time(),
+            "status": "running",
+            "scenario": job["scenario"],
+        }
     )
+    if row["status"] != "running":
+        return row
     save(path, row)
     level = data["config"]["capture"]["level"]
     try:
@@ -138,6 +165,10 @@ def worker(folder, data, i):
             else:
                 status = perform(driver, job, dest, row, deadline, folder / "stop")
             row["status"] = status
+            if status == "failed":
+                row["error"] = driver.snapshot()[-1].get("error") or row.get(
+                    "backend_status"
+                )
             collect(driver, dest, job, row)
         if level != "minimal":
             docker(
@@ -146,7 +177,7 @@ def worker(folder, data, i):
         else:
             row.pop("goal", None)
         docker("rm", "-f", name)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - isolate each independent experiment worker
         row.update(
             status="interrupted" if previous else "failed",
             error=type(exc).__name__,
@@ -155,6 +186,8 @@ def worker(folder, data, i):
         if hasattr(exc, "response"):
             row["http"] = exc.response.status_code
         print(tenant, type(exc).__name__, flush=True)
+    if level == "minimal":
+        row.pop("goal", None)
     row.update(elapsed=time.time() - row["started"], **totals(row, data["models"]))
     save(path, row)
     return row
@@ -164,12 +197,14 @@ def execute(folder, data, resuming=False):
     cfg = data["config"]
     rows = loadrows(folder)
     statefile = folder / "state.json"
-    state = read(statefile) if resuming else dict(seconds=0)
+    state = read(statefile) if resuming else {"seconds": 0}
     starttime = time.monotonic() - state["seconds"]
     state.update(status="running")
     save(statefile, state)
-    if not resuming:
+    if not state.get("prepared"):
         prepare(folder)
+        state["prepared"] = True
+        save(statefile, state)
     lock = threading.Lock()
 
     def blocked():
@@ -200,7 +235,7 @@ def execute(folder, data, resuming=False):
         clean_env(folder)
 
 
-def status(name: str = ""):
+def status(name: str = typer.Argument("")):
     for p in [project(name)] if name else sorted(OUT.glob("*/manifest.json")):
         folder = p.parent if p.is_file() else p
         print(
@@ -223,14 +258,29 @@ def stop(name: str):
         (folder / "stop").touch()
 
 
-def resume(name: str):
+def resume(name: str, budget: str = ""):
     folder = project(name)
-    if read(folder / "state.json")["status"] == "finished":
-        raise ValueError("Already finished")
-    data = read(folder / "manifest.json")
-    verify(data)
-    (folder / "stop").unlink(missing_ok=True)
-    execute(folder, data, True)
+    with FileLock(folder / "runner.lock", timeout=0):
+        path = folder / "manifest.json"
+        if read(folder / "state.json")["status"] == "finished":
+            raise ValueError("Already finished")
+        data = read(path)
+        verify(data)
+        if budget:
+            new = Budget.model_validate(read(Path(budget))).model_dump()
+            if new["max_cost_usd"] and any(
+                m["input_usd_per_million"] is None
+                or m["output_usd_per_million"] is None
+                for m in data["models"].values()
+            ):
+                raise ValueError("Missing prices")
+            data.setdefault("budget_history", []).append(
+                {"at": time.time(), "previous": data["config"]["budget"]}
+            )
+            data["config"]["budget"] = new
+            save(path, data)
+        (folder / "stop").unlink(missing_ok=True)
+        execute(folder, data, True)
 
 
 def retry(name: str, failed: bool = False, index: int | None = None):

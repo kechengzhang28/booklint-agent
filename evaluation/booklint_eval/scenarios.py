@@ -1,6 +1,7 @@
 import time
-from .semantic import invoke
+
 from .books import save
+from .semantic import invoke
 
 PROMPTS = {
     "A1": "检查这本书的格式和正文，报告问题，不要修改。",
@@ -25,7 +26,7 @@ def answer(user, q, driver, state):
         )
         response, usage = invoke(
             driver.models["simulated_user"],
-            f"以{profile}身份简短回复校对员。不扩大原授权。目标：{state['goal']}。问题：{q}",
+            f"以{profile}身份简短回复校对员。不扩大原授权。目标：{state.get('goal', driver.cfg['prompt'])}。问题：{q}",
         )
         state["simulation"].append(usage)
         return response
@@ -55,11 +56,18 @@ def perform(d, task, folder, state, deadline, stop):
     for i, text in enumerate(prompts):
         rid = d.send(text, i == 0 and code in ("A1", "B1", "C1"))
         state.update(session=d.session, run=rid)
-        save(folder / "progress.json", state)
+        persist(folder, state, cfg)
         outcome = observe(d, code, folder, state, deadline, stop)
         if outcome != "completed":
             return outcome
     return "completed"
+
+
+def persist(folder, state, cfg):
+    public = state.copy()
+    if cfg["capture"]["level"] == "minimal":
+        public.pop("goal", None)
+    save(folder / "progress.json", public)
 
 
 def observe(d, code, folder, state, deadline, stop):
@@ -92,4 +100,6 @@ def observe(d, code, folder, state, deadline, stop):
             elif code == "B3":
                 state["stop_code"] = d.cancel(rid).status_code
                 return "completed"
+        if state["guided"] or answered:
+            persist(folder, state, d.cfg)
         time.sleep(1)

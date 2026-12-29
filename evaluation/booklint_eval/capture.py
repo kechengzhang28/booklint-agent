@@ -1,7 +1,9 @@
 import difflib
-from .books import open_container, save, read
-from .config import source
+
 from booklint.agent.local_trace import scrub
+
+from .books import open_container, read, save
+from .config import source
 
 
 def changes(before, after):
@@ -41,16 +43,16 @@ def evidence(path, output):
             original = context in text
             injected = context.replace(e["original"], e["injected"], 1) in text
             rows.append(
-                dict(
-                    id=e["id"],
-                    confirmed=e["confirmed"],
-                    detected=None,
-                    status="restored"
+                {
+                    "id": e["id"],
+                    "confirmed": e["confirmed"],
+                    "detected": None,
+                    "status": "restored"
                     if original and not injected
                     else "unchanged"
                     if injected and not original
                     else "unknown",
-                )
+                }
             )
     return rows
 
@@ -78,11 +80,11 @@ def collect(d, folder, task, state):
 
         save(
             folder / f"{bid}.json",
-            dict(
-                book=name,
-                before=check(before),
-                after=check(after),
-                changes=changes(before, after),
-                errors=evidence(path, after),
-            ),
+            {
+                "book": name,
+                "before": check(before),
+                "after": check(after),
+                "changes": changes(before, after),
+                "errors": evidence(path, after),
+            },
         )

@@ -1,6 +1,8 @@
-import typer, yaml
-from .books import OUT, key, read, save
-from .runner import project, loadrows, verify
+import typer
+import yaml
+
+from .books import OUT, ROOT, digest, key, read, save
+from .runner import loadrows, project, verify
 from .semantic import settings
 
 baseline = typer.Typer()
@@ -38,6 +40,10 @@ def restore(label):
     name = references()[key(label)]
     data = frozen(name)
     verify(data)
+    if data.get("scenario_version") and data["scenario_version"] != digest(
+        (ROOT / "evaluation/booklint_eval/scenarios.py").read_bytes()
+    ):
+        raise ValueError("Scenario version mismatch")
     for role, spec in data["models"].items():
         current = settings().resolve(spec["id"]).main.model_dump(mode="json")
         if any(current[k] != v for k, v in spec.items()):

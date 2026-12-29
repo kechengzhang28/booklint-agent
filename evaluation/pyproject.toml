@@ -2,7 +2,15 @@
 name="booklint-eval"
 version="0.1.0"
 requires-python=">=3.12"
-dependencies=["typer>=0.16","pyyaml","httpx","playwright","booklint-agent","python-dotenv"]
+dependencies=[
+    "typer>=0.16",
+    "pyyaml",
+    "httpx",
+    "playwright",
+    "booklint-agent",
+    "python-dotenv",
+    "filelock>=4.7.0",
+]
 [tool.uv.sources]
 booklint-agent={path="../backend",editable=true}
 [project.scripts]

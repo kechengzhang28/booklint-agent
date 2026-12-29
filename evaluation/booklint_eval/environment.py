@@ -1,6 +1,10 @@
-import subprocess, time, re
+import re
+import subprocess
+import time
 from pathlib import Path
+
 import httpx
+
 from .books import ROOT
 
 

@@ -1,7 +1,9 @@
 from pathlib import Path
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, PositiveInt, PositiveFloat
-from .books import ROOT, OUT, read, catalog, metadata, matches, key, digest
+
+from pydantic import BaseModel, ConfigDict, PositiveFloat, PositiveInt
+
+from .books import OUT, ROOT, catalog, digest, key, matches, metadata, read
 from .semantic import settings
 
 
@@ -41,6 +43,7 @@ class Config(Strict):
     scenario: str = ""
     scenarios: list[str] = []
     books: list[str] | dict = []
+    samples: dict[str, list[str]] = {}
     models: dict[
         Literal["main", "subagent", "compression", "generator", "simulated_user"], str
     ] = {}
@@ -76,7 +79,7 @@ def plan(config, books=None, repeat=None):
         raise ValueError("Choose scenario or scenarios")
     names = cfg.scenarios or [cfg.scenario]
     names = ["A2" if n == "proofread" else n for n in names]
-    if set(names) - set("A1 A2 A3 A4 A5 A6 B1 B2 B3 C1 C2".split()):
+    if set(names) - {"A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "C1", "C2"}:
         raise ValueError("Unknown scenario")
     if cfg.user.persona and cfg.user.prompt:
         raise ValueError("Choose persona or prompt")
@@ -107,25 +110,33 @@ def plan(config, books=None, repeat=None):
         ids = sorted(n for n, p in catalog().items() if matches(metadata(p), ids))
     if not ids:
         raise ValueError("No matching books; specify --books")
+    if set(cfg.samples) - set(names):
+        raise ValueError("Unknown sample scenario")
+    for n in ids:
+        if not source(n).is_file():
+            raise ValueError("Unavailable input: " + n)
     hashes = {n: digest(source(n).read_bytes()) for n in ids}
     tasks = []
     for name in names:
         if name == "A5" and len(hashes) < 2:
             raise ValueError("A5 requires two books")
         groups = [ids] if name == "A5" else [[n] for n in ids]
-        if not books and cfg.name in ("core", "full", "interaction"):
-            groups = [
-                {
-                    "A5": ["station", "001-lighthouse"],
-                    "C1": ["long"],
-                    "C2": ["station:input"],
-                    "A6": ["001-lighthouse"],
-                }.get(name, ["station"])
-            ]
+        if not books and name in cfg.samples:
+            selected = cfg.samples[name]
+            if not selected or not set(selected) <= set(ids):
+                raise ValueError(f"{name}: invalid sample selection")
+            groups = [selected] if name == "A5" else [[n] for n in selected]
         for group in groups:
+            if name == "A5" and len({hashes[n] for n in group}) < 2:
+                raise ValueError("A5 requires two distinct inputs")
             for _ in range(cfg.execution.repeat):
-                tasks.append(dict(scenario=name, books=group))
-    return dict(config=cfg.model_dump(), models=models, hashes=hashes, tasks=tasks)
+                tasks.append({"scenario": name, "books": group})
+    return {
+        "config": cfg.model_dump(),
+        "models": models,
+        "hashes": hashes,
+        "tasks": tasks,
+    }
 
 
 def validate(config: str, books: str = "", repeat: int | None = None):

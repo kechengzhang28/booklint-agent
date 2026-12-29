@@ -1,6 +1,9 @@
-import os, json
-from dotenv import load_dotenv
+import json
+import os
+
 from booklint.agent.models import create_model, load_settings
+from dotenv import load_dotenv
+
 from .books import ROOT, open_container
 
 

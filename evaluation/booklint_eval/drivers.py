@@ -1,8 +1,10 @@
 import json
-from uuid import uuid4
 from contextlib import ExitStack
+from uuid import uuid4
+
 import httpx
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import expect, sync_playwright
+
 from .config import source
 
 
@@ -32,18 +34,18 @@ class Driver(ExitStack):
                     .raise_for_status()
                     .json()["book_id"]
                 )
-            self.session = self.post("sessions", dict(title=task["scenario"]))["id"]
+            self.session = self.post("sessions", {"title": task["scenario"]})["id"]
             return
         engine = self.enter_context(sync_playwright())
         browser = engine.chromium.launch(channel="chrome")
         self.callback(browser.close)
         page = self.page = browser.new_page()
-        prefs = dict(
-            mode=mode,
-            main=self.models["main"],
-            child=self.models["subagent"],
-            compact=self.models["compression"],
-        )
+        prefs = {
+            "mode": mode,
+            "main": self.models["main"],
+            "child": self.models["subagent"],
+            "compact": self.models["compression"],
+        }
         page.add_init_script(
             "localStorage.setItem('booklint.preferences.v1', JSON.stringify("
             + json.dumps(prefs)
@@ -76,15 +78,15 @@ class Driver(ExitStack):
             return response.json()["id"]
         return self.post(
             f"sessions/{self.session}/runs",
-            dict(
-                prompt=text,
-                mode="report" if report else "repair",
-                book_ids=self.books,
-                autonomy=self.mode,
-                model_id=self.models["main"],
-                subagent_model_id=self.models["subagent"],
-                compression_model_id=self.models["compression"],
-            ),
+            {
+                "prompt": text,
+                "mode": "report" if report else "repair",
+                "book_ids": self.books,
+                "autonomy": self.mode,
+                "model_id": self.models["main"],
+                "subagent_model_id": self.models["subagent"],
+                "compression_model_id": self.models["compression"],
+            },
         )["id"]
 
     def snapshot(self):
@@ -97,7 +99,7 @@ class Driver(ExitStack):
     def message(self, run, text, q=None):
         return self.post(
             f"sessions/runs/{run}/messages",
-            dict(message_id=str(uuid4()), text=text, question_id=q),
+            {"message_id": str(uuid4()), "text": text, "question_id": q},
         )
 
     def cancel(self, run):

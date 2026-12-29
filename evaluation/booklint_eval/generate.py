@@ -1,8 +1,10 @@
-import random, re
-from pathlib import Path
+import random
+import re
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
-from .books import catalog, read, key, save, digest, info, OUT, open_container, parse
+
+from .books import OUT, catalog, info, key, open_container, parse, read, save
 
 
 def damage(data, types, seed, proposals):
@@ -38,7 +40,7 @@ def damage(data, types, seed, proposals):
                 break
             else:
                 raise ValueError(f"No candidate: {kind}")
-        for path, old, new, kind, pos in proposals:
+        for path, old, new, kind, pos in sorted(proposals, key=lambda p: (p[0], -p[4])):
             text = files[path].decode()
             if (
                 not old
@@ -52,17 +54,17 @@ def damage(data, types, seed, proposals):
             parse(updated.encode())
             files[path] = updated.encode()
             changes.append(
-                dict(
-                    id=len(changes) + 1,
-                    path=path,
-                    kind=kind,
-                    original=old,
-                    injected=new,
-                    expected=[old],
-                    offset=pos,
-                    context=text[max(pos - 30, 0) : pos + len(old) + 30],
-                    confirmed=kind in ("duplicate", "nav"),
-                )
+                {
+                    "id": len(changes) + 1,
+                    "path": path,
+                    "kind": kind,
+                    "original": old,
+                    "injected": new,
+                    "expected": [old],
+                    "offset": pos,
+                    "context": text[max(pos - 30, 0) : pos + len(old) + 30],
+                    "confirmed": kind in ("duplicate", "nav"),
+                }
             )
         buf = BytesIO()
         with ZipFile(buf, "w") as target:
@@ -78,6 +80,9 @@ def generate(config: Path):
     cfg = read(config)
     folder = catalog()[cfg["book"]]
     data = (folder / "original.epub").read_bytes()
+    key(cfg["variant"])
+    if cfg["variant"] == "input":
+        raise ValueError("Reserved variant name")
     seed = cfg.get("seed", 0)
     types = cfg.get("types", ["duplicate"])
     proposals = []
@@ -92,14 +97,14 @@ def generate(config: Path):
     (dest / "input.epub").write_bytes(output)
     save(
         dest / "errors.json",
-        dict(
-            generator_version=1,
-            seed=seed,
-            types=types,
-            usage=usage,
-            before=info(data),
-            after=info(output),
-            errors=errors,
-        ),
+        {
+            "generator_version": 1,
+            "seed": seed,
+            "types": types,
+            "usage": usage,
+            "before": info(data),
+            "after": info(output),
+            "errors": errors,
+        },
     )
     print(dest)

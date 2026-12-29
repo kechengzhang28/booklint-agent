@@ -1,25 +1,21 @@
 import typer
 
-app = typer.Typer(no_args_is_help=True)
-
-
-@app.callback()
-def root():
-    """Run local BookLint experiments."""
-
-
+from . import runner
+from .baseline import baseline
 from .books import books
-
-app.add_typer(books, name="books")
+from .config import validate
 from .generate import generate
 
-app.command()(generate)
-from .config import validate
-
-app.command()(validate)
-from . import runner
-
+app = typer.Typer(
+    no_args_is_help=True,
+    help="Run local BookLint experiments",
+    pretty_exceptions_show_locals=False,
+)
+app.add_typer(books, name="books")
+app.add_typer(baseline, name="baseline")
 for cmd in [
+    generate,
+    validate,
     runner.run,
     runner.status,
     runner.stop,
@@ -28,6 +24,3 @@ for cmd in [
     runner.clean,
 ]:
     app.command()(cmd)
-from .baseline import baseline
-
-app.add_typer(baseline, name="baseline")

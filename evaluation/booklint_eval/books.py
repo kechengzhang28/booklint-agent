@@ -1,12 +1,17 @@
-import hashlib, json, re, os
+import hashlib
+import json
+import os
+import re
 from pathlib import Path
 from uuid import uuid4
-import yaml, typer
+from zipfile import BadZipFile
+
+import typer
+import yaml
 from booklint.epub.container import open_container, parse
 from booklint.validation import check
 from fastapi import HTTPException
 from lxml.etree import XMLSyntaxError
-from zipfile import BadZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = ROOT / "cases"
@@ -28,7 +33,8 @@ def save(path, data):
 
 
 def read(path):
-    return yaml.safe_load(path.read_text(encoding="utf8"))
+    text = path.read_text(encoding="utf8")
+    return json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
 
 
 def digest(data):
