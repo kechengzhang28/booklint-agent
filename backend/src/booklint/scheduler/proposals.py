@@ -272,7 +272,7 @@ class Draft:
                 self.frames.append(frame)
             return reply
 
-    def publish(self, state, outcome, complete):
+    def publish(self, state, outcome, ticket, complete):
         live = self.book.load()
         base = self.frames[0]
         journal = self.journal(self.ledger.read())
@@ -284,10 +284,8 @@ class Draft:
             with self.ledger.store.cursor() as cur:
                 complete(cur, None)
             return
-        if outcome.decision.preview_id:
-            live, _ = advance(
-                live, state.proposals[outcome.decision.preview_id], state.candidate
-            )
+        if ticket:
+            live, _ = advance(live, state.proposals[ticket], state.candidate)
         if state.mode != "repair":
             raise ValueError("未经授权")
         space = self.book.space

@@ -210,14 +210,13 @@ def publish_one(scheduler, run, state, outcome, draft, row, ticket, complete):
     if len(draft.frames) > 1 or ticket:
         if not checked(state.events, key, {frame.version for frame in draft.frames}):
             raise ReviewError("missing_check")
-        if ticket and state.owners.get(ticket, run.book_id) != key:
+        if ticket and state.owners.get(ticket) != key:
             raise ReviewError("wrong_book")
         from dataclasses import replace
 
         scoped = replace(state, book=draft.book, base=base)
-        outcome.decision.preview_id = ticket
         if len(draft.frames) > 1:
-            draft.publish(scoped, outcome, commit)
+            draft.publish(scoped, outcome, ticket, commit)
         else:
             scoped.save(ticket, direct)
     else:
@@ -237,7 +236,6 @@ def publish(scheduler, run, state, outcome):
 
     def finish(cur):
         scheduler.store.inbox.guard(cur, run, state.context.seen)
-        outcome.decision.preview_id = original
         elapsed = cur.execute(
             "SELECT EXTRACT(EPOCH FROM clock_timestamp()-created_at) AS seconds FROM agent_runs WHERE tenant_id=%s AND id=%s",
             (scheduler.store.tenant, run.id),

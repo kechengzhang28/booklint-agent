@@ -197,6 +197,7 @@ class Review:
         if (
             self.mode != "repair"
             or not checked(self.events, self.book.book_id, {self.base})
+            or self.owners.get(ticket) != self.book.book_id
             or ticket not in self.proposals
         ):
             raise ReviewError("缺少写入授权、成功检查或有效预览")
