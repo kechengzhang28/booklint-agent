@@ -14,3 +14,6 @@ app.add_typer(books, name="books")
 from .generate import generate
 
 app.command()(generate)
+from .config import validate
+
+app.command()(validate)
