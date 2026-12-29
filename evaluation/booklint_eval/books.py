@@ -84,11 +84,14 @@ def index(folder):
 
 
 def catalog():
-    return {
-        p.parent.name: p.parent
-        for base in [CASES, CASES / "synthetic", CASES / "real"]
-        for p in base.glob("*/original.epub")
-    }
+    folders = {}
+    for base in [CASES, CASES / "synthetic", CASES / "real"]:
+        for path in base.glob("*/original.epub"):
+            slug = key(path.parent.name)
+            if slug in folders:
+                raise ValueError("Duplicate book ID: " + slug)
+            folders[slug] = path.parent
+    return folders
 
 
 def metadata(folder):

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from pathlib import Path
 from threading import Lock
 from time import time
 
@@ -25,6 +26,9 @@ def scrub(value):
     return value
 
 
+TRACE_FILE = Path("/tmp/booklint-events.jsonl")
+
+
 class LocalTrace(BaseCallbackHandler):
     def __init__(self, level):
         self.level = level
@@ -37,7 +41,13 @@ class LocalTrace(BaseCallbackHandler):
             parent=meta.get("parent_run_id"),
             name=meta.get("name"),
         )
-        if self.level == "full" or event.startswith("tool"):
+        if event == "model.end" and getattr(value, "generations", None):
+            row["usage"] = [
+                getattr(getattr(gen, "message", None), "usage_metadata", None)
+                for group in value.generations
+                for gen in group
+            ]
+        if self.level == "full" or event.startswith("tool") or event == "retry":
             row["data"] = value
 
         def encode(item):
@@ -51,12 +61,11 @@ class LocalTrace(BaseCallbackHandler):
             record = scrub(json.loads(json.dumps(row, default=encode)))
             with (
                 LOCK,
-                open("/tmp/booklint-events.jsonl", "a", encoding="utf8") as stream,
+                TRACE_FILE.open("a", encoding="utf8") as stream,
             ):
                 print(json.dumps(record, ensure_ascii=False), file=stream)
         except (ValueError, OSError, TypeError):
-            self.raise_error = True
-            raise
+            TRACE_FILE.with_suffix(".incomplete").touch()
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
         self.emit("model.start", messages, kwargs)
@@ -68,6 +77,7 @@ class LocalTrace(BaseCallbackHandler):
         self.emit("model.error", type(error).__name__, kwargs)
 
     def on_tool_start(self, serialized, input_str, **kwargs):
+        kwargs["name"] = kwargs.get("name") or (serialized or {}).get("name")
         self.emit("tool.start", input_str, kwargs)
 
     def on_tool_end(self, output, **kwargs):

@@ -1,5 +1,7 @@
 import difflib
+import json
 
+import httpx
 from booklint.agent.local_trace import scrub
 
 from .books import open_container, read, save
@@ -41,6 +43,11 @@ def evidence(path, output):
             text = z.read(e["path"]).decode() if e["path"] in z.namelist() else ""
             context = e["context"]
             original = context in text
+            alternative = any(
+                context.replace(e["original"], alt, 1) in text
+                for alt in e.get("expected", [])
+                if alt != e["original"]
+            )
             injected = context.replace(e["original"], e["injected"], 1) in text
             rows.append(
                 {
@@ -49,6 +56,8 @@ def evidence(path, output):
                     "detected": None,
                     "status": "restored"
                     if original and not injected
+                    else "accepted"
+                    if alternative and not injected
                     else "unchanged"
                     if injected and not original
                     else "unknown",
@@ -61,6 +70,24 @@ def collect(d, folder, task, state):
     runs = d.snapshot()
     if d.cfg["capture"]["level"] != "minimal":
         save(folder / "conversation.json", scrub(runs))
+        try:
+            with (folder / "business.jsonl").open("w", encoding="utf8") as out:
+                for event in d.events():
+                    if event["kind"] == "reset":
+                        state["missing_events"] = True
+                    print(json.dumps(scrub(event), ensure_ascii=False), file=out)
+        except httpx.HTTPError:
+            state["missing_events"] = True
+    state["turns"] = [
+        {
+            "status": r["status"],
+            "mode": r["mode"],
+            "autonomy": r["autonomy"],
+            "tools": len((r.get("result") or {}).get("events", [])),
+            "children": len(r.get("subtasks") or {}),
+        }
+        for r in runs
+    ]
     state["usage"] = [
         ((r.get("result") or {}).get("report") or {}).get("usage", {}) for r in runs
     ]

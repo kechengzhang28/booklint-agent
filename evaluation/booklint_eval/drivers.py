@@ -55,7 +55,7 @@ class Driver(ExitStack):
         self.button("添加书籍").click()
         page.get_by_text("上传 EPUB", exact=True).click()
         page.locator("input[type=file]").first.set_input_files(paths)
-        expect(page.locator(".chips")).to_be_visible(timeout=30000)
+        expect(page.locator(".chips button")).to_have_count(len(paths), timeout=30000)
 
     def button(self, name):
         return self.page.get_by_role("button", name=name, exact=True).last
@@ -90,13 +90,43 @@ class Driver(ExitStack):
         )["id"]
 
     def snapshot(self):
-        return (
+        data = (
             self.client.get(f"sessions/{self.session}/snapshot")
             .raise_for_status()
-            .json()["runs"]
+            .json()
         )
+        self.cursor = data["cursor"]
+        return data["runs"]
+
+    def events(self):
+        if not self.cursor:
+            return
+        with self.client.stream(
+            "GET", f"sessions/{self.session}/events", timeout=10
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if line.startswith("data: "):
+                    event = json.loads(line[6:])
+                    yield event
+                    if event["seq"] >= self.cursor or event["kind"] == "reset":
+                        return
 
     def message(self, run, text, q=None):
+        if self.page:
+            target = self.page.get_by_label(
+                "答复" if q else "描述任务", exact=True
+            ).first
+            target.fill(text)
+            with self.page.expect_response(
+                lambda r: (
+                    r.url.endswith(f"/{run}/messages") and r.request.method == "POST"
+                )
+            ) as response:
+                self.button("答复" if q else "发送").click()
+            if not response.value.ok:
+                raise RuntimeError("Message rejected")
+            return response.value.json()
         return self.post(
             f"sessions/runs/{run}/messages",
             {"message_id": str(uuid4()), "text": text, "question_id": q},

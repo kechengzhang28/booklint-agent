@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import typer
 from filelock import FileLock
 
@@ -16,6 +17,7 @@ from .drivers import Driver
 from .environment import clean_env, connect, docker, prepare, start
 from .queue import dispatch
 from .scenarios import observe, perform
+from .semantic import settings
 
 
 def project(name):
@@ -78,16 +80,21 @@ def run(
     books: str = "",
     repeat: int | None = None,
     from_baseline: str = "",
+    keep: bool = False,
 ):
     if from_baseline:
         from .baseline import restore
 
         if config or books or repeat is not None:
             raise ValueError("Baseline parameters are frozen")
-        return launch(restore(from_baseline))
+        data = restore(from_baseline)
+        data["keep"] = keep
+        return launch(data)
     if not config:
         raise ValueError("Specify config or --from-baseline")
-    launch(plan(config, books, repeat))
+    data = plan(config, books, repeat)
+    data["keep"] = keep
+    launch(data)
 
 
 def launch(data):
@@ -99,6 +106,7 @@ def launch(data):
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
     data["created"] = time.time()
+    data["instructions_hash"] = digest(settings().instructions.encode())
     data["scenario_version"] = digest(
         (ROOT / "evaluation/booklint_eval/scenarios.py").read_bytes()
     )
@@ -150,6 +158,11 @@ def worker(folder, data, i):
     try:
         url = connect(name) if previous else start(folder, tenant, level)
         with Driver(url, data) as driver:
+            row["max_children"] = (
+                driver.client.get("sessions/settings/delegation")
+                .raise_for_status()
+                .json()["max_children"]
+            )
             deadline = (
                 time.monotonic()
                 + data["config"]["execution"]["timeout"]
@@ -174,10 +187,29 @@ def worker(folder, data, i):
             docker(
                 "cp", name + ":/tmp/booklint-events.jsonl", str(dest / "events.jsonl")
             )
+            if (
+                docker(
+                    "exec",
+                    name,
+                    "python",
+                    "-c",
+                    "from pathlib import Path; print(int(Path('/tmp/booklint-events.incomplete').exists()))",
+                )
+                == "1"
+            ):
+                row["missing_events"] = True
         else:
             row.pop("goal", None)
-        docker("rm", "-f", name)
+        if not data.get("keep"):
+            docker("rm", "-f", name)
     except Exception as exc:  # noqa: BLE001 - isolate each independent experiment worker
+        if row.get("run"):
+            # Keep the container for inspection when export fails, but stop billed work.
+            try:
+                with Driver(connect(name), data) as fallback:
+                    row["stop_code"] = fallback.cancel(row["run"]).status_code
+            except (RuntimeError, OSError, subprocess.SubprocessError, httpx.HTTPError):
+                row["stop_code"] = None
         row.update(
             status="interrupted" if previous else "failed",
             error=type(exc).__name__,
@@ -231,7 +263,11 @@ def execute(folder, data, resuming=False):
     blocked()
     state["status"] = "finished" if len(rows) == len(data["tasks"]) else "paused"
     save(statefile, state)
-    if state["status"] == "finished" and not any(r.get("incomplete") for r in rows):
+    if (
+        not data.get("keep")
+        and state["status"] == "finished"
+        and not any(r.get("incomplete") for r in rows)
+    ):
         clean_env(folder)
 
 

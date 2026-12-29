@@ -33,6 +33,22 @@ def prepare(folder):
 
 
 def clean_env(folder):
+    # Compose down does not consistently remove one-off containers.
+    ids = compose(folder, "ps", "--all", "--quiet", "app").splitlines()
+    for identifier in ids:
+        if not re.fullmatch("[0-9a-f]{12,64}", identifier):
+            raise ValueError("Invalid container ID")
+        docker("rm", "-f", identifier)
+    leftovers = docker(
+        "ps",
+        "-aq",
+        "--filter",
+        f"label=com.docker.compose.project=ble-{folder.name}",
+        "--filter",
+        "label=com.docker.compose.service=app",
+    )
+    for identifier in leftovers.splitlines():
+        docker("rm", "-f", identifier)
     compose(folder, "down", "--volumes", "--remove-orphans", "--rmi", "local")
 
 
