@@ -1,9 +1,11 @@
+import asyncio
 import os
 import tomllib
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Self
 
+from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models import BaseChatModel
 from pydantic import (
     BaseModel,
@@ -31,6 +33,7 @@ class ModelSpec(BaseModel):
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     base_url: HttpUrl | None = None
     max_concurrency_per_tenant: int = Field(gt=0, strict=True)
+    request_timeout_seconds: int = Field(default=300, gt=0, strict=True)
     context_window: int = Field(default=32768, ge=4096, strict=True)
     # Accept legacy settings without exporting prices to new runs.
     input_usd_per_million: Decimal | None = Field(default=None, ge=0, exclude=True)
@@ -56,6 +59,16 @@ class ModelSpec(BaseModel):
         if self.provider == "ollama" and self.api_key_env:
             raise ValueError("unsupported credential")
         return self
+
+
+def model_timeout(spec: ModelSpec):
+    # Innermost middleware: context preparation and semaphore waits are outside.
+    @wrap_model_call
+    async def timed_call(request, handler):
+        async with asyncio.timeout(spec.request_timeout_seconds):
+            return await handler(request)
+
+    return timed_call
 
 
 class Selection(BaseModel):

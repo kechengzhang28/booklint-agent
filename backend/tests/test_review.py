@@ -6,6 +6,7 @@ import json
 import pytest
 from fastapi import HTTPException
 from fixtures.epub_factory import Case, make_book
+from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -192,3 +193,45 @@ def test_candidate_is_scoped_to_book_and_tenant(book):
             Candidate.prepare(replace(current, record=record), patches, cached)
             is not cached
         )
+
+
+def test_queue_time_does_not_spend_model_or_run_budget(book, monkeypatch):
+    async def run():
+        loop = asyncio.get_running_loop()
+        now = loop.time
+        elapsed = 0
+        monkeypatch.setattr(loop, "time", lambda: now() + elapsed)
+
+        @wrap_model_call
+        async def queue(request, handler):
+            nonlocal elapsed
+            elapsed += 301
+            await asyncio.sleep(0.001)
+            return await handler(request)
+
+        model = Script(version=book.load().version, accept=False)
+        result = await review_book(book, MODEL, model, "检查", middleware=[queue])
+        assert len(result.calls) == 3
+        assert elapsed == 903
+
+    asyncio.run(run())
+
+
+def test_model_call_timeout_cancels_stalled_request(book):
+    cancelled = []
+
+    class Stalled(Script):
+        async def _agenerate(self, messages, **kwargs):
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+            raise AssertionError("model timeout not enforced")
+
+    spec = MODEL.model_copy(update={"request_timeout_seconds": 1})
+    base = book.load().version
+    with pytest.raises(TimeoutError):
+        asyncio.run(review_book(book, spec, Stalled(version=base), "检查"))
+    assert cancelled == [True]
+    assert book.load().version == base

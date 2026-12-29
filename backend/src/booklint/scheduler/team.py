@@ -39,8 +39,6 @@ class Team:
                 self.failed[key] = type(exc).__name__
         self.draft = next(iter(self.drafts.values()), None)
         self.jobs = {}
-        self.deadline = None
-        self.waiters = 0
         self.changed = asyncio.Event()
 
     async def start(self):
@@ -186,22 +184,6 @@ class Team:
             )
 
     async def wait(self, op, tasks, seen):
-        # Waiting does not spend the parent deadline, including parallel wait calls.
-        if not self.waiters and self.deadline:
-            self.remaining = self.deadline.when() - asyncio.get_running_loop().time()
-            self.deadline.reschedule(None)
-        self.waiters += 1
-        try:
-            return await self.wait_bound(op, tasks, seen)
-        finally:
-            self.waiters -= 1
-            if not self.waiters and self.deadline and not self.deadline.expired():
-                with suppress(RuntimeError):
-                    self.deadline.reschedule(
-                        asyncio.get_running_loop().time() + self.remaining
-                    )
-
-    async def wait_bound(self, op, tasks, seen):
         targets = await asyncio.to_thread(self.bind, op, tasks)
         if not targets:
             return failure("unknown_task")

@@ -3,6 +3,8 @@ default_model = "local"
 id = "local"
 provider = "ollama"
 model = "qwen3:8b"
+# Single model invocation, including streaming and adapter retries.
+request_timeout_seconds = 300
 base_url = "http://localhost:11434"
 max_concurrency_per_tenant = 2
 

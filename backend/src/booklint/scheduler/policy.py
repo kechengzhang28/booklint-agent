@@ -79,10 +79,11 @@ def context_policy(scheduler, run, state, selection):
         async with scheduler.slots[compression.id]:
             await asyncio.to_thread(scheduler.store.heartbeat, run)
             try:
-                response = await compressor.ainvoke(
-                    [("system", SUMMARY_PROMPT), ("human", material)],
-                    config={"tags": ["compression"]},
-                )
+                async with asyncio.timeout(compression.request_timeout_seconds):
+                    response = await compressor.ainvoke(
+                        [("system", SUMMARY_PROMPT), ("human", material)],
+                        config={"tags": ["compression"]},
+                    )
             except Exception as exc:
                 raise SummaryError from exc
         context.calls.append(usage(response))
