@@ -376,3 +376,27 @@ def test_compressed_checkpoint_resume(job, monkeypatch):
     assert usage["roles"]["compression"]["calls"] == count
     assert usage["calls"] == len(calls)
     assert store.history(session)[0]["prompt"] == "校对" * 6000
+
+
+@pytest.mark.parametrize(
+    "mode,accept",
+    [("repair", True), ("repair", False), ("report", False), ("report", True)],
+)
+def test_scheduled_review(job, mode, accept):
+    scheduler, record = job
+    store = scheduler.store
+    session = store.create("review")
+    scheduler.model_factory = lambda spec: Script(
+        version=record.current_version, accept=accept
+    )
+    store.submit(session, record.book_id, "校对", mode, "script")
+    asyncio.run(scheduler.supervise(store.claim()))
+    row = store.history(session)[0]
+    if mode == "report" and accept:
+        assert row["status"] == "paused"
+    else:
+        assert row["status"] == "completed"
+        assert row["result"]["report"]["usage"]["calls"] == 3
+    assert len(scheduler.space.list_versions(store.tenant, record.book_id)) == 1 + int(
+        mode == "repair" and accept
+    )

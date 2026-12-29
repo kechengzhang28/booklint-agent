@@ -1,6 +1,5 @@
-"""Single-book developer loop. Only the host can promote a validated preview."""
+"""Scheduled review graph. Only the host can promote a validated preview."""
 
-import asyncio
 import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
@@ -223,21 +222,20 @@ class Review:
 
 
 async def review_book(
-    book: BookContext,
     spec: ModelSpec,
     model: BaseChatModel,
     request: str,
     *,
     mode: Literal["report", "repair"] = "report",
     instructions: str = "",
-    state: Review | None = None,
-    saver=None,
+    state: Review,
+    saver,
     history=(),
     middleware=(),
     extra_tools=(),
-    stream=None,
 ) -> Outcome:
-    state = state or Review(book, book.load().version, mode)
+    from ..scheduler.stream import stream_graph
+
     prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止采用预览。"
     graph = create_agent(
         model=model,
@@ -250,24 +248,14 @@ async def review_book(
 
     config = {"recursion_limit": MAX_GRAPH_STEPS, "callbacks": callbacks()}
     inputs = {"messages": [*history, {"role": "user", "content": request}]}
-    if saver:
-        config["configurable"] = {"thread_id": str(saver.run.id)}
-        if saver.latest:
-            inputs = {"messages": []} if saver.run.reopen else None
-    if stream:
-        result = await stream(graph, inputs, config, saver)
-    else:
-        result = await graph.ainvoke(
-            inputs, config=config, durability="sync" if saver else None
-        )
+    config["configurable"] = {"thread_id": str(saver.run.id)}
+    if saver.latest:
+        inputs = {"messages": []} if saver.run.reopen else None
+    result = await stream_graph(graph, inputs, config, saver)
     messages = result["messages"]
-    if (not state.checked and not state.team) or not isinstance(
-        messages[-1], AIMessage
-    ):
-        raise ReviewError("未完成 EPUBCheck 或缺少最终答复")
+    if not isinstance(messages[-1], AIMessage):
+        raise ReviewError("缺少最终答复")
     decision = Decision.model_validate_json(messages[-1].text)
-    if not state.team:
-        await asyncio.to_thread(state.current)
     outcome = Outcome(
         model_id=spec.id,
         base=state.base,
@@ -277,8 +265,4 @@ async def review_book(
         compression_calls=state.context.calls,
         calls=[usage(m) for m in messages[len(history) :] if isinstance(m, AIMessage)],
     )
-    if saver is None and decision.preview_id is not None:
-        saved = await asyncio.to_thread(state.save, decision.preview_id)
-        outcome.version = saved["version"]
-        outcome.paths = list(saved["paths"])
     return outcome

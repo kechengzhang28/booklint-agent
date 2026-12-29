@@ -18,7 +18,6 @@ from .management import management
 from .notes import Notes
 from .policy import context_policy, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
-from .stream import stream_graph
 from .task_tools import question_tool, task_tools
 from .team import Team
 
@@ -76,7 +75,6 @@ class Scheduler:
             await team.close()
 
     async def run_parent(self, run, state, selection):
-        book = state.book
         spec = selection.main
         saver = RunSaver(self.store, run, state)
         history = []
@@ -102,7 +100,6 @@ class Scheduler:
         if run.autonomy != "automatic":
             tools.append(question_tool(self.store, run))
         outcome = await review_book(
-            book,
             spec,
             model,
             (
@@ -121,7 +118,6 @@ class Scheduler:
                 task_audit(state, tools, self.store, run),
             ],
             extra_tools=tools,
-            stream=stream_graph,
         )
         try:
             await asyncio.to_thread(self.publish, run, state, outcome)

@@ -117,7 +117,7 @@ uv run --project backend --locked --env-file .env python -m booklint.agent.probe
 
 ### 2. 单书 Agent 开发演练
 
-需同时配置 Java 和 `EPUBCHECK_JAR`。脚本在临时内存中构造带目录断链的两章样书，验证自主定位、预览、EPUBCheck 复检与回读，不连接用户书库：
+需同时配置 Java 和 `EPUBCHECK_JAR`。设置 TEST_DATABASE_URL 指向可丢弃的隔离 PostgreSQL 数据库（运行后保留测试记录）。脚本通过正式调度器处理带目录断链的两章样书，验证自主定位、预览、EPUBCheck 复检与回读，不连接用户书库：
 
 ```sh
 uv run --project backend --locked --env-file .env python backend/tests/live_review.py

@@ -1,18 +1,19 @@
 """Explicit live exercise using only a generated book in a disposable repository."""
 
 import asyncio
+import os
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 from zipfile import ZipFile
 
 from fixtures.epub_factory import Case, make_book
 from fixtures.mixed_damage import Fault, damage
-from test_workspace import _MemoryRepository
 
-from booklint.agent.models import create_model, load_settings
-from booklint.agent.review import review_book
-from booklint.storage import FileStore
+from booklint.agent.models import load_settings
+from booklint.scheduler.runtime import Scheduler
+from booklint.storage import FileStore, PostgresBookRepository
 from booklint.tools.revisions import BookContext
 from booklint.workspace import BookWorkspace
 
@@ -28,27 +29,27 @@ def exercise(root):
     )
     fault = Fault("nav", "EPUB/nav.xhtml", b"chapter-2.xhtml", b"lost.xhtml")
     original = damage(clean, (fault,))
-    space = BookWorkspace(FileStore(root), _MemoryRepository())
-    record = space.import_book("demo", original)
-    book = BookContext(space, "demo", record.book_id)
+    repo = PostgresBookRepository(os.environ["TEST_DATABASE_URL"])
+    repo.init_schema()
+    tenant = uuid4().hex
+    space = BookWorkspace(FileStore(root), repo)
+    record = space.import_book(tenant, original)
     settings = load_settings(Path("config"))
-    spec = settings.resolve().main
-    outcome = asyncio.run(
-        review_book(
-            book,
-            spec,
-            create_model(spec),
-            "检查这本书的目录跳转，修复失效链接。不得改动其他内容。",
-            mode="repair",
-            instructions=settings.instructions,
-        )
+    scheduler = Scheduler(space, tenant, settings)
+    store = scheduler.store
+    session = store.create("live review")
+    store.submit(
+        session,
+        record.book_id,
+        "检查这本书的目录跳转，修复失效链接。不得改动其他内容。",
+        "repair",
+        settings.default_model,
     )
-    print(outcome.model_dump_json(indent=2))
-    if not outcome.version or contents(
-        space.download_bytes("demo", book.load())
-    ) != contents(clean):
+    asyncio.run(scheduler.execute(store.claim()))
+    book = BookContext(space, tenant, record.book_id)
+    if contents(space.download_bytes(tenant, book.load())) != contents(clean):
         raise RuntimeError("修复结果与完好样书不一致")
-    if space.download_bytes("demo", book.load(record.original_version)) != original:
+    if space.download_bytes(tenant, book.load(record.original_version)) != original:
         raise RuntimeError("原书变化")
     print("OK: original intact, working revision matches all pristine entries")
 

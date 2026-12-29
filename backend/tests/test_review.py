@@ -6,6 +6,7 @@ import json
 import pytest
 from fastapi import HTTPException
 from fixtures.epub_factory import Case, make_book
+from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -13,8 +14,8 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from test_workspace import _MemoryRepository
 
 from booklint import validation
-from booklint.agent.models import ModelSpec
-from booklint.agent.review import Review, ReviewError, review_book
+from booklint.agent.models import ModelSpec, model_timeout
+from booklint.agent.review import Review, ReviewError
 from booklint.storage import FileStore, VersionConflictError
 from booklint.tools.revisions import BookContext
 from booklint.workspace import BookWorkspace
@@ -84,28 +85,6 @@ def book(tmp_path, monkeypatch):
     space = BookWorkspace(FileStore(tmp_path), _MemoryRepository())
     record = space.import_book("test", data)
     return BookContext(space, "test", record.book_id)
-
-
-@pytest.mark.parametrize(
-    "mode,accept", [("repair", True), ("report", False), ("repair", False)]
-)
-def test_review(book, mode, accept):
-    base = book.load().version
-    result = asyncio.run(
-        review_book(book, MODEL, Script(version=base, accept=accept), "校对", mode=mode)
-    )
-    assert [event.name for event in result.events] == ["check", "preview_text"]
-    assert len(result.calls) == 3
-    assert bool(result.version) == accept
-    assert book.load().version == (result.version or base)
-    assert len(book.space.list_versions("test", book.book_id)) == 1 + int(accept)
-
-
-def test_report_cannot_save(book):
-    base = book.load().version
-    with pytest.raises(ReviewError):
-        asyncio.run(review_book(book, MODEL, Script(version=base), "只检查"))
-    assert book.load().version == base
 
 
 def test_failed_recheck_and_stale_preview(book, monkeypatch):
@@ -210,8 +189,14 @@ def test_queue_time_does_not_spend_model_or_run_budget(book, monkeypatch):
             return await handler(request)
 
         model = Script(version=book.load().version, accept=False)
-        result = await review_book(book, MODEL, model, "检查", middleware=[queue])
-        assert len(result.calls) == 3
+        state = Review(book, book.load().version)
+        graph = create_agent(
+            model,
+            tools=[state.tool("check"), state.tool("preview_text")],
+            middleware=[queue, model_timeout(MODEL)],
+        )
+        result = await graph.ainvoke({"messages": [("user", "检查")]})
+        assert len(result["messages"]) == 6
         assert elapsed == 903
 
     asyncio.run(run())
@@ -232,6 +217,7 @@ def test_model_call_timeout_cancels_stalled_request(book):
     spec = MODEL.model_copy(update={"request_timeout_seconds": 1})
     base = book.load().version
     with pytest.raises(TimeoutError):
-        asyncio.run(review_book(book, spec, Stalled(version=base), "检查"))
+        graph = create_agent(Stalled(version=base), middleware=[model_timeout(spec)])
+        asyncio.run(graph.ainvoke({"messages": [("user", "检查")]}))
     assert cancelled == [True]
     assert book.load().version == base
