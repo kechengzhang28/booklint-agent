@@ -1,20 +1,15 @@
-import asyncio
 import json
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from booklint.agent.context import (
-    PAGE,
     Context,
-    ContextBudgetError,
-    SummaryError,
-    cost,
-    fit,
-    page,
     visible_skills,
+    working_messages,
 )
 from booklint.scheduler.notes import Change, ConflictError, apply_changes
+from booklint.scheduler.policy import summary_input
 from booklint.scheduler.task_tools import task_tools
 
 
@@ -62,57 +57,34 @@ def test_skill_scope_and_reloading():
     assert skill.invoke({"name": "navigation"}) == data
 
 
-def test_budget():
-    context = Context(plan=[{"description": "核实地名", "status": "in_progress"}])
-    original = HumanMessage(content="不得修改地名")
-    messages = [original, *turn("read", "原文" * 3000, "a"), *turn("check", "ok", "b")]
-
-    async def unexpected(_):
-        pytest.fail("unnecessary model call")
-
-    result = asyncio.run(fit(context, messages, 900, 4096, unexpected))
-    assert result[0] == original
-    assert json.loads(result[2].text)["ref"] == 2
-    assert result[-1].tool_call_id == "b"
-    assert len(messages[2].text) == 6000
-    large = asyncio.run(fit(context, messages, 8000, 4096, unexpected))
-    assert json.loads(large[2].text)["next"] == PAGE
-    assert page(messages[2], 2, PAGE, PAGE)["text"] == messages[2].text[PAGE : 2 * PAGE]
-    with pytest.raises(ContextBudgetError):
-        asyncio.run(fit(context, messages, 1, 4096, unexpected))
+def test_unabridged_tool_result():
+    messages = [HumanMessage(content="校对"), *turn("read", "正文" * 3000, "a")]
+    assert working_messages(messages, "校对")[-1].text == "正文" * 3000
+    assert "read_evidence" not in {t.name for t in task_tools(None, Context())}
 
 
-def test_incremental_summary():
-    original = HumanMessage(content="只读，不改标点")
-    messages = [
-        HumanMessage(content="处理目录" * 1500),
-        AIMessage(content="ok"),
-        original,
+@pytest.mark.parametrize("retained", [True, False])
+def test_summary_is_not_an_instruction(retained):
+    history = [
+        HumanMessage(
+            content="历史材料", additional_kwargs={"lc_source": "summarization"}
+        )
     ]
-    for i in range(10):
-        messages += turn("read", "xyz", str(i))
-        messages[-2].content = "发现" * 200
-    inputs = []
+    if retained:
+        history.append(HumanMessage(content="校对"))
+    history.extend(turn("check", "ok", "a"))
+    messages = working_messages(history, "校对")
+    assert isinstance(messages[0], AIMessage)
+    assert [m.text for m in messages if isinstance(m, HumanMessage)] == ["校对"]
+    assert messages[-1].tool_call_id == "a"
 
-    async def generate(data):
-        inputs.append(data)
-        return "已核实目录"
 
-    context = Context()
-    result = asyncio.run(fit(context, messages, 1900, 4096, generate))
-    assert original in result and cost(result) <= 1900
-    assert len(inputs) > 1 and '"4":"read"' in result[0].text
-    assert result[-1].tool_call_id == "9"
-    before = context.consumed
-    for i in range(10, 15):
-        messages += turn("search", "xyz", str(i))
-        messages[-2].content = "发现" * 200
-
-    async def fail(_):
-        return ""
-
-    with pytest.raises(SummaryError):
-        asyncio.run(fit(context, messages, 1900, 4096, fail))
-    assert context.consumed == before and context.summary == "已核实目录"
-    asyncio.run(fit(context, messages, 1900, 4096, generate))
-    assert context.consumed > before and "已核实目录" in inputs[-1]
+def test_oversized_turn_keeps_explicit_evidence_boundaries():
+    messages = [
+        HumanMessage(content="校对"),
+        *turn("read", "开头" + "正文" * 9000 + "末尾", "a"),
+    ]
+    text = summary_input(messages, 4096)
+    assert "开头" in text and "末尾" in text and "已省略" in text
+    assert len(text) < 8192
+    assert "已省略" not in summary_input(messages, 32768)

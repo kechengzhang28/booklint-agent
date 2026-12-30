@@ -262,7 +262,6 @@ def test_task_context_graph(job, monkeypatch):
         ("write_notes", {**args, "expected_revision": 0, "content": "白沙港" * 600}),
         ("edit_notes", {**args, "changes": [{"original": None, "replacement": "!"}]}),
         ("read_notes", args),
-        ("read_evidence", {"ref": 10, "offset": 1200}),
         ("read_notes", {"book_id": "outside"}),
         ("check", {}),
     ]
@@ -291,8 +290,8 @@ def test_task_context_graph(job, monkeypatch):
     monkeypatch.setattr(Script, "_generate", respond)
     asyncio.run(sched.execute(run))
     assert observed[2]["body"] and observed[4]["revision"] == 2
-    assert observed[5]["next"] == 1200 and observed[6]["offset"] == 1200
-    assert observed[7]["error"] == "book_out_of_scope"
+    assert observed[5]["content"] == "白沙港" * 600 + "!"
+    assert observed[6]["error"] == "book_out_of_scope"
     assert Notes(store, run).read()["content"].endswith("!")
     row = store.history(session)[0]
     assert row["plan"] == plan
@@ -374,7 +373,7 @@ def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
     row = store.history(session)[-1]
     assert row["status"] == "paused" and row["plan"] == plan, row
     count = calls.count("compact")
-    assert count > 1
+    assert count == 1
     store.control(key, "resume")
     asyncio.run(scheduler.execute(store.claim()))
     row = store.history(session)[-1]

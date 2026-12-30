@@ -102,7 +102,6 @@
 | `edit_notes` | 主 Agent | 对同一便签快照批量替换唯一原文（`original` 为 `null` 表示追加），最多 `100` 项 |
 | `write_notes` | 主 Agent | 创建或整体重写便签（创建填 `0`，覆盖须填最新 `expected_revision`） |
 | `load_skill` | 主 / 子 Agent | 按名称加载内置技能正文：`navigation`（目录跳转）、`proofreading`（中文校对） |
-| `read_evidence` | 主 / 子 Agent | 按本次任务内的 `ref` 和字符游标 `offset` 分页回读长工具结果或历史用户要求 |
 | `ask_user` | 主 Agent（非 `automatic` 模式） | 向用户发起提问（最多 `6` 个参考选项，`wait=false` 可继续独立工作） |
 
 ### 书库检索、子任务与提案（`scope.py` / `management.py` / `worker.py`）

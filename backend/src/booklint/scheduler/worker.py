@@ -8,7 +8,7 @@ from langchain.agents.middleware import wrap_model_call
 from langchain.tools import tool
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ..agent.context import cost, dump, fit, remaining, visible_skills
+from ..agent.context import dump, visible_skills, working_messages
 from ..agent.guard import NoProgressError, protection
 from ..agent.local_trace import callbacks
 from ..agent.models import model_timeout
@@ -17,7 +17,7 @@ from ..agent.review import MAX_GRAPH_STEPS, Review
 from ..tools.agent import AGENT_TOOLS
 from .checkpoint import RunSaver
 from .ledger import failure
-from .policy import model_slot, summary_generator
+from .policy import model_slot, summarization
 from .proposals import FrozenBook, describe
 from .task_tools import SKILLS, task_tools
 from .usage import ModelCalls
@@ -35,11 +35,7 @@ def worker_tools(state):
             offset,
         )
 
-    shared = [
-        t
-        for t in task_tools(None, state.context)
-        if t.name in {"load_skill", "read_evidence"}
-    ]
+    shared = [t for t in task_tools(None, state.context) if t.name == "load_skill"]
     return [state.tool(name) for name in AGENT_TOOLS] + shared + [read_proposal]
 
 
@@ -62,7 +58,9 @@ async def perform(team, task_id, item, history):
     model = await asyncio.to_thread(scheduler.model_factory, spec)
     compression = team.selection.compression
 
-    generate = summary_generator(scheduler, compression, team.latest, task_id, key)
+    summary = summarization(
+        scheduler, model, spec, compression, team.latest, task_id, key
+    )
 
     @wrap_model_call
     async def child_context(request, handler):
@@ -79,13 +77,7 @@ async def perform(team, task_id, item, history):
             if data["messages"]
             else []
         )
-        messages = await fit(
-            state.context,
-            request.messages,
-            remaining(request, spec.context_window) - cost(supplement),
-            compression.context_window,
-            generate,
-        )
+        messages = working_messages(request.messages, prompt)
         if supplement:
             pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
             messages = messages[:pos] + supplement + messages[pos:]
@@ -102,7 +94,7 @@ async def perform(team, task_id, item, history):
         + dump(SKILLS)
         + "\n实例指令："
         + scheduler.settings.instructions,
-        middleware=[child_context, protection(state), model_timeout(spec)],
+        middleware=[summary, child_context, protection(state), model_timeout(spec)],
         checkpointer=saver,
     )
     config = {

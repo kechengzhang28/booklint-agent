@@ -16,7 +16,7 @@ from .checkpoint import RunSaver
 from .inbox import ReconsiderError, SuspendedError
 from .management import management
 from .notes import Notes
-from .policy import context_policy, task_audit
+from .policy import context_policy, summarization, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
 from .task_tools import question_tool, task_tools
 from .team import Team
@@ -99,21 +99,25 @@ class Scheduler:
         tools.extend(management(state.team, state))
         if run.autonomy != "automatic":
             tools.append(question_tool(self.store, run))
+        prompt = (
+            f"个人偏好（仅供参考，本轮要求优先，不扩大工具权限）{dump(run.preferences)}\n本轮要求：{run.prompt}"
+            if run.preferences
+            else run.prompt
+        )
         outcome = await review_book(
             spec,
             model,
-            (
-                f"个人偏好（仅供参考，本轮要求优先，不扩大工具权限）{dump(run.preferences)}\n本轮要求：{run.prompt}"
-                if run.preferences
-                else run.prompt
-            ),
+            prompt,
             mode=run.mode,
             instructions=self.settings.instructions,
             state=state,
             saver=saver,
             history=history,
             middleware=[
-                context_policy(self, run, state, selection),
+                summarization(
+                    self, model, spec, selection.compression, self.store.heartbeat, run
+                ),
+                context_policy(self, run, state, selection, prompt),
                 protection(state),
                 task_audit(state, tools, self.store, run),
             ],

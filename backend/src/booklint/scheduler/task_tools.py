@@ -6,10 +6,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from langchain.tools import ToolRuntime, tool
-from langchain_core.messages import HumanMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..agent.context import PAGE, Context, page
+from ..agent.context import Context
 from .notes import Change, Notes
 
 SKILLS = {
@@ -26,7 +25,7 @@ class Step(BaseModel):
 
 def operation(runtime):
     # The graph retains this input across retries, even if the provider reuses call IDs.
-    return json.dumps([len(runtime.state["messages"]), runtime.tool_call_id])
+    return json.dumps([runtime.state["messages"][-1].id, runtime.tool_call_id])
 
 
 def task_tools(notes: Notes, context: Context):
@@ -91,23 +90,7 @@ def task_tools(notes: Notes, context: Context):
             "body": path.read_text(encoding="utf8"),
         }
 
-    @tool
-    def read_evidence(
-        ref: Annotated[int, Field(ge=0)],
-        runtime: ToolRuntime,
-        offset: Annotated[int, Field(ge=0)] = 0,
-    ):
-        """按当前任务的 ref 和字符游标回读工具证据或历史用户要求。next 为 null 时已读完。"""
-        messages = runtime.state["messages"]
-        if (
-            ref >= len(messages)
-            or not isinstance(messages[ref], (HumanMessage, ToolMessage))
-            or messages[ref].name == "read_evidence"
-        ):
-            return {"ok": False, "error": "unknown_reference"}
-        return page(messages[ref], ref, offset, PAGE)
-
-    return [update_plan, read_notes, edit_notes, write_notes, load_skill, read_evidence]
+    return [update_plan, read_notes, edit_notes, write_notes, load_skill]
 
 
 def question_tool(store, run):

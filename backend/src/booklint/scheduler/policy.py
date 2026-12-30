@@ -3,19 +3,22 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from functools import partial
 
-from langchain.agents.middleware import wrap_model_call, wrap_tool_call
-from langchain_core.exceptions import ContextOverflowError
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain.agents.middleware import (
+    SummarizationMiddleware,
+    wrap_model_call,
+    wrap_tool_call,
+)
+from langchain_core.messages import AIMessage, HumanMessage, get_buffer_string
+from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.runnables import RunnableLambda
 
 from ..agent.context import (
     SUMMARY_PROMPT,
-    SummaryError,
-    cost,
     dump,
-    fit,
-    remaining,
     visible_skills,
+    working_messages,
 )
 from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
 from ..agent.review import Event, checked
@@ -63,31 +66,59 @@ async def model_slot(scheduler, spec, verify, *args):
         yield current
 
 
-def summary_generator(scheduler, compression, verify, *args):
+# Use the same conservative estimate for Chinese text in history and summary input.
+count_history = partial(count_tokens_approximately, chars_per_token=1.5)
+
+
+def summary_input(messages, window):
+    # Native start_on="human" trimming can drop an entire long tool turn.
+    material = get_buffer_string(messages, format="xml")
+    budget = window * 3 // 4
+    tokens = count_history([HumanMessage(content=material)])
+    if tokens <= budget:
+        return material
+    side = len(material) * budget // (2 * tokens)
+    return (
+        material[:side]
+        + "\n[中间材料超出摘要窗口，已省略，必要时重新核实]\n"
+        + material[-side:]
+    )
+
+
+def summarization(scheduler, model, spec, compression, verify, *args):
     compressor = None
 
-    async def generate(material):
+    async def generate(messages):
         nonlocal compressor
         if compressor is None:
             compressor = await asyncio.to_thread(scheduler.model_factory, compression)
         async with model_slot(scheduler, compression, verify, *args):
-            try:
-                async with asyncio.timeout(compression.request_timeout_seconds):
-                    response = await compressor.ainvoke(
-                        [("system", SUMMARY_PROMPT), ("human", material)],
-                        config={"tags": ["compression"]},
-                    )
-            except Exception as exc:
-                raise SummaryError from exc
+            async with asyncio.timeout(compression.request_timeout_seconds):
+                response = await compressor.ainvoke(
+                    [
+                        ("system", SUMMARY_PROMPT),
+                        ("human", summary_input(messages, compression.context_window)),
+                    ],
+                    config={"tags": ["compression"]},
+                )
+        if not response.text.strip():
+            raise ValueError("压缩模型未返回摘要")
         return response.text
 
-    return generate
+    # Leave headroom for tool schemas, runtime state and the response.
+    limit = min(spec.context_window * 3 // 5, compression.context_window * 2 // 3)
+    return SummarizationMiddleware(
+        model=model,
+        trigger=("tokens", limit),
+        keep=("tokens", limit // 4),
+        token_counter=count_history,
+        trim_tokens_to_summarize=None,
+        summarizer=RunnableLambda(generate),
+    )
 
 
-def context_policy(scheduler, run, state, selection):
+def context_policy(scheduler, run, state, selection, prompt):
     context = state.context
-    compression = selection.compression
-    generate = summary_generator(scheduler, compression, scheduler.store.heartbeat, run)
 
     @wrap_model_call
     async def prepare_context(request, handler):
@@ -121,7 +152,6 @@ def context_policy(scheduler, run, state, selection):
         request = request.override(
             system_message=request.system_message.model_copy(update={"content": system})
         )
-        budget = remaining(request, selection.main.context_window)
         notice, report = await asyncio.to_thread(state.team.report, context.notice)
         material = dict(
             source="task_data",
@@ -132,15 +162,12 @@ def context_policy(scheduler, run, state, selection):
             coverage_feedback=context.feedback,
         )
         context_note = [AIMessage(content=dump(material))]
-        budget -= cost(context_note)
         if report["tasks"] or report["pending"]:
             child_note = [
                 AIMessage(content=dump({"source": "child_reports", **report}))
             ]
-            budget -= cost(child_note)
             context_note.extend(child_note)
         inbox = scheduler.store.inbox
-        attempt = 0
         while True:
             instructions = await asyncio.to_thread(inbox.before_model, run)
             supplement = []
@@ -151,32 +178,20 @@ def context_policy(scheduler, run, state, selection):
                         + dump(instructions)
                     )
                 ]
-            messages = await fit(
-                context,
-                request.messages,
-                budget - cost(supplement),
-                compression.context_window,
-                generate,
-            )
+            messages = working_messages(request.messages, prompt)
             context.visible = set(visible_skills(messages))
-            try:
-                async with model_slot(
-                    scheduler, selection.main, inbox.before_model, run
-                ) as latest:
-                    if len(latest) != len(instructions):
-                        continue
-                    messages = compose(
-                        messages, supplement, context.seen == len(latest), context_note
-                    )
-                    result = await handler(request.override(messages=messages))
-                    context.notice = notice
-                    context.seen = len(latest)
-                    return result
-            except ContextOverflowError:
-                if attempt:
-                    raise
-                attempt += 1
-                budget = min(budget, cost(messages) - 1)
+            async with model_slot(
+                scheduler, selection.main, inbox.before_model, run
+            ) as latest:
+                if len(latest) != len(instructions):
+                    continue
+                messages = compose(
+                    messages, supplement, context.seen == len(latest), context_note
+                )
+                result = await handler(request.override(messages=messages))
+                context.notice = notice
+                context.seen = len(latest)
+                return result
 
     return prepare_context
 
