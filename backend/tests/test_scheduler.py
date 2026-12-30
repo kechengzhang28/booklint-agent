@@ -307,12 +307,18 @@ def test_task_context_graph(job, monkeypatch):
     assert Notes(store, store.claim()).read() == {"content": "", "revision": 0}
 
 
-def test_compressed_checkpoint_resume(job, monkeypatch):
+def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
     import json
 
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
 
+    from booklint.agent import local_trace
+
+    trace = tmp_path / "trace.jsonl"
+    monkeypatch.setattr(local_trace, "TRACE_FILE", trace)
+    monkeypatch.setattr(local_trace, "_TRACE", local_trace.LocalTrace())
+    monkeypatch.setenv("BOOKLINT_EVAL_CAPTURE", "enabled")
     sched, book = job
     compact = MODEL.model_copy(update={"id": "compact", "context_window": 8192})
     settings = Settings(default_model="script", models=[MODEL, compact])
@@ -377,6 +383,9 @@ def test_compressed_checkpoint_resume(job, monkeypatch):
     usage = row["result"]["report"]["usage"]
     assert usage["roles"]["compression"]["calls"] == count
     assert usage["calls"] == len(calls)
+    starts = [e for e in local_trace.records(trace) if e["event"] == "model.start"]
+    assert len(starts) == len(calls)
+    assert sum("compression" in e["tags"] for e in starts) == count
     assert store.history(session)[0]["prompt"] == "校对" * 6000
 
 

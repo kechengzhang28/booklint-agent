@@ -17,7 +17,6 @@ from ..agent.context import (
     remaining,
     visible_skills,
 )
-from ..agent.local_trace import callbacks
 from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
 from ..agent.review import Event, checked
 from .task_tools import SKILLS
@@ -76,7 +75,7 @@ def summary_generator(scheduler, compression, verify, *args):
                 async with asyncio.timeout(compression.request_timeout_seconds):
                     response = await compressor.ainvoke(
                         [("system", SUMMARY_PROMPT), ("human", material)],
-                        config={"tags": ["compression"], "callbacks": callbacks()},
+                        config={"tags": ["compression"]},
                     )
             except Exception as exc:
                 raise SummaryError from exc
