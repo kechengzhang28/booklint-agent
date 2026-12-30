@@ -93,7 +93,7 @@
 
 在后台会话运行中，调度器除上述 EPUB 工具外，还会按主/子 Agent 角色与 `autonomy` 模式额外注册以下工具。
 
-### 任务、便签、技能与证据（`scheduler/task_tools.py`）
+### 任务、便签与技能（`scheduler/task_tools.py`）
 
 | 工具名 | 开放角色 | 说明 |
 | --- | --- | --- |

@@ -22,5 +22,5 @@ features:
   - title: Agent 对话
     details: 引用一本或多本书，选择只检查或允许修复，随时追踪进度并补充要求。
   - title: 本地实验
-    details: booklint-eval 提供浏览器与 HTTP 两种入口，支持固定样本、运行追踪和基准复跑。
+    details: booklint-eval 基于 HTTP API 驱动隔离环境，支持固定样本、运行追踪和按实验目录复跑。
 ---
