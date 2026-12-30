@@ -130,6 +130,41 @@ def capture_usage(d, folder, state):
                 print(json.dumps(call, ensure_ascii=False), file=out)
 
 
+# Drain well before the backend's 512-event replay window rolls over.
+EVENT_BATCH = 128
+
+
+def archive_events(d, folder, state, *, final=False):
+    after = state.get("archived", 0)
+    if not final and d.cursor - after < EVENT_BATCH:
+        return
+    try:
+        with (folder / "events.jsonl").open("a", encoding="utf8") as out:
+            for event in d.events(after):
+                if event["kind"] == "reset":
+                    state["missing_events"] = True
+                print(json.dumps(scrub(event), ensure_ascii=False), file=out)
+                state["archived"] = event["seq"]
+    except httpx.HTTPError:
+        if final:
+            state["missing_events"] = True
+    if final and state.get("archived", 0) < d.cursor:
+        state["missing_events"] = True
+
+
+def restore_cursor(folder, state):
+    state["archived"] = 0
+    path = folder / "events.jsonl"
+    if path.exists():
+        with path.open(encoding="utf8") as stream:
+            for line in stream:
+                event = json.loads(line)
+                if event["kind"] == "reset":
+                    state["missing_events"] = True
+                if "seq" in event:
+                    state["archived"] = event["seq"]
+
+
 def collect(d, folder, task, state, experiment, snapshots):
     runs = d.snapshot()
     try:
@@ -140,14 +175,7 @@ def collect(d, folder, task, state, experiment, snapshots):
             ((r.get("result") or {}).get("report") or {}).get("usage", {}) for r in runs
         ]
     save(folder / "conversation.json", scrub(runs))
-    try:
-        with (folder / "events.jsonl").open("w", encoding="utf8") as out:
-            for event in d.events():
-                if event["kind"] == "reset":
-                    state["missing_events"] = True
-                print(json.dumps(scrub(event), ensure_ascii=False), file=out)
-    except httpx.HTTPError:
-        state["missing_events"] = True
+    archive_events(d, folder, state, final=True)
     state["turns"] = [
         {
             "status": r["status"],

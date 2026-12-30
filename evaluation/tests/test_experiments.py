@@ -328,6 +328,8 @@ def test_followups(tmp_path, monkeypatch, interaction):
                 }
             ]
 
+        cursor = 2
+
         def events(self, after):
             yield {"kind": "tool_start", "seq": 1, "run_id": "other"}
             yield {"kind": "tool_start", "seq": 2, "run_id": "r"}
@@ -417,7 +419,9 @@ def test_isolated_artifacts(tmp_path):
         def snapshot(self):
             return [{"mode": "repair", "status": "completed", "autonomy": "standard"}]
 
-        def events(self):
+        cursor = 0
+
+        def events(self, after):
             return []
 
         def export(self, bid):
@@ -433,3 +437,25 @@ def test_isolated_artifacts(tmp_path):
             json.loads((folder / "events.jsonl").read_text())["kind"]
             == "conversation_snapshot"
         )
+
+
+def test_archive_beyond_replay_window(tmp_path):
+    from booklint_eval.capture import archive_events, restore_cursor
+
+    class Stream:
+        def events(self, after):
+            assert self.cursor - after <= 512
+            for seq in range(after + 1, self.cursor + 1):
+                yield {"seq": seq, "kind": "tool_start"}
+
+    stream = Stream()
+    state = {}
+    for stream.cursor in range(1, 1200, 61):
+        archive_events(stream, tmp_path, state)
+    state = {}
+    restore_cursor(tmp_path, state)
+    stream.cursor = 1277
+    archive_events(stream, tmp_path, state, final=True)
+    assert "missing_events" not in state
+    lines = (tmp_path / "events.jsonl").read_bytes().splitlines()
+    assert [json.loads(line)["seq"] for line in lines] == list(range(1, 1278))

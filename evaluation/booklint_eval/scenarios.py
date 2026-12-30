@@ -4,6 +4,7 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx
 
 from .books import save
+from .capture import archive_events, restore_cursor
 
 
 def answer(user):
@@ -21,6 +22,7 @@ def perform(d, job, folder, row, deadline, stop):
     mode = "automatic" if job["mode"] == "auto" else job["mode"]
     path = folder / "progress.json"
     if row.get("session"):
+        restore_cursor(folder, row)
         d.session = row["session"]
         d.mode = mode
         d.books = row["book_ids"]
@@ -64,6 +66,7 @@ def observe(d, job, folder, row, deadline, stop):
         if stop.exists() or time.monotonic() >= deadline:
             row["stop_code"] = d.cancel(rid).status_code
             return "cancelled" if stop.exists() else "timeout"
+        archive_events(d, folder, row)
         if (
             job["interaction"] == "steer"
             and status == "running"
