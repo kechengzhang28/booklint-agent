@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, PositiveInt
 
-from .books import OUT, ROOT, catalog, digest, key, matches, metadata, read
+from .books import OUT, ROOT, answers, catalog, digest, key, matches, metadata, read
 from .semantic import settings
 
 
@@ -51,13 +51,20 @@ class Config(Strict):
 
 
 def source(code):
-    name, _, variant = code.partition(":")
-    folder = catalog()[key(name)]
-    if variant == "input":
-        return folder / "input.epub"
-    if variant:
-        return OUT / "variants" / name / key(variant) / "input.epub"
-    return folder / "original.epub"
+    name, sep, variant = code.partition(":")
+    folder = catalog().get(key(name))
+    if folder is None:
+        raise ValueError("Unknown book: " + name)
+    if not sep:
+        return folder / "original.epub"
+    sample = folder / "samples" / key(variant)
+    if sample.exists():
+        return sample / "input.epub"
+    # Existing public fixtures and frozen experiments can predate samples/.
+    legacy = folder if variant == "input" else OUT / "variants" / name / variant
+    if (legacy / "input.epub").is_file():
+        return legacy / "input.epub"
+    return sample / "input.epub"
 
 
 def plan(config, books=None, repeat=None):
@@ -106,6 +113,7 @@ def plan(config, books=None, repeat=None):
     for n in ids:
         if not source(n).is_file():
             raise ValueError("Unavailable input: " + n)
+        answers(source(n))
     hashes = {n: digest(source(n).read_bytes()) for n in ids}
     tasks = []
     for name in names:

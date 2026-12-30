@@ -19,8 +19,10 @@ uv run --project evaluation pytest evaluation/tests -q
 ## 选择输入
 
 - 数据集由制作者自行准备。框架只读取现成文件，按编号或 metadata.yaml 条件选书，校验输入并固定哈希。
-- 真实原书放在 `cases/real/<编号>/original.epub`。可在同目录提供 metadata.yaml，沿用 automatic 和 manual 字段。直接按编号选书无需元数据。
-- `<编号>:input` 读取同目录的 input.epub，可配套 errors.json。已有 `<编号>:<变体>` 继续读取 `experiments/variants/<编号>/<变体>/input.epub`。仅在本地保存真实书目及其衍生物。
+- 真实原书放在 `cases/real/<编号>/original.epub`，真实书目及衍生物只保存在本地。同目录的 `metadata.yaml` 可省略，顶层可填 title、language、characters（非负整数）、split（dev 或 holdout）、tags（字符串列表）、notes。筛选默认使用 dev，tags 要全部匹配，min_characters 指定最低字数。未分组的书只能按编号选择。
+- `<编号>:<样本>` 读取书目录下的 `samples/<样本>/input.epub`。缺少新路径时兼容旧的书目录 input.epub（样本名 input）和 experiments/variants 下的输入。旧答案需迁移到新格式。
+- 样本旁可放 `errors.json`，例如 `{"errors":[{"id":"E001","type":"typo","description":"重复字","path":"text/ch1.xhtml","original":"他他走了","expected":["他走了"]}]}`。每项必填样本内唯一的 id、type 和 description，取消 confirmed。path 是 EPUB 内路径，original 是输入中的错误片段，expected 列出可接受的修复。
+- 仅在输入片段唯一且输出上下文可核对时记录 unchanged（原样）、restored（首选答案）或 accepted（其他答案）。证据不足时记录 unknown，留给人工复核。
 - 公开样书位于 cases/001-lighthouse 和 cases/synthetic。station:input 是带有断链和重复字的固定样本。
 
 ## 运行场景

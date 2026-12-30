@@ -6,7 +6,7 @@ from booklint.agent.local_trace import scrub
 from booklint.epub.container import open_container, parse
 from lxml.etree import XMLSyntaxError
 
-from .books import read, save
+from .books import answers, save
 from .config import source
 
 
@@ -61,39 +61,60 @@ def losses(before, after, delta):
     return findings
 
 
+def match_answer(item, before, after):
+    if (
+        not item.path
+        or not item.original
+        or item.path not in before.namelist()
+        or item.path not in after.namelist()
+    ):
+        return "unknown"
+    try:
+        source_text = before.read(item.path).decode()
+        text = after.read(item.path).decode()
+    except UnicodeDecodeError:
+        return "unknown"
+    start = source_text.find(item.original)
+    if start < 0 or source_text.find(item.original, start + 1) >= 0:
+        return "unknown"
+    end = start + len(item.original)
+    # Compare at the marked location, not against a correct phrase elsewhere.
+    left = source_text[max(0, start - 16) : start]
+    right = source_text[end : end + 16]
+    candidates = [item.original, *dict.fromkeys(item.expected or [])]
+    hits = []
+    for value in candidates:
+        fragment = left + value + right
+        pos = text.find(fragment)
+        if pos < 0 or text.find(fragment, pos + 1) >= 0:
+            continue
+        if start == len(left) and pos != 0:
+            continue
+        if end + len(right) == len(source_text) and pos + len(fragment) != len(text):
+            continue
+        hits.append(value)
+    if len(hits) != 1:
+        return "unknown"
+    if hits[0] == item.original:
+        return "unchanged"
+    return "restored" if hits[0] == item.expected[0] else "accepted"
+
+
 def evidence(path, output, summary=""):
-    file = path.with_name("errors.json")
-    if path.name != "input.epub" or not file.exists():
+    items = answers(path)
+    if not items:
         return []
-    rows = []
-    with open_container(output) as z:
-        for e in read(file)["errors"]:
-            text = z.read(e["path"]).decode() if e["path"] in z.namelist() else ""
-            context = e["context"]
-            original = context in text
-            alternative = any(
-                context.replace(e["original"], alt, 1) in text
-                for alt in e.get("expected", [])
-                if alt != e["original"]
-            )
-            injected = context.replace(e["original"], e["injected"], 1) in text
-            rows.append(
-                {
-                    "id": e["id"],
-                    "confirmed": e["confirmed"],
-                    "detected": True
-                    if e["injected"] in summary and len(e["injected"]) >= 3
-                    else None,
-                    "status": "restored"
-                    if original and not injected
-                    else "accepted"
-                    if alternative and not injected
-                    else "unchanged"
-                    if injected and not original
-                    else "unknown",
-                }
-            )
-    return rows
+    with open_container(path.read_bytes()) as before, open_container(output) as after:
+        return [
+            {
+                **e.model_dump(exclude_none=True),
+                "detected": True
+                if e.original and len(e.original) >= 3 and e.original in summary
+                else None,
+                "status": match_answer(e, before, after),
+            }
+            for e in items
+        ]
 
 
 def capture_usage(d, folder, state):

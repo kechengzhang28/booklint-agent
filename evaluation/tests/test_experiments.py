@@ -46,8 +46,10 @@ def test_cli(monkeypatch):
 
 def test_filter_and_capture(tmp_path):
     record = {
-        "automatic": {"language": "zh", "characters": 123},
-        "manual": {"tags": ["a", "b"]},
+        "language": "zh",
+        "characters": 123,
+        "split": "dev",
+        "tags": ["a", "b"],
     }
     assert books.matches(
         record, {"language": "zh", "min_characters": 122, "tags": ["b"]}
@@ -169,10 +171,15 @@ def test_changed_paragraphs():
     )
 
 
-def test_read_prepared_variant(tmp_path):
-    path = config.source("station:demo")
-    path.parent.mkdir(parents=True)
+def test_read_prepared_variant(tmp_path, monkeypatch):
     data = config.source("station:input").read_bytes()
+    folder = tmp_path / "real" / "station"
+    folder.mkdir(parents=True)
+    (folder / "original.epub").write_bytes(data)
+    monkeypatch.setattr(books, "CASES", tmp_path)
+    path = folder / "samples/demo/input.epub"
+    path.parent.mkdir(parents=True)
+    assert config.source("station:demo") == path
     path.write_bytes(data)
     plan = config.plan("quality", books="station:demo")
     assert plan["hashes"]["station:demo"] == books.digest(data)
@@ -232,6 +239,64 @@ def test_metadata_is_optional_and_read_only(tmp_path):
     assert not books.matches(books.metadata(tmp_path), {"tags": ["footnotes"]})
     path = tmp_path / "metadata.yaml"
     assert not path.exists()
-    path.write_text("manual: {tags: [footnotes]}")
+    path.write_text("split: dev\ntags: [footnotes]")
     assert books.matches(books.metadata(tmp_path), {"tags": ["footnotes"]})
-    assert path.read_text() == "manual: {tags: [footnotes]}"
+    assert path.read_text() == "split: dev\ntags: [footnotes]"
+
+
+def test_split_and_missing_fields():
+    assert not books.matches({"tags": ["a"]}, {"tags": ["a"]})
+    assert not books.matches({"split": "holdout"}, {})
+    assert books.matches({"split": "holdout"}, {"split": "holdout"})
+    assert not books.matches({"split": "dev"}, {"min_characters": 0})
+
+
+def test_descriptive_answer_and_validation(tmp_path, monkeypatch):
+    data = config.source("station:input").read_bytes()
+    monkeypatch.setattr(books, "CASES", tmp_path)
+    folder = tmp_path / "real/book"
+    sample = folder / "samples/typo"
+    sample.mkdir(parents=True)
+    (folder / "original.epub").write_bytes(data)
+    path = sample / "input.epub"
+    path.write_bytes(data)
+    answer = sample / "errors.json"
+    entry = {"id": "E001", "type": "consistency", "description": "Check chapters"}
+    books.save(answer, {"errors": [entry]})
+    assert evidence(path, data) == [dict(entry, status="unknown", detected=None)]
+    assert config.plan("quality", books="book:typo")["hashes"]
+    for invalid in [[entry, entry], [dict(entry, confirmed=True)], [{"type": "typo"}]]:
+        books.save(answer, {"errors": invalid})
+        with pytest.raises(ValueError):
+            config.plan("quality", books="book:typo")
+
+
+def test_ambiguous_and_alternative(tmp_path):
+    from zipfile import ZipFile
+
+    path = tmp_path / "input.epub"
+    entry = {
+        "id": "E1",
+        "type": "typo",
+        "description": "fix",
+        "path": "a.xhtml",
+        "original": "bad",
+        "expected": ["good", "fine"],
+    }
+    books.save(tmp_path / "errors.json", {"errors": [entry]})
+
+    def epub(name, text):
+        file = tmp_path / name
+        with ZipFile(file, "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr("a.xhtml", text)
+        return file.read_bytes()
+
+    epub("input.epub", "a bad word")
+    after = epub("output.epub", "a fine word")
+    assert evidence(path, after)[0]["status"] == "accepted"
+    epub("input.epub", "a bad word and bad")
+    assert evidence(path, after)[0]["status"] == "unknown"
+
+    epub("input.epub", "bad")
+    assert evidence(path, epub("output.epub", "badger"))[0]["status"] == "unknown"
