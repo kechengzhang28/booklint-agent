@@ -36,7 +36,6 @@ class User(Strict):
 
 class Config(Strict):
     name: str = "custom"
-    driver: Literal["browser", "api"] = "api"
     mode: Literal["auto", "standard", "writing"] = "standard"
     prompt: str = ""
     scenario: str = ""

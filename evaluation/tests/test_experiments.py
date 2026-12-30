@@ -317,3 +317,59 @@ def test_catalog_only_reads_book_collections(tmp_path, monkeypatch):
     (tmp_path / "real/demo/original.epub").touch()
     with pytest.raises(ValueError, match="Duplicate book ID"):
         books.catalog()
+
+
+def test_api_only(tmp_path):
+    plan = config.plan("smoke")
+    assert "driver" not in plan["config"]
+    runner.verify(plan)
+    plan["config"]["driver"] = "api"
+    runner.verify(plan)
+    plan["config"]["driver"] = "browser"
+    with pytest.raises(ValueError, match="Browser experiments"):
+        runner.verify(plan)
+    path = tmp_path / "browser.yaml"
+    path.write_text("scenario: A1\nbooks: [station]\ndriver: browser\n")
+    with pytest.raises(ValueError, match="driver"):
+        config.plan(str(path))
+
+
+def test_api_workflow(monkeypatch):
+    import httpx
+
+    from booklint_eval.drivers import Driver
+
+    plan = config.plan("smoke")
+    calls = []
+
+    def handle(request):
+        path = request.url.path
+        calls.append((request.method, path))
+        if path == "/api/books":
+            assert request.content == config.source("station").read_bytes()
+            return httpx.Response(201, json={"book_id": "book"})
+        if path == "/api/sessions":
+            return httpx.Response(201, json={"id": "session"})
+        if path == "/api/sessions/session/runs":
+            body = json.loads(request.content)
+            assert body["book_ids"] == ["book"]
+            assert body["mode"] == "report"
+            return httpx.Response(201, json={"id": "run"})
+        if path == "/api/sessions/runs/run/messages":
+            assert json.loads(request.content)["question_id"] == "question"
+            return httpx.Response(200, json={"ok": True})
+        assert path == "/api/books/book/download"
+        return httpx.Response(200, content=b"export")
+
+    client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kw: client(transport=httpx.MockTransport(handle), **kw),
+    )
+    with Driver("http://test", plan) as driver:
+        driver.open(plan["tasks"][0], "standard")
+        run = driver.send("check", True)
+        assert driver.message(run, "yes", "question")["ok"]
+        assert driver.export("book") == b"export"
+    assert [method for method, _ in calls] == ["POST"] * 4 + ["GET"]

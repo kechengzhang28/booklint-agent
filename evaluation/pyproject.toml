@@ -6,7 +6,6 @@ dependencies=[
     "typer>=0.16",
     "pyyaml",
     "httpx",
-    "playwright",
     "booklint-agent",
     "python-dotenv",
     "filelock>=4.7.0",

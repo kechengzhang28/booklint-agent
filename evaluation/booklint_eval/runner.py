@@ -62,6 +62,10 @@ def budget_hit(rows, limits, seconds):
 
 
 def verify(data):
+    if data["config"].get("driver", "api") != "api":
+        raise ValueError(
+            "Browser experiments are archived. Start a new API experiment."
+        )
     for n, h in data["hashes"].items():
         if digest(source(n).read_bytes()) != h:
             raise ValueError("Input changed: " + n)

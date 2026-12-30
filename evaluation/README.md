@@ -14,7 +14,7 @@ uv run --project evaluation booklint-eval status
 uv run --project evaluation pytest evaluation/tests -q
 ```
 
-下文省略 `uv run --project evaluation` 前缀。浏览器入口使用已安装的 Chrome。默认使用 HTTP。validate 不启动 Docker，也不会调用模型。run 会构建隔离的 Docker 项目并实际调用模型，可能产生费用。
+下文省略 `uv run --project evaluation` 前缀。评测仅使用 HTTP API。旧 YAML 请删除 `driver` 字段。历史浏览器实验可查看，不能恢复、重试或作为 API 基准复跑。界面回归见[独立浏览器测试](../docs/testing.md)。validate 不启动 Docker，也不会调用模型。run 会构建隔离的 Docker 项目并实际调用模型，可能产生费用。
 
 ## 选择输入
 
@@ -30,10 +30,9 @@ uv run --project evaluation pytest evaluation/tests -q
 `run` 和 `validate` 都接受路径或套件名。smoke、core、interaction、full 可直接使用公开书。quality 需显式选书，例如 `booklint-eval run quality --books station,station:input`。命令行 `--books` 替换所有场景的输入，`--repeat` 覆盖重复次数。多个场景分别指定书目时参考 configs/full.yaml。
 
 ```yaml
-name: local-browser
+name: local-check
 scenario: A1
 books: [station]
-driver: browser
 execution:
   concurrency: 1
   repeat: 1
