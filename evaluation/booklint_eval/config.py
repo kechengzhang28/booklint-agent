@@ -43,9 +43,7 @@ class Config(Strict):
     scenarios: list[str] = []
     books: list[str] | dict = []
     samples: dict[str, list[str]] = {}
-    models: dict[
-        Literal["main", "subagent", "compression", "generator", "simulated_user"], str
-    ] = {}
+    models: dict[Literal["main", "subagent", "compression", "simulated_user"], str] = {}
     user: User = User()
     execution: Execution = Execution()
     budget: Budget = Budget()
@@ -92,8 +90,9 @@ def plan(config, books=None, repeat=None):
             if k in ("main", "subagent", "compression")
         }
     ).model_dump(mode="json")
-    for role in ("generator", "simulated_user"):
-        models[role] = pool.resolve(cfg.models.get(role)).main.model_dump(mode="json")
+    models["simulated_user"] = pool.resolve(
+        cfg.models.get("simulated_user")
+    ).main.model_dump(mode="json")
     for spec in models.values():
         spec.pop("base_url")
         spec.pop("api_key_env")

@@ -3,9 +3,10 @@ import json
 
 import httpx
 from booklint.agent.local_trace import scrub
+from booklint.epub.container import open_container, parse
 from lxml.etree import XMLSyntaxError
 
-from .books import open_container, parse, read, save
+from .books import read, save
 from .config import source
 
 

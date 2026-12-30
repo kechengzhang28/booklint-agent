@@ -1,6 +1,6 @@
 # BookLint 本地实验
 
-在代码仓库根目录操作。先按照项目 README 配置 Docker Compose、.env 和 config/settings.toml。实验仅通过模型 ID 选择服务，模型请求可能含书籍正文。真实 EPUB 只放在本地，通过 books add 导入，勿将私有配置、日志或导出物提交到 Git。
+在代码仓库根目录操作。先按照项目 README 配置 Docker Compose、.env 和 config/settings.toml。实验仅通过模型 ID 选择服务，模型请求可能含书籍正文。真实 EPUB 只放在本地，勿将私有配置、日志或导出物提交到 Git。
 
 ## 快速开始
 
@@ -8,7 +8,6 @@
 
 ```bash
 uv sync --project evaluation --locked
-uv run --project evaluation booklint-eval books list
 uv run --project evaluation booklint-eval validate smoke
 uv run --project evaluation booklint-eval run smoke
 uv run --project evaluation booklint-eval status
@@ -19,21 +18,14 @@ uv run --project evaluation pytest evaluation/tests -q
 
 ## 选择输入
 
-- `books add path/to/book.epub` 返回稳定编号。私有副本和 metadata.yaml 保存在 cases/real 下。可编辑 manual 中的 category、tags、source 和 notes。`books inspect ID --refresh` 更新自动字段。主机未配置 Java 和 EPUBCHECK_JAR 时标记校验不可用，运行时使用容器内的 EPUBCheck。
-- 原有《灯塔来信》保留在 cases/001-lighthouse。其余公开样本在 cases/synthetic。station 为交互样本，station:input 包含断链和重复字，long 为合成的长篇观测日志。使用 `uv run --project evaluation python evaluation/public_samples.py` 可重新生成这两本公开书。
-- 用 `booklint-eval generate inject.yaml` 固化副本和答案到 experiments/variants。每种错误出现一次，可选 nav、duplicate、missing、similar、punctuation。语义注入需单独启用，候选需人工核对。为避免覆盖，重新生成时更换 variant。
-
-```yaml
-book: station
-variant: demo
-types: [nav, duplicate]
-seed: 1
-semantic: false
-```
+- 数据集由制作者自行准备。框架只读取现成文件，按编号或 metadata.yaml 条件选书，校验输入并固定哈希。
+- 真实原书放在 `cases/real/<编号>/original.epub`。可在同目录提供 metadata.yaml，沿用 automatic 和 manual 字段。直接按编号选书无需元数据。
+- `<编号>:input` 读取同目录的 input.epub，可配套 errors.json。已有 `<编号>:<变体>` 继续读取 `experiments/variants/<编号>/<变体>/input.epub`。仅在本地保存真实书目及其衍生物。
+- 公开样书位于 cases/001-lighthouse 和 cases/synthetic。station:input 是带有断链和重复字的固定样本。
 
 ## 运行场景
 
-`run` 和 `validate` 都接受路径或套件名。smoke、core、interaction、full 可直接使用公开书。quality 需显式选书，例如 `booklint-eval run quality --books station,station:demo`。命令行 `--books` 替换所有场景的输入，`--repeat` 覆盖重复次数。多个场景分别指定书目时参考 configs/full.yaml。
+`run` 和 `validate` 都接受路径或套件名。smoke、core、interaction、full 可直接使用公开书。quality 需显式选书，例如 `booklint-eval run quality --books station,station:input`。命令行 `--books` 替换所有场景的输入，`--repeat` 覆盖重复次数。多个场景分别指定书目时参考 configs/full.yaml。
 
 ```yaml
 name: local-browser
@@ -54,7 +46,7 @@ budget:
 
 A1–A6 分别为单书检查、修复、专项修复、自动修复、多书处理、零注入对照。B1–B3 为多轮对话、中途引导、用户问答。C1、C2 为长书与混合损坏。交互是否触发以 guided、questions 等字段为准。completed 只表示流程完成。
 
-模型角色为 models.main、subagent、compression、simulated_user 和 generator。用户策略支持 delegate、always_approve、always_reject、no_response 和 persona。使用 persona 时可设置 user.persona 为 cautious 或 ordinary，也可使用 user.prompt 自定义。
+模型角色为 models.main、subagent、compression 和 simulated_user。用户策略支持 delegate、always_approve、always_reject、no_response 和 persona。使用 persona 时可设置 user.persona 为 cautious 或 ordinary，也可使用 user.prompt 自定义。
 
 ## 中断与复跑
 

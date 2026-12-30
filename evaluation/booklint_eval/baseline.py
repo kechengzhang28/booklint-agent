@@ -46,6 +46,9 @@ def restore(label):
         (ROOT / "evaluation/booklint_eval/scenarios.py").read_bytes()
     ):
         raise ValueError("Scenario version mismatch")
+    # Older manifests also recorded the dataset preparation model.
+    data["models"].pop("generator", None)
+    data["config"].get("models", {}).pop("generator", None)
     for role, spec in data["models"].items():
         current = settings().resolve(spec["id"]).main.model_dump(mode="json")
         if any(current[k] != v for k, v in spec.items()):

@@ -3,9 +3,8 @@ from uuid import uuid4
 
 import pytest
 from booklint.agent import local_trace
-from booklint_eval.config import source
+
 from booklint_eval.scenarios import observe
-from booklint_eval.semantic import suggest
 
 
 @pytest.mark.parametrize("level", ["minimal", "standard", "full"])
@@ -26,17 +25,6 @@ def test_callback_levels(monkeypatch, tmp_path, level):
     assert ("hidden-model-context" in text) == (level == "full")
     assert "sample-sensitive-token" not in text
     assert json.loads(text.splitlines()[1])["name"] == "search"
-
-
-def test_semantic_suggestion(monkeypatch):
-    def fake(model, prompt):
-        return json.dumps(
-            {"path": "EPUB/chapter-1.xhtml", "original": "林禾", "injected": "林和"}
-        ), {}
-
-    monkeypatch.setattr("booklint_eval.semantic.invoke", fake)
-    proposals, _ = suggest(source("station").read_bytes(), {})
-    assert proposals[0][2] == "林和"
 
 
 def test_scenario_question_no_response(tmp_path):

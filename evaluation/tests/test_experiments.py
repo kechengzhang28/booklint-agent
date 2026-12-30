@@ -3,13 +3,13 @@ import json
 import pytest
 from booklint.agent.local_trace import scrub
 from booklint.agent.models import ModelSpec, Settings
+from typer.testing import CliRunner
+
 from booklint_eval import baseline, books, config, runner
 from booklint_eval.capture import changes, evidence
 from booklint_eval.cli import app
-from booklint_eval.generate import damage
 from booklint_eval.queue import dispatch
 from booklint_eval.scenarios import persist
-from typer.testing import CliRunner
 
 
 @pytest.fixture(autouse=True)
@@ -62,13 +62,12 @@ def test_filter_and_capture(tmp_path):
     }
 
 
-def test_injection():
+def test_prepared_answers():
     path = config.source("station:input")
     clean = config.source("station").read_bytes()
-    data, errors = damage(clean, ["nav", "duplicate"], 1, [])
-    assert data == path.read_bytes()
+    data = path.read_bytes()
     assert len(changes(data, clean)) == 2
-    assert len(errors) == 2
+    assert len(evidence(path, data)) == 2
     assert {e["status"] for e in evidence(path, data)} == {"unchanged"}
     assert {e["status"] for e in evidence(path, clean)} == {"restored"}
 
@@ -93,6 +92,7 @@ def test_budget(tmp_path):
 def test_recovery_and_baseline(tmp_path, monkeypatch):
     data = config.plan("smoke")
     data["config"]["budget"]["max_tokens"] = 1
+    data["models"]["generator"] = {"id": "retired"}
     folder = tmp_path / "sample"
     books.save(folder / "manifest.json", data)
     calls = []
@@ -113,7 +113,10 @@ def test_recovery_and_baseline(tmp_path, monkeypatch):
     runner.resume("sample", str(replacement))
     assert calls == [0, 1]
     baseline.assign("smoke", "sample")
-    assert baseline.restore("smoke")["baseline"] == "sample"
+    restored = baseline.restore("smoke")
+    assert restored["baseline"] == "sample"
+    assert "generator" not in restored["models"]
+    assert "generator" in books.read(folder / "manifest.json")["models"]
     results = []
     monkeypatch.setattr(runner, "launch", results.append)
     runner.retry("sample", failed=True)
@@ -166,19 +169,20 @@ def test_changed_paragraphs():
     )
 
 
-def test_generated_copy_is_immutable(tmp_path, monkeypatch):
-    from booklint_eval import generate
+def test_read_prepared_variant(tmp_path):
+    path = config.source("station:demo")
+    path.parent.mkdir(parents=True)
+    data = config.source("station:input").read_bytes()
+    path.write_bytes(data)
+    plan = config.plan("quality", books="station:demo")
+    assert plan["hashes"]["station:demo"] == books.digest(data)
+    assert set(plan["models"]) == {"main", "subagent", "compression", "simulated_user"}
+    assert path.read_bytes() == data
 
-    monkeypatch.setattr(generate, "OUT", tmp_path)
-    cfg = tmp_path / "generate.yaml"
-    cfg.write_text("book: station\nvariant: demo\nseed: 1\ntypes: [nav, duplicate]\n")
-    generate.generate(cfg)
-    assert (
-        config.source("station:demo").read_bytes()
-        == config.source("station:input").read_bytes()
-    )
-    with pytest.raises(FileExistsError):
-        generate.generate(cfg)
+
+@pytest.mark.parametrize("command", ["books", "generate"])
+def test_no_dataset_authoring_commands(command):
+    assert CliRunner().invoke(app, [command, "--help"]).exit_code == 2
 
 
 @pytest.mark.parametrize("level", ["minimal", "standard", "full"])
@@ -186,6 +190,7 @@ def test_partial_capture(tmp_path, level):
     from types import SimpleNamespace
 
     import httpx
+
     from booklint_eval.capture import capture_usage
 
     def respond(request):
@@ -221,3 +226,12 @@ def test_partial_capture(tmp_path, level):
     assert path.exists() == (level != "minimal")
     if path.exists():
         assert json.loads(path.read_text()) == {"role": "main"}
+
+
+def test_metadata_is_optional_and_read_only(tmp_path):
+    assert not books.matches(books.metadata(tmp_path), {"tags": ["footnotes"]})
+    path = tmp_path / "metadata.yaml"
+    assert not path.exists()
+    path.write_text("manual: {tags: [footnotes]}")
+    assert books.matches(books.metadata(tmp_path), {"tags": ["footnotes"]})
+    assert path.read_text() == "manual: {tags: [footnotes]}"
