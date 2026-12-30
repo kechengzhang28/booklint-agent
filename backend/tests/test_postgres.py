@@ -226,3 +226,86 @@ def test_upgrade_keeps_manifest_and_cas_readable(tmp_path):
         assert loaded.pack() == frame.pack()
         assert store.get("tenant", loaded.version) == raw
         conn.rollback()
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
+)
+@pytest.mark.parametrize("limit", [1, 3])
+def test_pool_tenant_scope_after_commit_rollback_and_contention(limit):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    from uuid import uuid4
+
+    tenants = [uuid4().hex for _ in range(2)]
+    key = uuid4().hex
+    with closing(
+        PostgresBookRepository(os.environ["TEST_DATABASE_URL"], pool_size=limit)
+    ) as repo:
+        repo.init_schema()
+        repo.check_role()
+        for tenant in tenants:
+            repo.register_original(
+                tenant,
+                key,
+                tenant,
+                StoredObject(
+                    tenant,
+                    VERSION_A,
+                    10,
+                    f"tenants/{tenant}/objects/aa/{VERSION_A}.epub",
+                ),
+            )
+        with (
+            pytest.raises(psycopg.errors.DivisionByZero),
+            repo._tenant_cursor(tenants[0]) as cur,
+        ):
+            cur.execute("UPDATE books SET title='rolled back' WHERE book_id=%s", (key,))
+            cur.execute("SELECT 1 / 0")
+        with repo.pool.connection() as conn:
+            assert not conn.execute(
+                "SELECT current_setting('app.tenant_id',true) AS id"
+            ).fetchone()["id"]
+            assert not conn.execute(
+                "SELECT 1 FROM books WHERE book_id=%s", (key,)
+            ).fetchall()
+
+        def query(tenant):
+            with repo._tenant_cursor(tenant) as cur:
+                rows = cur.execute(
+                    "SELECT title, pg_backend_pid() AS pid FROM books WHERE book_id=%s",
+                    (key,),
+                ).fetchall()
+                assert [row["title"] for row in rows] == [tenant]
+                return rows[0]["pid"]
+
+        with ThreadPoolExecutor(max_workers=12) as workers:
+            pids = set(workers.map(query, tenants * 60))
+        assert 1 <= len(pids) <= limit
+        assert repo.pool.get_stats()["pool_size"] <= limit
+    assert repo.pool.closed
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
+)
+def test_library_lifespan_without_agent_settings(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from booklint.app import app
+    from booklint.migrate import migrate_schema
+
+    url = os.environ["TEST_DATABASE_URL"]
+    with psycopg.connect(url) as conn:
+        migrate_schema(conn)
+    monkeypatch.setenv("BOOKLINT_ROOT", str(tmp_path))
+    monkeypatch.setenv("BOOKLINT_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("BOOKLINT_DB_POOL_SIZE", "1")
+    with TestClient(app) as client:
+        pool = app.state.workspace.repository.pool
+        for _ in range(3):
+            assert client.get("/api/books").status_code == 200
+        assert pool.get_stats()["connections_num"] == 1
+        assert not (tmp_path / ".booklint-db").exists()
+    assert pool.closed

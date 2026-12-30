@@ -23,6 +23,7 @@ from .storage import (
     StorageError,
     VersionConflictError,
 )
+from .storage.postgres import DEFAULT_POOL_SIZE
 from .tools import ToolError
 from .tools.comparison import DiffArgs, diff
 from .tools.inspect import InspectArgs, inspect
@@ -46,22 +47,23 @@ def current_tenant() -> str:
     return DEFAULT_TENANT_ID
 
 
-def workspace() -> BookWorkspace:
-    root = os.getenv("BOOKLINT_ROOT")
-    if not root:
-        raise HTTPException(503, "未配置持久化工作区")
+def create_workspace() -> BookWorkspace:
+    root = Path(os.environ["BOOKLINT_ROOT"])
+    size = int(os.getenv("BOOKLINT_DB_POOL_SIZE", str(DEFAULT_POOL_SIZE)))
+    repo = PostgresBookRepository(os.getenv("DATABASE_URL", ""), pool_size=size)
     try:
-        password = (Path(root) / ".booklint-db").read_text()
-    except OSError as exc:
-        raise HTTPException(503, "工作区尚未初始化") from exc
-    dsn = psycopg.conninfo.make_conninfo(
-        host="db",
-        dbname="booklint",
-        user="booklint_app",
-        password=password,
-        connect_timeout=5,
-    )
-    return BookWorkspace(FileStore(Path(root)), PostgresBookRepository(dsn))
+        repo.check_role()
+        return BookWorkspace(FileStore(root), repo)
+    except Exception:
+        repo.close()
+        raise
+
+
+def workspace(request: Request) -> BookWorkspace:
+    space = getattr(request.app.state, "workspace", None)
+    if space is None:
+        raise HTTPException(503, "未配置持久化工作区")
+    return space
 
 
 Tenant = Annotated[str, Depends(current_tenant)]

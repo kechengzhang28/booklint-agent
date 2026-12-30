@@ -4,17 +4,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from time import sleep
 from typing import Literal
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from .files import StorageError, StoredObject, _validate_tenant_id, _validate_version
 
 CONNECT_TIMEOUT = 4
-RETRY_DELAY = 0.2
+DEFAULT_POOL_SIZE = 8
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 VersionKind = Literal["original", "working", "export"]
 VALID_VERSION_KINDS = {"original", "working", "export"}
@@ -77,10 +77,37 @@ def _row_to_version(row: dict) -> BookVersionRecord:
 class PostgresBookRepository:
     """Stores book ownership and version lineage with tenant RLS context."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(
+        self, database_url: str, *, pool_size: int = DEFAULT_POOL_SIZE
+    ) -> None:
         if not database_url:
             raise StorageError("未配置数据库连接地址")
         self.database_url = database_url
+        options = psycopg.conninfo.conninfo_to_dict(database_url)
+        self.pool = ConnectionPool(
+            database_url,
+            kwargs={
+                "row_factory": dict_row,
+                "connect_timeout": options.get("connect_timeout", CONNECT_TIMEOUT),
+            },
+            min_size=0,
+            max_size=pool_size,
+            timeout=10,
+            check=ConnectionPool.check_connection,
+            open=False,
+        )
+
+    def close(self):
+        self.pool.close()
+
+    def check_role(self):
+        self.pool.open()
+        with self.pool.connection() as conn:
+            role = conn.execute(
+                "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user"
+            ).fetchone()
+            if not role or role["rolsuper"] or role["rolbypassrls"]:
+                raise StorageError("应用数据库角色不得具有 SUPERUSER 或 BYPASSRLS 权限")
 
     def init_schema(self) -> None:
         sql = load_schema_sql()
@@ -89,25 +116,12 @@ class PostgresBookRepository:
                 cur.execute(sql)
             conn.commit()
 
-    def _connect(self):
-        # Only retry connection establishment. Once SQL begins, commit outcome may be unknown.
-        options = psycopg.conninfo.conninfo_to_dict(self.database_url)
-        defaults = (
-            {} if "connect_timeout" in options else {"connect_timeout": CONNECT_TIMEOUT}
-        )
-        try:
-            return psycopg.connect(self.database_url, row_factory=dict_row, **defaults)
-        except psycopg.OperationalError as exc:
-            if exc.sqlstate:
-                raise
-            sleep(RETRY_DELAY)
-            return psycopg.connect(self.database_url, row_factory=dict_row, **defaults)
-
     @contextmanager
     def _tenant_cursor(self, tenant_id: str) -> Iterator[psycopg.Cursor]:
         _validate_tenant_id(tenant_id)
+        self.pool.open()
         with (
-            self._connect() as conn,
+            self.pool.connection() as conn,
             conn.cursor() as cur,
         ):
             # Transaction-local setting consumed by PostgreSQL RLS policies.

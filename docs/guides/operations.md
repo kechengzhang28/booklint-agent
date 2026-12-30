@@ -7,13 +7,17 @@
 Compose 在 `db` 健康后先执行一次性 `migrate` 服务，再启动 `app`。
 
 - `migrate` 负责建表、版本迁移与权限授权，成功退出是正常状态；迁移版本记录在 `booklint_migrations` 表，重复部署会自动跳过已执行版本。
-- 管理员密码只传递给 `db` 和 `migrate`；`app` 仅读取 `/data/.booklint-db` 中自动生成的受限角色（`booklint_app`）密码。
+- 本地管理员密码只传递给 `db` 和 `migrate`。应用通过环境变量连接受限角色。升级前在原有 `.env` 补充独立的 `BOOKLINT_DB_PASSWORD`，先停止旧应用，避免新旧密码冲突。外部数据库见[快速开始](/getting-started#外部-postgresql)。
 - 每个租户的 `/data/tenants/{tenant}/cas` 目录保存文件对象及 `disk-objectstore` 内部索引。
 - 模型配置 `./config` 以只读方式挂载到应用容器的 `/app/config`。
 
 ::: warning 备份完整性
 请将书库卷（`/data`）、数据库卷（`postgres`）以及本地 `config/settings.toml` 和 `.env` **一并保护和备份**。不要将书库卷作为静态目录公开，也不要手工删除 CAS 目录里的所谓“重复文件”。应用当前不自动清理未引用对象。
 :::
+
+## 连接池
+
+每个应用进程的书库、会话、SSE 和调度器共享一个 Psycopg 连接池，按需建立连接，默认最多 8 个。借用等待上限为 10 秒。多进程部署按进程数累计，并为迁移和运维预留连接。每次业务事务用 `set_config` 设置事务级租户，连接归还前提交或回滚。应用停机时先停止调度，再关闭连接池。
 
 ## 数据库迁移清单（v1–v9）
 
@@ -31,7 +35,7 @@ Compose 在 `db` 健康后先执行一次性 `migrate` 服务，再启动 `app`�
 | `8` | `migrate.py` 内联 | 为 `agent_sessions` 添加 `pinned`；为 `agent_runs` 添加 `preferences` |
 | `9` | `storage/usage.sql` | 创建 `agent_model_calls` 表（逐次模型调用用量记录）与 RLS 策略 |
 
-`migrate` 同时将受限业务角色 `booklint_app` 配置为 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`：
+本地 `migrate` 同时将受限业务角色 `booklint_app` 配置为 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`：
 
 - `agent_sessions`、`agent_runs`、`book_notes`、`note_operations`、`agent_events`、`agent_limits`、`child_checkpoints`、`agent_model_calls`：`SELECT`、`INSERT`、`UPDATE`、`DELETE`。
 - `books`：`SELECT`、`INSERT`、`DELETE` 及 `UPDATE(current_version, updated_at)`。

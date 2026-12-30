@@ -1,0 +1,36 @@
+services:
+  migrate:
+    build: .
+    command: ["python", "-m", "booklint.migrate"]
+    environment:
+      MIGRATE_DATABASE_URL: ${MIGRATE_DATABASE_URL:-}
+      BOOKLINT_DB_USER: ${BOOKLINT_DB_USER:-booklint_app}
+  app:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      BOOKLINT_DB_POOL_SIZE: ${BOOKLINT_DB_POOL_SIZE:-8}
+      BOOKLINT_ROOT: /data
+      BOOKLINT_CONFIG_DIR: /app/config
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      BOOKLINT_MODEL_KEY: ${BOOKLINT_MODEL_KEY:-}
+    build: .
+    ports:
+      - "127.0.0.1:${BOOKLINT_PORT:-18080}:8000"
+    volumes:
+      - books:/data
+      - ./config:/app/config:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      start_interval: 2s
+      start_period: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  books:

@@ -4,11 +4,9 @@
 
 ## 快速启动
 
-准备 Docker Compose。首次部署在仓库根目录生成数据库密码，已有 `.env` 时跳过第一条命令。
+准备 Docker Compose。首次部署将 `.env.example` 复制为 `.env`，为 `POSTGRES_PASSWORD` 和 `BOOKLINT_DB_PASSWORD` 分别设置独立随机密码。已有部署保留原管理员密码，只补充应用密码，停止旧应用后再升级。旧版 `/data/.booklint-db` 不再读取。
 
-```sh
-docker run --rm -v "${PWD}:/work" python:3.12-slim python -c "import secrets; open('/work/.env','x').write('POSTGRES_PASSWORD='+secrets.token_hex(32))"
-```
+使用已有 PostgreSQL 时，请按[外部数据库部署](docs/getting-started.md#外部-postgresql)配置受限应用角色和迁移连接，并使用 `compose.external.yaml`。
 
 使用 Agent 前，将 `config/settings.example.toml` 复制为 `config/settings.toml`，设置默认模型和模型池。把供应商密钥写入 `.env` 中与 `api_key_env` 同名的变量，勿提交这两个文件。自定义密钥变量名须在 `compose.yaml` 的 `app.environment` 中显式转发，详情见[快速开始](docs/getting-started.md)。
 

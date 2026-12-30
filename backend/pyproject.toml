@@ -13,6 +13,7 @@ dependencies = [
     "langchain-openai>=1.8.11",
     "langgraph>=1,<2",
     "lxml>=6.2.1",
+    "psycopg-pool>=3.3,<4",
     "psycopg[binary]>=3.3.11",
     "tinycss2>=1.4,<2",
     "uvicorn>=0.34",

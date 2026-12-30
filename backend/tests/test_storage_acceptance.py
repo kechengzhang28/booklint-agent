@@ -27,7 +27,8 @@ def stored(tmp_path):
     space = BookWorkspace(FileStore(tmp_path), repo)
     tenant = uuid4().hex
     book = space.import_book(tenant, sample())
-    return space, tenant, book
+    yield space, tenant, book
+    repo.close()
 
 
 def replacement(base, text):

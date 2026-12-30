@@ -294,22 +294,18 @@ def test_oscillation_is_per_book():
         assert guard.stopped == (i == 5)
 
 
-def test_connect_retry_does_not_replay_transactions(job, monkeypatch):
+def test_pool_replaces_closed_connection_without_replaying_transaction(job):
     import psycopg
     import pytest
 
     scheduler, _ = job
-    connect = psycopg.connect
+    store = scheduler.store
     attempts = []
-
-    def transient(*args, **kwargs):
-        attempts.append(1)
-        if len(attempts) == 1:
-            raise psycopg.OperationalError
-        return connect(*args, **kwargs)
-
-    monkeypatch.setattr(psycopg, "connect", transient)
-    with pytest.raises(psycopg.OperationalError), scheduler.store.cursor() as cur:
-        cur.execute("SELECT 1")
+    with pytest.raises(psycopg.OperationalError), store.cursor() as cur:
+        attempts.append(cur.connection.info.backend_pid)
+        cur.connection.close()
         raise psycopg.OperationalError
-    assert len(attempts) == 2
+    with store.cursor() as cur:
+        assert cur.connection.info.backend_pid != attempts[0]
+        assert cur.execute("SELECT 1 AS n").fetchone()["n"] == 1
+    assert len(attempts) == 1

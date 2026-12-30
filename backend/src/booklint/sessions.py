@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent.models import ConfigurationError, load_settings
-from .library import Tenant, current_tenant, workspace
+from .library import Tenant, create_workspace, current_tenant
 from .scheduler.ledger import limit
 from .scheduler.report import bundle, markdown
 from .scheduler.runtime import Scheduler
@@ -26,19 +26,28 @@ router = APIRouter(prefix="/api/sessions")
 @asynccontextmanager
 async def lifespan(app):
     directory = Path(os.getenv("BOOKLINT_CONFIG_DIR", "config"))
-    if not os.getenv("BOOKLINT_ROOT") or not (directory / "settings.toml").exists():
+    if not os.getenv("BOOKLINT_ROOT"):
         yield
         return
-    scheduler = Scheduler(workspace(), current_tenant(), load_settings(directory))
-    app.state.scheduler = scheduler
-    service = asyncio.create_task(scheduler.serve())
+    space = await asyncio.to_thread(create_workspace)
+    app.state.workspace = space
     try:
-        yield
+        if not (directory / "settings.toml").exists():
+            yield
+            return
+        scheduler = Scheduler(space, current_tenant(), load_settings(directory))
+        app.state.scheduler = scheduler
+        service = asyncio.create_task(scheduler.serve())
+        try:
+            yield
+        finally:
+            scheduler.stopping = True
+            scheduler.wake.set()
+            await service
+            del app.state.scheduler
     finally:
-        scheduler.stopping = True
-        scheduler.wake.set()
-        await service
-        del app.state.scheduler
+        del app.state.workspace
+        await asyncio.to_thread(space.repository.close)
 
 
 def get_scheduler(request: Request, tenant: Tenant):

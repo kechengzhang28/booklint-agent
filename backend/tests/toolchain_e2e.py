@@ -25,10 +25,11 @@ INPUT = CASE / "samples" / "input" / "input.epub"
 
 
 @contextmanager
-def isolated_stack(tmp_path_factory):
+def isolated_stack(tmp_path_factory, *, external=False):
     # Never inherit the developer's project, credentials, host port or data volumes.
     env_file = tmp_path_factory.mktemp("compose") / "empty.env"
     env_file.touch()
+    manifest = "compose.yaml"
     project = "booklint-e2e-" + uuid4().hex[:12]
 
     def compose(*args, capture=False, binary=False, payload=None):
@@ -39,7 +40,7 @@ def isolated_stack(tmp_path_factory):
                 "--env-file",
                 str(env_file),
                 "-f",
-                str(ROOT / "compose.yaml"),
+                str(ROOT / manifest),
                 "-p",
                 project,
                 *args,
@@ -57,10 +58,34 @@ def isolated_stack(tmp_path_factory):
         **os.environ,
         "BOOKLINT_PORT": "0",
         "POSTGRES_PASSWORD": secrets.token_hex(24),
+        "BOOKLINT_DB_PASSWORD": secrets.token_hex(24),
     }
     try:
+        if external:
+            # Only the fixture owns the server. Run the application stack without a db service.
+            compose("up", "-d", "--wait", "db")
+            host = project + "-db-1"
+            password = secrets.token_hex(24)
+            compose(
+                "exec",
+                "-T",
+                "db",
+                "psql",
+                "-U",
+                "postgres",
+                "-v",
+                "ON_ERROR_STOP=1",
+                payload=f"CREATE ROLE external_app LOGIN PASSWORD '{password}';",
+            )
+            env.update(
+                BOOKLINT_DB_USER="external_app",
+                DATABASE_URL=f"postgresql://external_app:{password}@{host}/booklint",
+                MIGRATE_DATABASE_URL=f"postgresql://postgres:{env['POSTGRES_PASSWORD']}@{host}/booklint",
+            )
+            manifest = "compose.external.yaml"
         yield compose
     finally:
+        manifest = "compose.yaml"
         compose("down", "--volumes", "--rmi", "local")
 
 

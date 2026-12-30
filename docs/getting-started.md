@@ -10,14 +10,9 @@
 
 需要支持 Compose `2.20.2` 或更高版本的 Docker。
 
-### 1. 生成数据库密码
+### 1. 配置数据库密码
 
-首次部署时在仓库根目录创建 `.env`（已有配置可跳过）：
-
-```sh
-docker run --rm -v "${PWD}:/work" python:3.12-slim \
-  python -c "import secrets; open('/work/.env','x').write('POSTGRES_PASSWORD='+secrets.token_hex(32))"
-```
+首次部署复制根目录 `.env.example` 为 `.env`，为 `POSTGRES_PASSWORD` 和 `BOOKLINT_DB_PASSWORD` 设置不同的随机密码。已有部署保留既有 `.env` 和管理员密码，补充 `BOOKLINT_DB_PASSWORD` 后先停止旧应用，再执行升级。迁移会设置本地 `booklint_app` 密码。旧卷中的 `.booklint-db` 不再使用。
 
 ### 2. 配置模型并启动服务
 
@@ -92,8 +87,18 @@ pnpm --dir frontend dev
 
 ::: info 静态资源与持久化说明
 - 前端构建会清空并重新生成 `backend/src/booklint/static/`，请勿手动编辑该目录。
-- 源码模式默认未配置 `BOOKLINT_ROOT`，书库 API 会返回 `503`，但独立校验接口仍可用。完整持久化流程请用 Compose 运行。
+- 源码模式默认未配置 `BOOKLINT_ROOT`，书库 API 会返回 `503`，但独立校验接口仍可用。持久化配置见下方外部 PostgreSQL 说明。
 :::
+
+## 外部 PostgreSQL
+
+准备空数据库或已有 Booklint 数据库。部署者预建独立的可登录应用角色，禁止超级用户或绕过 RLS 的角色。迁移账号需要在目标库中管理表、策略、函数并授权。应用账号不应拥有迁移权限。
+
+1. 在 `.env` 设置 `DATABASE_URL`（应用）、`MIGRATE_DATABASE_URL`（迁移）。两者指向同一数据库，使用不同账号。URI 中的特殊字符需进行百分号编码。自定义应用角色名时同步设置 `BOOKLINT_DB_USER`。
+2. 启动 `docker compose -f compose.external.yaml up -d --build --wait`。该配置仅创建迁移与应用服务，迁移不会改动外部角色密码，也无需挂载书库卷。使用外部数据库时仍需为 EPUB 提供持久化存储。
+3. 源码部署时单独向迁移进程提供 `MIGRATE_DATABASE_URL`、`BOOKLINT_DB_USER`，执行 `uv run --project backend python -m booklint.migrate`。应用进程设置 `DATABASE_URL` 和 `BOOKLINT_ROOT`。不要将迁移凭据传给应用。
+
+本地和评测使用的 `compose.yaml` 固定连接项目内的 `db`，不会采用外部连接串。运行评测仍需配置两个本地密码。
 
 ### 源码模式启用 EPUBCheck
 
@@ -105,10 +110,15 @@ pnpm --dir frontend dev
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `POSTGRES_PASSWORD` | PostgreSQL 17 首次初始化密码（必填；修改不会更新已有数据库） | 无 |
+| `POSTGRES_PASSWORD` | 本地 PostgreSQL 17 首次初始化密码（本地必填；修改不会更新已有数据库） | 无 |
+| `BOOKLINT_DB_PASSWORD` | 本地应用角色密码，与管理员密码分开 | 本地必填 |
+| `DATABASE_URL` | 受限应用连接串 | 本地 Compose 自动注入 |
+| `MIGRATE_DATABASE_URL` | 仅迁移服务使用的连接串 | 本地 Compose 自动注入 |
+| `BOOKLINT_DB_USER` | 外部数据库中被授权的应用角色名 | `booklint_app` |
+| `BOOKLINT_DB_POOL_SIZE` | 每个应用进程的最大数据库连接数，正整数 | `8` |
 | `BOOKLINT_PORT` | 宿主机映射端口，变更后重新执行 `docker compose up` 生效 | `18080` |
 | `EPUBCHECK_JAR` | 源码模式下指向官方 `epubcheck.jar` | Docker 内置 `5.4.0` |
-| `BOOKLINT_ROOT` | 持久化书库根目录，存放原书、租户 CAS 对象库与 `.booklint-db` | Compose 为 `/data`；源码模式未设置 |
+| `BOOKLINT_ROOT` | 持久化书库根目录，存放原书与租户 CAS 对象库 | Compose 为 `/data`；源码模式未设置 |
 | `BOOKLINT_CONFIG_DIR` | 模型配置目录（读取 `settings.toml` 和可选 `BOOKLINT.md`） | Compose 为 `/app/config`；源码模式为 `config` |
 | `BOOKLINT_EVAL_CAPTURE` | 本地实验追踪采集等级（由实验框架使用，如 `minimal`、`standard`、`full`） | 未设置 |
 | `DEEPSEEK_API_KEY` 等模型密钥 | Compose 预设转发 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`、`BOOKLINT_MODEL_KEY` | 空 |

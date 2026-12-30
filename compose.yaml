@@ -1,41 +1,26 @@
 services:
   migrate:
-    build: .
-    command: ["python", "-m", "booklint.migrate"]
+    extends:
+      file: compose.external.yaml
+      service: migrate
     environment:
+      MIGRATE_DATABASE_URL: host=db dbname=booklint user=postgres
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    volumes:
-      - books:/data
+      BOOKLINT_DB_USER: booklint_app
+      BOOKLINT_BOOTSTRAP_PASSWORD: ${BOOKLINT_DB_PASSWORD:?Set BOOKLINT_DB_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy
   app:
+    extends:
+      file: compose.external.yaml
+      service: app
     environment:
-      BOOKLINT_ROOT: /data
-      BOOKLINT_CONFIG_DIR: /app/config
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      BOOKLINT_MODEL_KEY: ${BOOKLINT_MODEL_KEY:-}
-    build: .
-    ports:
-      - "127.0.0.1:${BOOKLINT_PORT:-18080}:8000"
-    volumes:
-      - books:/data
-      - ./config:/app/config:ro
+      DATABASE_URL: host=db dbname=booklint user=booklint_app
+      PGPASSWORD: ${BOOKLINT_DB_PASSWORD:?Set BOOKLINT_DB_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
-      interval: 15s
-      start_interval: 2s
-      start_period: 15s
-      timeout: 5s
-      retries: 5
   db:
     image: postgres:17
     environment:

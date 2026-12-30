@@ -1,7 +1,7 @@
-"""One-shot Compose bootstrap. Only this container receives admin credentials."""
+"""Run schema migrations and grant access to the restricted application role."""
 
+import os
 from pathlib import Path
-from secrets import token_hex
 
 import psycopg
 from psycopg import sql
@@ -88,31 +88,39 @@ def migrate_schema(conn: psycopg.Connection):
 
 
 def migrate():
-    secret = Path("/data/.booklint-db")
-    if not secret.exists():
-        with secret.open("x") as stream:
-            secret.chmod(0o600)
-            stream.write(token_hex(32))
-    with psycopg.connect(host="db", dbname="booklint", user="postgres") as conn:
+    # Compose provisions the local login. External databases supply an existing role.
+    password = os.getenv("BOOKLINT_BOOTSTRAP_PASSWORD")
+    role = os.getenv("BOOKLINT_DB_USER", "booklint_app")
+    url = os.getenv("MIGRATE_DATABASE_URL")
+    if not url:
+        raise ValueError("未配置 MIGRATE_DATABASE_URL")
+    with psycopg.connect(url) as conn:
         migrate_schema(conn)
+        if password:
+            if role != "booklint_app":
+                raise ValueError("仅允许自动配置本地 booklint_app 角色")
+            if not conn.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname='booklint_app'"
+            ).fetchone():
+                conn.execute("CREATE ROLE booklint_app LOGIN")
+            conn.execute(
+                sql.SQL(
+                    "ALTER ROLE booklint_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
+                ).format(sql.Literal(password))
+            )
         if not conn.execute(
-            "SELECT 1 FROM pg_roles WHERE rolname='booklint_app'"
+            "SELECT 1 FROM pg_roles WHERE rolname=%s AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls",
+            (role,),
         ).fetchone():
-            conn.execute("CREATE ROLE booklint_app LOGIN")
-        conn.execute(
-            sql.SQL(
-                "ALTER ROLE booklint_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD {}"
-            ).format(sql.Literal(secret.read_text()))
-        )
-        conn.execute(
-            "GRANT SELECT, INSERT, UPDATE, DELETE ON agent_sessions,agent_runs,book_notes,note_operations,agent_events,agent_limits,child_checkpoints,agent_model_calls TO booklint_app"
-        )
-        conn.execute("GRANT DELETE ON books TO booklint_app")
-        conn.execute("GRANT USAGE ON SCHEMA public TO booklint_app")
-        conn.execute("GRANT SELECT,INSERT ON books,book_versions TO booklint_app")
-        conn.execute(
-            "GRANT UPDATE(current_version,updated_at) ON books TO booklint_app"
-        )
+            raise ValueError("缺少可登录且受 RLS 限制的应用角色")
+        for grant in (
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON agent_sessions,agent_runs,book_notes,note_operations,agent_events,agent_limits,child_checkpoints,agent_model_calls TO {}",
+            "GRANT DELETE ON books TO {}",
+            "GRANT USAGE ON SCHEMA public TO {}",
+            "GRANT SELECT,INSERT ON books,book_versions TO {}",
+            "GRANT UPDATE(current_version,updated_at) ON books TO {}",
+        ):
+            conn.execute(sql.SQL(grant).format(sql.Identifier(role)))
 
 
 if __name__ == "__main__":

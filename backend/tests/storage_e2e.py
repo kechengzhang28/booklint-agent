@@ -41,7 +41,7 @@ def restore(compose, dump, books):
         payload=dump,
     )
     compose(*VOLUME, "-xf", "-", binary=True, payload=books)
-    # migrate re-creates the restricted application role from the restored volume.
+    # migrate re-creates the restricted application role from the target environment.
     return start_stack(compose)
 
 
@@ -103,3 +103,23 @@ def test_cold_restore(tmp_path_factory):
             != downloads[first]
         )
         assert request(url.address + "/download?version=" + base) == original
+
+
+def test_external_database(tmp_path_factory):
+    original = (CASE / "original.epub").read_bytes()
+    with isolated_stack(tmp_path_factory, external=True) as compose:
+        api = start_stack(compose)
+        compose(
+            "exec",
+            "-T",
+            "app",
+            "python",
+            "-c",
+            "import os; assert not os.path.exists('/data/.booklint-db'); "
+            "assert not {'MIGRATE_DATABASE_URL','POSTGRES_PASSWORD','PGPASSWORD','BOOKLINT_DB_PASSWORD'} & os.environ.keys()",
+        )
+        book = request(api.address, original)
+        url = api.book(book["book_id"])
+        assert request(url.address + "/download") == original
+        compose("run", "--rm", "--no-deps", "migrate")
+        assert request(url.address + "/download") == original

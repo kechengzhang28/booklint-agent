@@ -40,7 +40,8 @@ def job(tmp_path, monkeypatch):
     scheduler = Scheduler(
         space, tenant, settings, lambda spec: Script(version=record.current_version)
     )
-    return scheduler, record
+    yield scheduler, record
+    space.repository.close()
 
 
 def test_queue(job):
@@ -125,7 +126,7 @@ provider="ollama"
 model="script"
 max_concurrency_per_tenant=1
 """)
-    monkeypatch.setattr(sessions, "workspace", lambda: sched.space)
+    monkeypatch.setattr(sessions, "create_workspace", lambda: sched.space)
     monkeypatch.setattr(sessions, "Scheduler", lambda *args: sched)
     monkeypatch.setitem(
         app.dependency_overrides, current_tenant, lambda: sched.store.tenant
@@ -146,7 +147,8 @@ max_concurrency_per_tenant=1
             sleep(0.1)
         assert row["status"] == "completed", row
         assert "checkpoint" not in row
-    assert sched.store.history(session)[0]["result"]["version"]
+        assert sched.store.history(session)[0]["result"]["version"]
+    assert sched.space.repository.pool.closed
 
 
 def test_resume_between_tools_and_model(job, monkeypatch):
