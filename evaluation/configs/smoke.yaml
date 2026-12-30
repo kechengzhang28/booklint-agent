@@ -1,3 +1,13 @@
 name: smoke
-scenarios: [A1, A2]
-books: [station]
+tasks:
+- name: check
+  books:
+  - station
+  messages:
+  - 检查格式与正文，不要修改。
+  permission: report
+- name: repair
+  books:
+  - station:input
+  messages:
+  - 检查并修复这本书。

@@ -1,36 +1,38 @@
 import json
+import re
 import subprocess
 import threading
 import time
-from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import typer
 from filelock import FileLock
 
-from .books import OUT, ROOT, digest, key, read, save
+from .books import OUT, ROOT, digest, read, save
 from .capture import capture_usage, collect
-from .config import Budget, plan, source
+from .config import Config, models, plan, source
 from .drivers import Driver
-from .environment import clean_env, connect, docker, prepare, start
+from .environment import clean_env, connect, docker, identifier_for, prepare, start
 from .queue import dispatch
-from .scenarios import observe, perform
+from .scenarios import perform
 from .semantic import settings
 
 
 def project(name):
-    path = OUT / key(name)
-    if not (path / "manifest.json").exists():
-        raise ValueError("No experiment")
+    if not re.fullmatch(r"\d{8}-\d{6}-[\w-]+", name):
+        raise ValueError("Unsupported experiment")
+    path = OUT / name
+    if (
+        path.is_symlink()
+        or not (path / "manifest.json").is_file()
+        or read(path / "manifest.json").get("format") != 2
+    ):
+        raise ValueError("Unsupported experiment")
     return path
 
 
 def totals(row):
     calls = list(row.get("usage") or [{}])
-    for item in row.get("simulation", []):
-        u = item["usage"] or {}
-        calls.append(u)
 
     def total(field):
         if not calls or any(c.get(field) is None for c in calls):
@@ -50,54 +52,68 @@ def totals(row):
     }
 
 
-def budget_hit(rows, limits, seconds):
-    cap = limits.get("max_tokens")
-    if cap and (
-        any(r.get("tokens") is None for r in rows)
-        or sum(int(r["tokens"]) for r in rows) >= cap
-    ):
-        return "max_tokens"
-    if limits.get("max_duration") and seconds >= limits["max_duration"]:
-        return "max_duration"
-
-
 def verify(data):
-    if data["config"].get("driver", "api") != "api":
-        raise ValueError(
-            "Browser experiments are archived. Start a new API experiment."
-        )
     for n, h in data["hashes"].items():
         if digest(source(n).read_bytes()) != h:
             raise ValueError("Input changed: " + n)
 
 
-def run(
-    config: str = typer.Argument(""),
-    books: str = "",
-    repeat: int | None = None,
-    from_baseline: str = "",
-    keep: bool = False,
-):
-    if from_baseline:
-        from .baseline import restore
+def run(config: str):
+    launch(plan(config))
 
-        if config or books or repeat is not None:
-            raise ValueError("Baseline parameters are frozen")
-        data = restore(from_baseline)
-        data["keep"] = keep
-        return launch(data)
-    if not config:
-        raise ValueError("Specify config or --from-baseline")
-    data = plan(config, books, repeat)
-    data["keep"] = keep
-    launch(data)
+
+def rerun(name: str, failed: bool = False):
+    folder = project(name)
+    data = read(folder / "manifest.json")
+    rows = loadrows(folder)
+    if read(folder / "state.json")["status"] != "finished" or len(rows) != len(
+        data["tasks"]
+    ):
+        raise ValueError("Experiment unfinished")
+    selected = sorted(
+        r["index"]
+        for r in rows
+        if not failed or r["status"] in ("failed", "timeout", "interrupted")
+    )
+    if not selected:
+        raise ValueError("No matching runs")
+    cfg = Config.model_validate(data["config"]).model_dump()
+    jobs = [data["tasks"][i] for i in selected]
+    launch(
+        {
+            "format": 2,
+            "parent": name,
+            "original_indices": selected,
+            "config": cfg,
+            "models": models(cfg),
+            "tasks": jobs,
+            "hashes": {n: data["hashes"][n] for t in jobs for n in t["books"]},
+        }
+    )
+
+
+def allocate(name):
+    stem = time.strftime("%Y%m%d-%H%M%S-") + name
+    if not re.fullmatch(r"[\w-]{1,64}", name):
+        raise ValueError("Invalid experiment name")
+    i = 1
+    while True:
+        folder = OUT / (stem if i == 1 else f"{stem}-{i}")
+        try:
+            folder.mkdir(parents=True)
+        except FileExistsError:
+            i += 1
+        else:
+            return folder
 
 
 def launch(data):
     verify(data)
-    folder = OUT / uuid4().hex[:16]
-    folder.mkdir(parents=True)
+    folder = allocate(data["config"]["name"])
     print(folder.name, flush=True)
+    from booklint.tools.agent import agent_catalog
+
+    data["tools_hash"] = digest(json.dumps(agent_catalog(), sort_keys=True).encode())
     data["commit"] = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
@@ -129,28 +145,10 @@ def loadrows(folder):
     )
 
 
-def resume_turn(driver, job, dest, row, deadline, stop):
-    runs = driver.snapshot()
-    # A crash may occur after the second request but before saving its ID.
-    if job["scenario"] == "B1" and len(runs) > 1:
-        row["run"] = runs[-1]["id"]
-    status = observe(driver, job["scenario"], dest, row, deadline, stop)
-    if (
-        job["scenario"] == "B1"
-        and len(runs) == 1
-        and status == "completed"
-        and not stop.exists()
-    ):
-        row["run"] = driver.send("现在请修复刚才发现的问题。", False)
-        save(dest / "progress.json", row)
-        status = observe(driver, job["scenario"], dest, row, deadline, stop)
-    return status
-
-
 def worker(folder, data, i):
     job = data["tasks"][i]
     tenant = "run" + str(i)
-    name = "ble-" + folder.name + "-" + tenant
+    name = "ble-" + identifier_for(folder) + "-" + tenant
     dest = folder / "runs" / tenant
     dest.mkdir(parents=True, exist_ok=True)
     path = dest / "progress.json"
@@ -162,15 +160,14 @@ def worker(folder, data, i):
             "index": i,
             "started": time.time(),
             "status": "running",
-            "scenario": job["scenario"],
+            "task": job["name"],
         }
     )
     if row["status"] != "running":
         return row
     save(path, row)
-    level = data["config"]["capture"]["level"]
     try:
-        url = connect(name) if previous else start(folder, tenant, level)
+        url = connect(name) if previous else start(folder, tenant)
         with Driver(url, data) as driver:
             row["max_children"] = (
                 driver.client.get("sessions/settings/delegation")
@@ -182,40 +179,38 @@ def worker(folder, data, i):
                 + data["config"]["execution"]["timeout"]
                 - (time.time() - row["started"])
             )
-            if previous:
-                driver.session = row.get("session")
-                driver.mode = (
-                    "automatic" if driver.cfg["mode"] == "auto" else driver.cfg["mode"]
-                )
-                if not driver.session or not row.get("run"):
-                    raise RuntimeError("Missing task binding")
-                status = resume_turn(driver, job, dest, row, deadline, folder / "stop")
-            else:
-                status = perform(driver, job, dest, row, deadline, folder / "stop")
+            if previous and not row.get("session"):
+                raise RuntimeError("Missing task binding")
+            status = perform(driver, job, dest, row, deadline, folder / "stop")
+            if job["interaction"] == "steer":
+                row["unsent"] = len(job["messages"]) - 1 - len(row["steers"])
+                if row["unsent"]:
+                    row["reason"] = status
             row["status"] = status
             if status == "failed":
                 row["error"] = driver.snapshot()[-1].get("error") or row.get(
                     "backend_status"
                 )
             collect(driver, dest, job, row)
-        if level != "minimal":
+        docker("cp", name + ":/tmp/booklint-events.jsonl", str(dest / "trace.jsonl"))
+        if (
             docker(
-                "cp", name + ":/tmp/booklint-events.jsonl", str(dest / "events.jsonl")
+                "exec",
+                name,
+                "python",
+                "-c",
+                "from pathlib import Path; print(int(Path('/tmp/booklint-events.incomplete').exists()))",
             )
-            if (
-                docker(
-                    "exec",
-                    name,
-                    "python",
-                    "-c",
-                    "from pathlib import Path; print(int(Path('/tmp/booklint-events.incomplete').exists()))",
-                )
-                == "1"
-            ):
-                row["missing_events"] = True
+            == "1"
+        ):
+            row["missing_events"] = True
+        if (
+            row.get("missing_events")
+            or row.get("missing_usage")
+            or row.get("incomplete")
+        ):
+            row["incomplete"] = True
         else:
-            row.pop("goal", None)
-        if not data.get("keep"):
             docker("rm", "-f", name)
     except Exception as exc:  # noqa: BLE001 - isolate each independent experiment worker
         if row.get("run"):
@@ -236,8 +231,6 @@ def worker(folder, data, i):
         if hasattr(exc, "response"):
             row["http"] = exc.response.status_code
         print(tenant, type(exc).__name__, flush=True)
-    if level == "minimal":
-        row.pop("goal", None)
     row.update(elapsed=time.time() - row["started"], **totals(row))
     save(path, row)
     return row
@@ -245,10 +238,6 @@ def worker(folder, data, i):
 
 def execute(folder, data, resuming=False):
     cfg = data["config"]
-    if cfg["budget"].get("max_cost_usd") is not None:
-        raise ValueError(
-            "Legacy cost budget unsupported. Set a token or duration budget before resuming."
-        )
     rows = loadrows(folder)
     statefile = folder / "state.json"
     state = read(statefile) if resuming else {"seconds": 0}
@@ -263,9 +252,7 @@ def execute(folder, data, resuming=False):
 
     def blocked():
         state["seconds"] = time.monotonic() - starttime
-        state["reason"] = budget_hit(rows, cfg["budget"], state["seconds"])
-        save(statefile, state)
-        return state["reason"] or (folder / "stop").exists()
+        return (folder / "stop").exists()
 
     def work(i):
         row = worker(folder, data, i)
@@ -285,17 +272,18 @@ def execute(folder, data, resuming=False):
     blocked()
     state["status"] = "finished" if len(rows) == len(data["tasks"]) else "paused"
     save(statefile, state)
-    if (
-        not data.get("keep")
-        and state["status"] == "finished"
-        and not any(r.get("incomplete") for r in rows)
-    ):
+    if state["status"] == "finished" and not any(r.get("incomplete") for r in rows):
         clean_env(folder)
 
 
 def status(name: str = typer.Argument("")):
     for p in [project(name)] if name else sorted(OUT.glob("*/manifest.json")):
         folder = p.parent if p.is_file() else p
+        if (
+            not (folder / "state.json").exists()
+            or read(folder / "manifest.json").get("format") != 2
+        ):
+            continue
         print(
             folder.name,
             read(folder / "state.json"),
@@ -305,9 +293,7 @@ def status(name: str = typer.Argument("")):
         )
         if name:
             for row in loadrows(folder):
-                print(
-                    row["index"], row["scenario"], row["status"], row.get("error", "")
-                )
+                print(row["index"], row["task"], row["status"], row.get("error", ""))
 
 
 def stop(name: str):
@@ -316,7 +302,7 @@ def stop(name: str):
         (folder / "stop").touch()
 
 
-def resume(name: str, budget: str = ""):
+def resume(name: str):
     folder = project(name)
     with FileLock(folder / "runner.lock", timeout=0):
         path = folder / "manifest.json"
@@ -324,33 +310,8 @@ def resume(name: str, budget: str = ""):
             raise ValueError("Already finished")
         data = read(path)
         verify(data)
-        if budget:
-            new = Budget.model_validate(read(Path(budget))).model_dump()
-            data.setdefault("budget_history", []).append(
-                {"at": time.time(), "previous": data["config"]["budget"]}
-            )
-            data["config"]["budget"] = new
-            save(path, data)
         (folder / "stop").unlink(missing_ok=True)
         execute(folder, data, True)
-
-
-def retry(name: str, failed: bool = False, index: int | None = None):
-    folder = project(name)
-    data = read(folder / "manifest.json")
-    selected = [
-        r["index"]
-        for r in loadrows(folder)
-        if r["index"] == index or (failed and r["status"] == "failed")
-    ]
-    if not selected:
-        raise ValueError("No matching attempts")
-    data.update(
-        parent=name,
-        original_indices=selected,
-        tasks=[data["tasks"][i] for i in selected],
-    )
-    launch(data)
 
 
 def clean(name: str):

@@ -1,7 +1,6 @@
 import typer
 
 from . import runner
-from .baseline import baseline
 from .config import validate
 
 app = typer.Typer(
@@ -9,14 +8,14 @@ app = typer.Typer(
     help="Run local BookLint experiments",
     pretty_exceptions_show_locals=False,
 )
-app.add_typer(baseline, name="baseline")
+
 for cmd in [
     validate,
     runner.run,
     runner.status,
     runner.stop,
     runner.resume,
-    runner.retry,
+    runner.rerun,
     runner.clean,
 ]:
     app.command()(cmd)

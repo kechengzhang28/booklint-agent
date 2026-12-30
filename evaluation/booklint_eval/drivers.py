@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import httpx
 
+from .books import digest
 from .config import source
 
 
@@ -14,6 +15,7 @@ class Driver(ExitStack):
             httpx.Client(base_url=url + "/api/", timeout=90, trust_env=False)
         )
         self.cfg = plan["config"]
+        self.hashes = plan["hashes"]
         self.models = {k: v["id"] for k, v in plan["models"].items()}
         self.session = None
         self.books = []
@@ -21,16 +23,19 @@ class Driver(ExitStack):
     def open(self, task, mode):
         self.mode = mode
         for name in task["books"]:
+            payload = source(name).read_bytes()
+            if digest(payload) != self.hashes[name]:
+                raise ValueError("Input changed")
             self.books.append(
                 self.client.post(
                     "books",
                     headers={"Content-Type": "application/epub+zip"},
-                    content=source(name).read_bytes(),
+                    content=payload,
                 )
                 .raise_for_status()
                 .json()["book_id"]
             )
-        self.session = self.post("sessions", {"title": task["scenario"]})["id"]
+        self.session = self.post("sessions", {"title": task["name"]})["id"]
 
     def post(self, path, data):
         return self.client.post(path, json=data).raise_for_status().json()
@@ -58,11 +63,14 @@ class Driver(ExitStack):
         self.cursor = data["cursor"]
         return data["runs"]
 
-    def events(self):
-        if not self.cursor:
+    def events(self, after=0):
+        if after >= self.cursor:
             return
         with self.client.stream(
-            "GET", f"sessions/{self.session}/events", timeout=10
+            "GET",
+            f"sessions/{self.session}/events",
+            params={"after": after},
+            timeout=10,
         ) as response:
             response.raise_for_status()
             for line in response.iter_lines():
@@ -72,10 +80,10 @@ class Driver(ExitStack):
                     if event["seq"] >= self.cursor or event["kind"] == "reset":
                         return
 
-    def message(self, run, text, q=None):
+    def message(self, run, text, q=None, message_id=None):
         return self.post(
             f"sessions/runs/{run}/messages",
-            {"message_id": str(uuid4()), "text": text, "question_id": q},
+            {"message_id": message_id or str(uuid4()), "text": text, "question_id": q},
         )
 
     def cancel(self, run):

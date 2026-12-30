@@ -1,9 +1,10 @@
+import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
-from .books import OUT, ROOT, answers, catalog, digest, key, matches, metadata, read
+from .books import ROOT, answers, catalog, digest, key, matches, metadata, read
 from .semantic import settings
 
 
@@ -17,36 +18,36 @@ class Execution(Strict):
     timeout: PositiveInt = 3600
 
 
-class Budget(Strict):
-    max_tokens: PositiveInt | None = None
-    max_duration: PositiveInt | None = None
-
-
-class Capture(Strict):
-    level: Literal["minimal", "standard", "full"] = "standard"
-
-
 class User(Strict):
     strategy: Literal[
-        "always_approve", "always_reject", "delegate", "no_response", "persona"
+        "delegate", "always_approve", "always_reject", "no_response", "custom"
     ] = "delegate"
-    persona: Literal["ordinary", "cautious"] | None = None
-    prompt: str | None = None
+    reply: str | None = None
+
+
+class Filter(Strict):
+    language: str | None = None
+    split: Literal["dev", "holdout"] = "dev"
+    tags: list[str] = []
+    min_characters: int | None = Field(default=None, ge=0)
+
+
+class Task(Strict):
+    name: str
+    books: list[str] | Filter
+    messages: list[str]
+    mode: Literal["standard", "auto", "writing"] = "standard"
+    permission: Literal["repair", "report"] = "repair"
+    interaction: Literal["single", "multi_turn", "steer"] = "single"
+    grouping: Literal["separate", "together"] = "separate"
+    user: User = User()
 
 
 class Config(Strict):
-    name: str = "custom"
-    mode: Literal["auto", "standard", "writing"] = "standard"
-    prompt: str = ""
-    scenario: str = ""
-    scenarios: list[str] = []
-    books: list[str] | dict = []
-    samples: dict[str, list[str]] = {}
-    models: dict[Literal["main", "subagent", "compression", "simulated_user"], str] = {}
-    user: User = User()
+    name: str
+    tasks: list[Task]
+    models: dict[Literal["main", "subagent", "compression"], str] = {}
     execution: Execution = Execution()
-    budget: Budget = Budget()
-    capture: Capture = Capture()
 
 
 def source(code):
@@ -54,89 +55,77 @@ def source(code):
     folder = catalog().get(key(name))
     if folder is None:
         raise ValueError("Unknown book: " + name)
-    if not sep:
-        return folder / "original.epub"
-    sample = folder / "samples" / key(variant)
-    if sample.exists():
-        return sample / "input.epub"
-    # Frozen experiments may reference legacy variants.
-    legacy = OUT / "variants" / name / variant
-    if (legacy / "input.epub").is_file():
-        return legacy / "input.epub"
-    return sample / "input.epub"
+    return (
+        folder / "samples" / key(variant) / "input.epub"
+        if sep
+        else folder / "original.epub"
+    )
 
 
-def plan(config, books=None, repeat=None):
+def models(cfg):
+    specs = settings().resolve(**cfg["models"]).model_dump(mode="json")
+    for spec in specs.values():
+        spec.pop("base_url")
+        spec.pop("api_key_env")
+    return specs
+
+
+def plan(config):
     path = (
         Path(config)
         if config.endswith((".yaml", ".yml"))
         else ROOT / "evaluation/configs" / (key(config) + ".yaml")
     )
-    raw = read(path)
-    if books:
-        raw["books"] = books.split(",")
-    if repeat is not None:
-        raw.setdefault("execution", {})["repeat"] = repeat
-    cfg = Config.model_validate(raw)
-    if bool(cfg.scenario) == bool(cfg.scenarios):
-        raise ValueError("Choose scenario or scenarios")
-    names = cfg.scenarios or [cfg.scenario]
-    names = ["A2" if n == "proofread" else n for n in names]
-    if set(names) - {"A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "C1", "C2"}:
-        raise ValueError("Unknown scenario")
-    if len(set(names)) != len(names):
-        raise ValueError("Repeated scenario; use execution.repeat")
-    if cfg.user.persona and cfg.user.prompt:
-        raise ValueError("Choose persona or prompt")
-    pool = settings()
-    models = pool.resolve(
-        **{
-            k: v
-            for k, v in cfg.models.items()
-            if k in ("main", "subagent", "compression")
-        }
-    ).model_dump(mode="json")
-    models["simulated_user"] = pool.resolve(
-        cfg.models.get("simulated_user")
-    ).main.model_dump(mode="json")
-    for spec in models.values():
-        spec.pop("base_url")
-        spec.pop("api_key_env")
-    ids = cfg.books
-    if isinstance(ids, dict):
-        ids = sorted(n for n, p in catalog().items() if matches(metadata(p), ids))
-    if not ids:
-        raise ValueError("No matching books; specify --books")
-    if set(cfg.samples) - set(names):
-        raise ValueError("Unknown sample scenario")
-    for n in ids:
-        if not source(n).is_file():
-            raise ValueError("Unavailable input: " + n)
-        answers(source(n))
-    hashes = {n: digest(source(n).read_bytes()) for n in ids}
+    cfg = Config.model_validate(read(path))
+    if (
+        not re.fullmatch(r"[\w-]{1,64}", cfg.name)
+        or not cfg.tasks
+        or len({t.name for t in cfg.tasks}) != len(cfg.tasks)
+    ):
+        raise ValueError("Expected experiment slug and unique tasks")
     tasks = []
-    for name in names:
-        if name == "A5" and len(hashes) < 2:
-            raise ValueError("A5 requires two books")
-        groups = [ids] if name == "A5" else [[n] for n in ids]
-        if not books and name in cfg.samples:
-            selected = cfg.samples[name]
-            if not selected or not set(selected) <= set(ids):
-                raise ValueError(f"{name}: invalid sample selection")
-            groups = [selected] if name == "A5" else [[n] for n in selected]
+    hashes = {}
+    for t in cfg.tasks:
+        if (
+            not t.name.strip()
+            or not t.messages
+            or any(not m.strip() for m in t.messages)
+            or (t.interaction == "single") != (len(t.messages) == 1)
+        ):
+            raise ValueError(f"{t.name}: invalid messages")
+        if (t.user.strategy == "custom") != (t.user.reply is not None) or (
+            t.user.reply is not None and not t.user.reply.strip()
+        ):
+            raise ValueError("Only custom requires a nonempty reply")
+        ids = t.books
+        if isinstance(ids, Filter):
+            filters = ids.model_dump(exclude_none=True)
+            ids = sorted(
+                n for n, p in catalog().items() if matches(metadata(p), filters)
+            )
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError(f"{t.name}: expected distinct books")
+        for n in ids:
+            if n not in hashes:
+                p = source(n)
+                if not p.is_file():
+                    raise ValueError("Unavailable input: " + n)
+                answers(p)
+                hashes[n] = digest(p.read_bytes())
+        groups = [ids] if t.grouping == "together" else [[n] for n in ids]
         for group in groups:
-            if name == "A5" and len({hashes[n] for n in group}) < 2:
-                raise ValueError("A5 requires two distinct inputs")
-            for _ in range(cfg.execution.repeat):
-                tasks.append({"scenario": name, "books": group})
+            for i in range(cfg.execution.repeat):
+                tasks.append({**t.model_dump(), "books": group, "repeat": i + 1})
+    data = cfg.model_dump()
     return {
-        "config": cfg.model_dump(),
-        "models": models,
+        "format": 2,
+        "config": data,
+        "models": models(data),
         "hashes": hashes,
         "tasks": tasks,
     }
 
 
-def validate(config: str, books: str = "", repeat: int | None = None):
-    data = plan(config, books, repeat)
+def validate(config: str):
+    data = plan(config)
     print(len(data["tasks"]), list(data["hashes"]))

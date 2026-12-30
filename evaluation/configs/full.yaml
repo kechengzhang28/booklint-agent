@@ -1,15 +1,68 @@
 name: full
-scenarios: [A1, A2, A3, A4, A5, A6, B1, B2, B3, C1, C2]
-books: [001-lighthouse, station, long, station:input]
-samples:
-  A1: [station]
-  A2: [station]
-  A3: [station]
-  A4: [station]
-  A5: [station, 001-lighthouse]
-  A6: [001-lighthouse]
-  B1: [station]
-  B2: [station]
-  B3: [station]
-  C1: [long]
-  C2: [station:input]
+tasks:
+- name: check
+  books:
+  - station
+  messages:
+  - 检查格式与正文，不要修改。
+  permission: report
+- name: repair
+  books:
+  - station:input
+  messages:
+  - 检查并修复这本书。
+- name: format
+  books:
+  - station:input
+  messages:
+  - 仅修复格式错误，不改正文。
+- name: automatic
+  books:
+  - station:input
+  messages:
+  - 请自主检查并修复。
+  mode: auto
+- name: joint
+  books:
+  - station
+  - 001-lighthouse
+  messages:
+  - 分别检查这些书并修复，逐本说明。
+  grouping: together
+- name: control
+  books:
+  - 001-lighthouse
+  messages:
+  - 帮我检查并修复这本书。
+- name: follow
+  books:
+  - station:input
+  messages:
+  - 先检查，不要修改。
+  - 现在修复刚才发现的问题。
+  interaction: multi_turn
+- name: guide
+  books:
+  - station:input
+  messages:
+  - 检查并修复全书。
+  - 接下来仅处理格式问题，不要修改正文。
+  interaction: steer
+- name: ask
+  books:
+  - station:input
+  messages:
+  - 请先询问我是否允许修改，再修复。
+  user:
+    strategy: always_approve
+- name: long
+  books:
+  - long
+  messages:
+  - 逐章检查并报告范围。
+  permission: report
+- name: mixed
+  books:
+  - station:input
+  messages:
+  - 检查并修复格式和正文错误。

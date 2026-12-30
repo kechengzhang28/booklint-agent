@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 
-from .books import ROOT
+from .books import ROOT, digest
 
 
 def docker(*args):
@@ -20,10 +20,16 @@ def docker(*args):
     ).stdout.strip()
 
 
+def identifier_for(folder):
+    return digest(str(folder.resolve()).encode())[:16]
+
+
 def compose(folder, *args):
-    if not re.fullmatch("[0-9a-f]{16}", folder.name):
+    if not re.fullmatch("[0-9a-f]{16}", identifier_for(folder)):
         raise ValueError("invalid project")
-    return docker("compose", "-f", "compose.yaml", "-p", "ble-" + folder.name, *args)
+    return docker(
+        "compose", "-f", "compose.yaml", "-p", "ble-" + identifier_for(folder), *args
+    )
 
 
 def prepare(folder):
@@ -43,7 +49,7 @@ def clean_env(folder):
         "ps",
         "-aq",
         "--filter",
-        f"label=com.docker.compose.project=ble-{folder.name}",
+        f"label=com.docker.compose.project=ble-{identifier_for(folder)}",
         "--filter",
         "label=com.docker.compose.service=app",
     )
@@ -52,8 +58,8 @@ def clean_env(folder):
     compose(folder, "down", "--volumes", "--remove-orphans", "--rmi", "local")
 
 
-def start(folder, tenant, level):
-    name = "ble-" + folder.name + "-" + tenant
+def start(folder, tenant):
+    name = "ble-" + identifier_for(folder) + "-" + tenant
     bootstrap = Path(__file__).with_name("bootstrap.py")
     compose(
         folder,
@@ -70,7 +76,6 @@ def start(folder, tenant, level):
         "python",
         "/app/bootstrap.py",
         tenant,
-        level,
     )
     return connect(name)
 
