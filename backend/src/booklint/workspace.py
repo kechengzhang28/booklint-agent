@@ -18,6 +18,14 @@ from .storage import (
 )
 from .storage.cas import ObjectStore
 from .storage.postgres import PostgresBookRepository, VersionKind
+from .validation import validate_revision
+
+
+@dataclass(frozen=True)
+class Export:
+    data: bytes
+    version: str
+    counts: tuple[int, int] | None
 
 
 class BookRepository(Protocol):
@@ -152,6 +160,26 @@ class BookWorkspace:
         if target.version == target.record.original_version:
             return self.store.get(tenant_id, target.version)
         return target.snapshot.pack()
+
+    def validate_publication(self, tenant_id: str, base: LoadedBook, revised: bytes):
+        original = self.store.get(tenant_id, base.record.original_version)
+        parent = (
+            None
+            if base.version == base.record.original_version
+            else self.download_bytes(tenant_id, base)
+        )
+        validate_revision(original, revised, parent=parent)
+
+    def export(
+        self, tenant_id: str, book_id: str, version: str | None = None
+    ) -> Export:
+        target = self.load_book(tenant_id, book_id, version)
+        data = self.download_bytes(tenant_id, target)
+        counts = None
+        if target.version != target.record.original_version:
+            original = self.store.get(tenant_id, target.record.original_version)
+            counts = validate_revision(original, data)
+        return Export(data, target.version, counts)
 
     def list_versions(self, tenant_id: str, book_id: str) -> list[BookVersionRecord]:
         # Verify ownership so unauthorized callers get BookNotFoundError, not [].

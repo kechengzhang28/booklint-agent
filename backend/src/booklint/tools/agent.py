@@ -5,7 +5,6 @@ from types import MappingProxyType
 from zipfile import BadZipFile
 
 import psycopg
-from fastapi import HTTPException
 from lxml.etree import XMLSyntaxError
 from pydantic import BaseModel, ValidationError
 
@@ -13,6 +12,7 @@ from ..epub.deletion import DeleteConflictError
 from ..epub.inspector import StructureError
 from ..patch import PatchConflictError
 from ..storage import BookNotFoundError, StorageError, VersionConflictError
+from ..validation import CheckUnavailableError
 from . import TOOLS, run_tool
 from .anchors import (
     AgentInputError,
@@ -161,12 +161,12 @@ def execute_tool(
             "用 inspect 和 list 核对结构与可用资源。",
             index,
         )
-    except HTTPException as exc:
+    except CheckUnavailableError:
         return failure(
             "check_unavailable",
             "EPUBCheck 未完成",
             "稍后重试或检查校验服务。",
-            status=exc.status_code,
+            status=503,
         )
     except (ValueError, OverflowError, KeyError, XMLSyntaxError, BadZipFile):
         return failure(

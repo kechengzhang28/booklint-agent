@@ -3,7 +3,6 @@
 from dataclasses import dataclass, replace
 from threading import RLock
 
-from .. import validation
 from ..storage import VersionConflictError
 from ..storage.cas import ObjectStore
 from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote, locate
@@ -299,9 +298,7 @@ class Draft:
             with self.ledger.store.cursor() as cur:
                 complete(cur, None)
             return
-        validation.validated(
-            space.download_bytes(tenant, base), working_copy=live.snapshot.pack()
-        )
+        space.validate_publication(tenant, base, live.snapshot.pack())
         stored = ObjectStore(space.store.root, tenant).persist(live.snapshot)
         outcome.paths = paths
         space.repository.record_working_version(

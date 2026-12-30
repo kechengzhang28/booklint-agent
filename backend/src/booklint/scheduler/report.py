@@ -5,13 +5,13 @@ from collections import defaultdict
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from fastapi import HTTPException
+import psycopg
 from psycopg.types.json import Jsonb
 
 from ..agent.review import ReviewError, checked
 from ..epub import inspect_book
-from ..library import download
-from ..storage import StorageError
+from ..storage import BookNotFoundError, StorageError
+from ..validation import CheckUnavailableError
 
 
 def ranges(events, chapters, goal=None):
@@ -281,7 +281,13 @@ def publish(scheduler, run, state, outcome):
                 ticket,
                 lambda cur: save_receipt(cur, scheduler, run, state, rows, finish),
             )
-        except (ValueError, StorageError, HTTPException, OSError, KeyError) as exc:
+        except (
+            ValueError,
+            StorageError,
+            CheckUnavailableError,
+            OSError,
+            KeyError,
+        ) as exc:
             row.update(
                 status="failed",
                 error=type(exc).__name__,
@@ -384,14 +390,18 @@ def bundle(runtime, report, selected):
                 )
                 continue
             try:
-                response = download(
-                    key, runtime.store.tenant, runtime.space, row["version"]
-                )
-            except HTTPException as exc:
-                missed.append(dict(book_id=key, reason=exc.status_code))
+                result = runtime.space.export(runtime.store.tenant, key, row["version"])
+            except BookNotFoundError:
+                missed.append(dict(book_id=key, reason=404))
+                continue
+            except (CheckUnavailableError, StorageError, OSError, psycopg.Error):
+                missed.append(dict(book_id=key, reason=503))
+                continue
+            except ValueError:
+                missed.append(dict(book_id=key, reason=422))
                 continue
             name = f"book-{index:03d}.epub"
-            archive.writestr(name, response.body)
+            archive.writestr(name, result.data)
             files.append(dict(book_id=key, filename=name, version=row["version"]))
         archive.writestr("report.md", markdown(report))
         archive.writestr(

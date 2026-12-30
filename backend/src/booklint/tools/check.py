@@ -2,7 +2,6 @@
 
 from typing import Literal
 
-from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import validation
@@ -50,13 +49,8 @@ def _matches_filter(issue: dict, args: CheckArgs) -> bool:
 
 def check_epub(data: Snapshot, args: CheckArgs, *, original: bytes | None = None):
     """用 EPUBCheck 诊断格式，不自动修复。按报告位置 read，排版效果另行核对。"""
-    if not validation.slots.acquire(blocking=False):
-        raise HTTPException(429, "已有校验任务，请稍后重试")
-    try:
-        inspect_book(data, tolerant=True)
-        issues = validation.check(original if original is not None else data.pack())
-    finally:
-        validation.slots.release()
+    inspect_book(data, tolerant=True)
+    issues = validation.check(original if original is not None else data.pack())
 
     summary = {
         "total": len(issues),

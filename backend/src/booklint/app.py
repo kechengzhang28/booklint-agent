@@ -13,7 +13,7 @@ from .library import router, upload
 from .sessions import lifespan
 from .sessions import router as sessions_router
 from .shelf import router as shelf_router
-from .validation import validated
+from .validation import CheckUnavailableError, validate_archive
 
 app = FastAPI(title="BookLint Agent", lifespan=lifespan)
 app.include_router(sessions_router)
@@ -31,7 +31,9 @@ def health() -> dict[str, str]:
 async def validate(request: Request):
     data = await upload(request)
     try:
-        return await run_in_threadpool(validated, data)
+        return await run_in_threadpool(validate_archive, data)
+    except CheckUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except StructureError as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValueError:

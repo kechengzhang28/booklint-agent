@@ -104,9 +104,7 @@ def test_cross_node():
 
 def test_review(monkeypatch):
     data = snapshot(valid_sample())
-    from fastapi import HTTPException
-
-    from booklint.validation import validated
+    from booklint.validation import RevisionRejectedError, validate_revision
 
     revised = apply_batch(
         data, [Patch(inspect_book(data)["version"], 1, 2, 2, "，，", "，")]
@@ -120,14 +118,9 @@ def test_review(monkeypatch):
         ]
     )
     monkeypatch.setattr("booklint.validation.check", lambda _: next(results))
-    response = validated(data.pack(), working_copy=revised.pack())
-    assert (
-        inspect_book(snapshot(response.body))["chapters"][0]["paragraphs"][1]
-        == "风声，起。"
-    )
-    with pytest.raises(HTTPException) as error:
-        validated(data.pack(), working_copy=revised.pack())
-    assert error.value.status_code == 422
+    assert validate_revision(data.pack(), revised.pack()) == (0, 0)
+    with pytest.raises(RevisionRejectedError):
+        validate_revision(data.pack(), revised.pack())
 
 
 def call_tool(name, **args):
@@ -259,7 +252,7 @@ def test_search_content_and_source():
 
 
 def test_check_tool(monkeypatch):
-    from fastapi import HTTPException
+    from booklint.validation import CheckUnavailableError
 
     fake_issues = [
         {
@@ -306,12 +299,11 @@ def test_check_tool(monkeypatch):
     assert clean["status"] == "ok" and clean["summary"]["total"] == 0
 
     def fail_unavailable(_):
-        raise HTTPException(503, "未配置 EPUBCheck")
+        raise CheckUnavailableError("未配置 EPUBCheck")
 
     monkeypatch.setattr("booklint.validation.check", fail_unavailable)
-    with pytest.raises(HTTPException) as error:
+    with pytest.raises(CheckUnavailableError):
         call_check()
-    assert error.value.status_code == 503
 
 
 def test_batch_rejects_incomplete_chapter():

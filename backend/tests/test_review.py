@@ -4,7 +4,6 @@ import asyncio
 import json
 
 import pytest
-from fastapi import HTTPException
 from fixtures.epub_factory import Case, make_book
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
@@ -97,9 +96,8 @@ def test_failed_recheck_and_stale_preview(book, monkeypatch):
     with pytest.raises(ReviewError):
         state.save("forged")
     monkeypatch.setattr(validation, "check", lambda data: [{"level": "ERROR"}])
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(validation.RevisionRejectedError):
         state.save(ticket)
-    assert exc.value.status_code == 422
     assert book.load().version == base
     monkeypatch.setattr(validation, "check", lambda data: [])
     state.save(ticket)

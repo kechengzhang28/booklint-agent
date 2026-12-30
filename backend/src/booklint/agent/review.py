@@ -10,7 +10,6 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import validation
 from ..storage import StorageError, VersionConflictError
 from ..tools.agent import AGENT_TOOLS, execute_tool
 from ..tools.revisions import Batch, BookContext, ResolvedPreview
@@ -204,8 +203,9 @@ class Review:
         batch = self.proposals[ticket]
 
         def validate(current, revision):
-            before = self.book.space.download_bytes(self.book.tenant, current)
-            validation.validated(before, working_copy=revision.snapshot.pack())
+            self.book.space.validate_publication(
+                self.book.tenant, current, revision.snapshot.pack()
+            )
 
         saved, revision = self.book.space.commit_batch(
             self.book.tenant,

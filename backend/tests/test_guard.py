@@ -4,10 +4,12 @@ import asyncio
 import json
 
 from fixtures.epub_factory import Case, make_book
+from langchain_core.messages import AIMessage
 from test_interaction import answer, done, tool
 from test_review import MODEL, Script
 from test_scheduler import job as job
 
+from booklint.agent.context import SUMMARY_PROMPT
 from booklint.agent.guard import Guard, digest, outcome
 from booklint.agent.models import Settings
 from booklint.scheduler.runtime import Scheduler
@@ -140,6 +142,8 @@ def test_long_book(job, monkeypatch):
 
     def generate(self, messages, *a, **kw):
         nonlocal count
+        if messages[0].text == SUMMARY_PROMPT:
+            return answer(AIMessage(content=f"已读取前 {count} 章，继续校对。"))
         count += 1
         if count <= 100:
             return answer(tool("read", spine_index=count))
@@ -154,7 +158,6 @@ def test_long_book(job, monkeypatch):
 
 
 def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
-    from langchain_core.messages import AIMessage
     from test_multi import second
     from test_review import edit
 
@@ -224,7 +227,6 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
 
 def test_batch_resume_after_first_receipt(job, monkeypatch):
     import pytest
-    from langchain_core.messages import AIMessage
     from test_multi import second
     from test_review import edit
 

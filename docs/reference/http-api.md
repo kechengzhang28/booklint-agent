@@ -12,6 +12,10 @@
 
 ## 基础与校验接口
 
+校验按 EPUB 实际字节和 EPUBCheck JAR 的 SHA-256 复用同一进程内的报告。最多缓存 128 份，每份序列化后不超过 128 KiB。超大报告正常返回但不缓存。失败、超时和原书内容不进入缓存。服务重启或报告被淘汰后按需重检。命中缓存时无需等待其他校验，未命中时每进程一次运行一个 JVM。
+
+修订版发布和导出要求没有错误或致命错误，且相对原书没有新增警告。发布时还要确保不重新引入父版本已消除的警告。下载与批量交付共用导出检查，原书按上传字节返回。
+
 实验框架调用 `POST /api/epub/validate` 对比修复前后的诊断。持久化上传使用 `POST /api/books`。
 
 | 方法 | 路径 | 说明 |
@@ -148,5 +152,4 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 | `413` | 单文件上传超过 `64 MiB`，或批量导出 ZIP 超过 `256 MiB` |
 | `415` | `POST /api/books` 未使用 `application/epub+zip` 或 `application/octet-stream` |
 | `422` | 参数不符合 JSON Schema、`book_id` 与 `book_ids` 同时传入、模型配置无效、EPUB 无法解析或安全修改校验失败 |
-| `429` | 已有 EPUBCheck 校验任务正在执行（单并发保护） |
-| `503` | 未配置 `EPUBCHECK_JAR`、未配置 `BOOKLINT_ROOT`、未启用 Agent 调度器、书库暂不可用、Java 调用失败或校验超时（`60` 秒） |
+| `503` | 未配置 `EPUBCHECK_JAR`、未配置 `BOOKLINT_ROOT`、未启用 Agent 调度器、书库暂不可用、Java 调用失败、等待校验槽超时（`65` 秒）或单次校验超时（`60` 秒） |

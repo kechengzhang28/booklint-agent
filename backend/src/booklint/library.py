@@ -27,7 +27,7 @@ from .tools import ToolError
 from .tools.comparison import DiffArgs, diff
 from .tools.inspect import InspectArgs, inspect
 from .tools.revisions import BookContext, Version
-from .validation import validated
+from .validation import CheckUnavailableError, RevisionRejectedError
 from .workspace import BookWorkspace
 
 router = APIRouter(prefix="/api/books")
@@ -77,7 +77,9 @@ class Restore(BaseModel):
 def guarded(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
-    except (ToolError, StructureError) as exc:
+    except CheckUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except (ToolError, StructureError, RevisionRejectedError) as exc:
         raise HTTPException(422, str(exc)) from exc
     except BookNotFoundError as exc:
         raise HTTPException(404, "书籍或版本不存在") from exc
@@ -172,21 +174,14 @@ def restore(book_id: str, body: Restore, tenant: Tenant, space: Space):
 def download(
     book_id: str, tenant: Tenant, space: Space, version: Version | None = None
 ):
-    target = guarded(space.load_book, tenant, book_id, version)
-    data = guarded(space.download_bytes, tenant, target)
-    if target.version == target.record.original_version:
-        return Response(
-            data,
-            media_type="application/epub+zip",
-            headers={
-                "Content-Disposition": "attachment; filename=original.epub",
-                "Cache-Control": "no-store",
-                "X-Book-Version": target.version,
-                "X-EPUB-SHA256": target.version,
-            },
-        )
-    original = guarded(space.store.get, tenant, target.record.original_version)
-    response = guarded(validated, original, working_copy=data)
-    response.headers["X-Book-Version"] = target.version
-    response.headers["X-EPUB-SHA256"] = sha256(data).hexdigest()
-    return response
+    result = guarded(space.export, tenant, book_id, version)
+    filename = "original.epub" if result.counts is None else "revised.epub"
+    headers = {
+        "Content-Disposition": f"attachment; filename={filename}",
+        "Cache-Control": "no-store",
+        "X-Book-Version": result.version,
+        "X-EPUB-SHA256": sha256(result.data).hexdigest(),
+    }
+    if result.counts is not None:
+        headers["X-Issues-Before"], headers["X-Issues-After"] = map(str, result.counts)
+    return Response(result.data, media_type="application/epub+zip", headers=headers)
