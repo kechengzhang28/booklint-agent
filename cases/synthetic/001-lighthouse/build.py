@@ -110,7 +110,9 @@ def build(name, answers=None):
 <manifest>{manifest}<item id="art" href="cover.png" media-type="image/png" properties="cover-image"/>
 <item id="style" href="book.css" media-type="text/css"/>
 <item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/></manifest><spine>{spine}<itemref idref="nav" linear="no"/></spine></package>"""
-    path = ROOT / f"{name}.epub"
+    folder = ROOT / "samples" / "input" if name == "input" else ROOT
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.epub"
     with ZipFile(path, "w") as z:
 
         def add(key, data):

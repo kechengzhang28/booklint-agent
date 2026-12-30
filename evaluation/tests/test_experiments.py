@@ -300,3 +300,20 @@ def test_ambiguous_and_alternative(tmp_path):
 
     epub("input.epub", "bad")
     assert evidence(path, epub("output.epub", "badger"))[0]["status"] == "unknown"
+
+
+def test_catalog_only_reads_book_collections(tmp_path, monkeypatch):
+    assert config.source("001-lighthouse:input").is_file()
+    monkeypatch.setattr(books, "CASES", tmp_path)
+    for folder in [
+        tmp_path / "ignored",
+        tmp_path / "synthetic/demo",
+        tmp_path / "real/private",
+    ]:
+        folder.mkdir(parents=True)
+        (folder / "original.epub").touch()
+    assert set(books.catalog()) == {"demo", "private"}
+    (tmp_path / "real/demo").mkdir()
+    (tmp_path / "real/demo/original.epub").touch()
+    with pytest.raises(ValueError, match="Duplicate book ID"):
+        books.catalog()

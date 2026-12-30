@@ -60,8 +60,8 @@ def source(code):
     sample = folder / "samples" / key(variant)
     if sample.exists():
         return sample / "input.epub"
-    # Existing public fixtures and frozen experiments can predate samples/.
-    legacy = folder if variant == "input" else OUT / "variants" / name / variant
+    # Frozen experiments may reference legacy variants.
+    legacy = OUT / "variants" / name / variant
     if (legacy / "input.epub").is_file():
         return legacy / "input.epub"
     return sample / "input.epub"

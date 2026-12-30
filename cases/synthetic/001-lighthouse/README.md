@@ -6,7 +6,7 @@
 
 ## 从哪里开始
 
-- [input.epub](input.epub) 是演练输入，含 15 处刻意植入的问题。独立演练时，请只提供这一本。
+- [input.epub](samples/input/input.epub) 是演练输入，含 15 处刻意植入的问题。独立演练时，请只提供这一本。
 - [original.epub](original.epub) 是阅读和核对用的对照版。两版扉页和元数据各自标明版本，不应要求修订后的文件与对照版逐字节相同。
 - [expected.json](expected.json) 记录位置、错误类型、修正文本和需要保留的例句。评测前不要给模型读取。
 - [edit.json](edit.json) 是标准修复参数。导入问题版后，在内部工具测试中将完整 JSON 传入 edit，核对后再提交修改。仅适用于未修改的对应输入版本。

@@ -48,7 +48,7 @@ docker compose ps
 仓库内两套公开样书的用途：
 
 - `cases/synthetic/station/samples/input/input.epub`：极简双章合成书，含断链和重复字，适合快速验证对话与实验套件。
-- `cases/001-lighthouse/input.epub`：带封面与 15 处植入问题的《灯塔来信》，适合走通[端到端修复流程](./guides/repair-workflow.md)与工具链测试。
+- `cases/synthetic/001-lighthouse/samples/input/input.epub`：带封面与 15 处植入问题的《灯塔来信》，适合走通[端到端修复流程](./guides/repair-workflow.md)与工具链测试。
 
 ::: tip 默认模式说明
 产品首页默认选中「允许修复」，HTTP 接口默认为「仅检查」（`mode: "report"`）。发送前可按需切换。

@@ -15,7 +15,11 @@ from booklint.tools.inspect import InspectArgs, inspect
 from booklint.tools.search import SearchArgs, search
 
 ORIGINAL = (
-    Path(__file__).resolve().parents[2] / "cases" / "001-lighthouse" / "original.epub"
+    Path(__file__).resolve().parents[2]
+    / "cases"
+    / "synthetic"
+    / "001-lighthouse"
+    / "original.epub"
 )
 FAULTS = CONTAINER_ERRORS + CHAPTER_ERRORS
 

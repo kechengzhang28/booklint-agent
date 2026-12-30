@@ -20,7 +20,8 @@ from fixtures.mixed_damage import CHAPTER_ERRORS, CONTAINER_ERRORS, damage
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE = ROOT / "cases" / "001-lighthouse"
+CASE = ROOT / "cases" / "synthetic" / "001-lighthouse"
+INPUT = CASE / "samples" / "input" / "input.epub"
 
 
 @contextmanager
@@ -205,7 +206,7 @@ def assert_export(data):
     with (
         ZipFile(BytesIO(data)) as output,
         ZipFile(CASE / "original.epub") as clean,
-        ZipFile(CASE / "input.epub") as source,
+        ZipFile(INPUT) as source,
     ):
         assert output.testzip() is None
         assert set(output.namelist()) == set(source.namelist())
@@ -221,7 +222,7 @@ def assert_export(data):
 
 
 def test_lighthouse(api):
-    source = (CASE / "input.epub").read_bytes()
+    source = INPUT.read_bytes()
     answers = json.loads((CASE / "expected.json").read_text(encoding="utf8"))
     created = request(api.address, source)
     url = api.book(created["book_id"])
@@ -333,7 +334,7 @@ def test_export_rejects_broken_link(api):
 
 def test_container_diagnostics(api):
     buf = BytesIO()
-    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as target:
+    with ZipFile(INPUT) as source, ZipFile(buf, "w") as target:
         for entry in source.infolist():
             data = source.read(entry)
             if entry.filename == "META-INF/container.xml":
@@ -367,7 +368,7 @@ def test_container_diagnostics(api):
     assert tool(url, "check")["summary"]["total"] == 0
     with (
         ZipFile(BytesIO(request(url.address + "/download"))) as fixed,
-        ZipFile(CASE / "input.epub") as reference,
+        ZipFile(INPUT) as reference,
     ):
         assert {p: fixed.read(p) for p in fixed.namelist()} == {
             p: reference.read(p) for p in reference.namelist()
@@ -381,7 +382,7 @@ def test_container_diagnostics(api):
 
 def test_create_mimetype(api):
     buf = BytesIO()
-    with ZipFile(CASE / "input.epub") as src, ZipFile(buf, "w") as dest:
+    with ZipFile(INPUT) as src, ZipFile(buf, "w") as dest:
         for entry in src.infolist():
             if entry.filename != "mimetype":
                 dest.writestr(entry, src.read(entry))
@@ -403,7 +404,7 @@ def test_create_mimetype(api):
     assert tool(url, "check")["summary"]["total"] == 0
     with (
         ZipFile(BytesIO(request(url.address + "/download"))) as fixed,
-        ZipFile(CASE / "input.epub") as src,
+        ZipFile(INPUT) as src,
     ):
         assert (
             fixed.namelist()[0] == "mimetype"
@@ -418,7 +419,7 @@ def test_create_mimetype(api):
 
 def test_repair_navigation(api):
     buf = BytesIO()
-    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as dest:
+    with ZipFile(INPUT) as source, ZipFile(buf, "w") as dest:
         for info in source.infolist():
             data = source.read(info)
             if info.filename == "EPUB/nav.xhtml":
@@ -454,14 +455,14 @@ def test_repair_navigation(api):
     assert tool(url, "check")["summary"]["total"] == 0
     with (
         ZipFile(BytesIO(request(url.address + "/download"))) as result,
-        ZipFile(CASE / "input.epub") as source,
+        ZipFile(INPUT) as source,
     ):
         assert result.read("EPUB/nav.xhtml") == source.read("EPUB/nav.xhtml")
 
 
 def damaged_stylesheet():
     buffer = BytesIO()
-    with ZipFile(CASE / "input.epub") as source, ZipFile(buffer, "w") as target:
+    with ZipFile(INPUT) as source, ZipFile(buffer, "w") as target:
         for info in source.infolist():
             data = source.read(info)
             if info.filename == "EPUB/book.css":
@@ -544,7 +545,7 @@ def test_repair_css(api):
         ZipFile(
             BytesIO(request(url.address + "/download", book_version=final))
         ) as fixed,
-        ZipFile(CASE / "input.epub") as reference,
+        ZipFile(INPUT) as reference,
     ):
         assert {n: fixed.read(n) for n in fixed.namelist()} == {
             n: reference.read(n) for n in reference.namelist()
@@ -553,7 +554,7 @@ def test_repair_css(api):
 
 
 def test_move_chapter_and_stylesheet(api):
-    original = (CASE / "input.epub").read_bytes()
+    original = INPUT.read_bytes()
     book = request(api.address, original)
     url = api.book(book["book_id"])
     base = book["current_version"]
@@ -619,7 +620,7 @@ def test_delete_stylesheet(api):
     link = '<link rel="stylesheet" type="text/css" href="legacy.css"/>'
     target = "EPUB/legacy.css"
     buf = BytesIO()
-    with ZipFile(CASE / "input.epub") as source, ZipFile(buf, "w") as out:
+    with ZipFile(INPUT) as source, ZipFile(buf, "w") as out:
         for info in source.infolist():
             data = source.read(info)
             if info.filename == "EPUB/book.opf":
@@ -659,7 +660,7 @@ def test_delete_stylesheet(api):
         ZipFile(
             BytesIO(request(url.address + "/download", book_version=saved["version"]))
         ) as fixed,
-        ZipFile(CASE / "input.epub") as src,
+        ZipFile(INPUT) as src,
     ):
         assert {p: fixed.read(p) for p in fixed.namelist()} == {
             p: src.read(p) for p in src.namelist()

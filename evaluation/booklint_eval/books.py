@@ -38,7 +38,7 @@ def digest(data):
 
 def catalog():
     folders = {}
-    for base in [CASES, CASES / "synthetic", CASES / "real"]:
+    for base in [CASES / "synthetic", CASES / "real"]:
         for path in base.glob("*/original.epub"):
             slug = key(path.parent.name)
             if slug in folders:

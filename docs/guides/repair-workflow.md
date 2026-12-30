@@ -1,6 +1,6 @@
 # 端到端修复流程示例
 
-本页用仓库自带的虚构测试样书 `cases/001-lighthouse/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
+本页用仓库自带的虚构测试样书 `cases/synthetic/001-lighthouse/samples/input/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
 
 ::: info 示例数据说明
 下文结合内部 Python 工具和产品 HTTP 接口。运行 `uv run --project backend pytest backend/tests/toolchain_e2e.py -k lighthouse` 可在隔离 Docker 环境复现完整流程。
@@ -13,7 +13,7 @@
 ```sh
 curl -sS -X POST http://127.0.0.1:18080/api/books \
   -H "Content-Type: application/epub+zip" \
-  --data-binary @cases/001-lighthouse/input.epub
+  --data-binary @cases/synthetic/001-lighthouse/samples/input/input.epub
 ```
 
 保存返回的 `book_id` 和 `current_version`。下文的工具参数用于容器内的 Python 调用，示例见 `backend/tests/fixtures/workspace_call.py`。

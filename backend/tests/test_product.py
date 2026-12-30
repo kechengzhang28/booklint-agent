@@ -86,7 +86,8 @@ def test_thread_settings(job):
 def test_declared_cover(job):
     scheduler, _ = job
     data = (
-        Path(__file__).resolve().parents[2] / "cases/001-lighthouse/original.epub"
+        Path(__file__).resolve().parents[2]
+        / "cases/synthetic/001-lighthouse/original.epub"
     ).read_bytes()
     book = scheduler.space.import_book(scheduler.store.tenant, data)
     with client(scheduler) as http:
