@@ -132,7 +132,7 @@ def snapshots(data, base=None):
 
 
 def freeze(data, folder, files):
-    data["answers"] = {n: None for n in data["hashes"]}
+    data["answers"] = dict.fromkeys(data["hashes"])
     for code, content in files.items():
         path = folder / "answers" / Path(*code.split(":")) / "errors.json"
         path.parent.mkdir(parents=True, exist_ok=True)

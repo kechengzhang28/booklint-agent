@@ -87,7 +87,7 @@ def observe(d, job, folder, row, deadline, stop):
                             message_id=str(uuid5(NAMESPACE_URL, f"{rid}:{seq}")),
                         )
                     except httpx.HTTPStatusError as exc:
-                        if exc.response.status_code != 409:
+                        if exc.response.status_code not in (404, 409):
                             raise
                         break
                     row["steers"].append({"seq": seq, "index": i, "time": sent})

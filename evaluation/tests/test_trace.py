@@ -9,7 +9,7 @@ def test_dictionary(tmp_path, monkeypatch):
     p = tmp_path / "trace.jsonl"
     monkeypatch.setattr(trace, "TRACE_FILE", p)
     m = {"content": "abc", "type": "human", "password": "sensitive"}
-    for i in range(2):
+    for _ in range(2):
         h = trace.LocalTrace()
         h.on_chat_model_start({}, [[m, m]], run_id=uuid4())
         h.on_chain_start({}, {"context": "not saved"}, run_id=uuid4())

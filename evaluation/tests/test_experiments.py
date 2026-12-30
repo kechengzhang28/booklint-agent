@@ -17,12 +17,10 @@ def pool(monkeypatch, tmp_path):
     spec = ModelSpec(
         id="local", provider="ollama", model="test", max_concurrency_per_tenant=1
     )
-    for module in (config,):
-        monkeypatch.setattr(
-            module, "settings", lambda: Settings(default_model="local", models=[spec])
-        )
-    for module in (runner,):
-        monkeypatch.setattr(module, "OUT", tmp_path)
+    monkeypatch.setattr(
+        config, "settings", lambda: Settings(default_model="local", models=[spec])
+    )
+    monkeypatch.setattr(runner, "OUT", tmp_path)
 
 
 @pytest.mark.parametrize(("suite", "count"), [("full", 11), ("smoke", 2)])
@@ -297,3 +295,141 @@ def test_api_workflow(monkeypatch):
         assert driver.message(run, "yes", "question")["ok"]
         assert driver.export("book") == b"export"
     assert [method for method, _ in calls] == ["POST"] * 4 + ["GET"]
+
+
+@pytest.mark.parametrize("interaction", ["multi_turn", "steer"])
+def test_followups(tmp_path, monkeypatch, interaction):
+    from booklint_eval import scenarios
+
+    monkeypatch.setattr(scenarios.time, "sleep", lambda _: None)
+    job = next(
+        t for t in config.plan("full")["tasks"] if t["interaction"] == interaction
+    )
+    sent = []
+
+    class Stub:
+        count = 0
+
+        def open(self, job, mode):
+            self.session = "s"
+            self.books = ["b"]
+
+        def send(self, msg, report):
+            sent.append(msg)
+            return "r"
+
+        def snapshot(self):
+            self.count += 1
+            return [
+                {
+                    "id": "r",
+                    "status": "running" if self.count == 1 else "completed",
+                    "questions": [],
+                }
+            ]
+
+        def events(self, after):
+            yield {"kind": "tool_start", "seq": 1, "run_id": "other"}
+            yield {"kind": "tool_start", "seq": 2, "run_id": "r"}
+
+        def message(self, rid, msg, message_id):
+            sent.append(msg)
+
+    state = {}
+    assert (
+        perform(Stub(), job, tmp_path, state, float("inf"), tmp_path / "stop")
+        == "completed"
+    )
+    assert sent == job["messages"]
+    if interaction == "steer":
+        assert state["steers"][0]["seq"] == 2
+
+
+def test_replay_and_frozen_answers(tmp_path, monkeypatch):
+    data = config.plan("full")
+    folder = runner.allocate("test")
+    assert runner.allocate("test") != folder
+    runner.freeze(data, folder, runner.snapshots(data))
+    books.save(folder / "manifest.json", data)
+    books.save(folder / "state.json", {"status": "finished"})
+    statuses = ["failed", "timeout", "interrupted", "cancelled"] + ["completed"] * 7
+    (folder / "results.jsonl").write_text(
+        "".join(
+            json.dumps({"index": i, "status": v}) + "\n" for i, v in enumerate(statuses)
+        )
+    )
+    results = []
+    monkeypatch.setattr(runner, "launch", results.append)
+    runner.rerun(folder.name, failed=True)
+    selected = results[0]
+    assert selected["original_indices"] == [0, 1, 2]
+    assert list(runner.snapshots(selected, folder)) == ["station:input"]
+    (folder / data["answers"]["station:input"]["path"]).write_text("{}")
+    with pytest.raises(ValueError, match="snapshot"):
+        runner.snapshots(selected, folder)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"messages": []},
+        {"interaction": "steer"},
+        {"user": {"strategy": "custom"}},
+        {"user": {"strategy": "persona"}},
+        {"mode": "bogus"},
+        {"books": []},
+        {"grouping": "batch"},
+    ],
+)
+def test_invalid_tasks(tmp_path, invalid):
+    cfg = config.plan("smoke")["config"]
+    cfg["tasks"][0].update(invalid)
+    path = tmp_path / "case.yaml"
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ValueError):
+        config.plan(str(path))
+
+
+def test_stop_before_dispatch():
+    from booklint_eval.queue import dispatch
+
+    seen = []
+    dispatch([1, 2], 2, seen.append, lambda: True)
+    assert not seen
+
+
+def test_isolated_artifacts(tmp_path):
+    import httpx
+
+    from booklint_eval.capture import collect
+
+    data = config.plan("smoke")
+    runner.freeze(data, tmp_path, runner.snapshots(data))
+
+    class Stub:
+        session = "s"
+        hashes = data["hashes"]
+        client = httpx.Client(
+            base_url="http://test",
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[])),
+        )
+
+        def snapshot(self):
+            return [{"mode": "repair", "status": "completed", "autonomy": "standard"}]
+
+        def events(self):
+            return []
+
+        def export(self, bid):
+            return config.source("station").read_bytes()
+
+    for task in data["tasks"]:
+        folder = tmp_path / task["name"]
+        folder.mkdir()
+        collect(Stub(), folder, task, {"book_ids": ["b"]}, tmp_path, data["answers"])
+        assert bool(list(folder.rglob("output.epub"))) == (task["name"] == "repair")
+        runner.consolidate(folder)
+        assert (
+            json.loads((folder / "events.jsonl").read_text())["kind"]
+            == "conversation_snapshot"
+        )

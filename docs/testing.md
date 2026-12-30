@@ -15,15 +15,14 @@ uv run --project evaluation booklint-eval validate smoke
 uv run --project evaluation booklint-eval validate full
 ```
 
-默认配置下，`smoke` 展开为两次运行，`full` 展开为 11 次。使用 `core` 测试修复能力，`interaction` 验证问答与引导。`quality` 需显式指定书目。
+`smoke` 展开为两次运行，`full` 展开为 11 次。其他实验使用本地 YAML。复跑使用新版实验目录名，旧实验仅供人工查阅。
 
-要运行真实实验，先配置 Docker 和模型。以下命令会发起模型请求，可能产生费用。将实验编号换成终端输出值。
+要运行真实实验，先配置 Docker 和模型。以下命令会发起模型请求，可能产生费用。将实验目录名换成终端输出值。
 
 ```sh
 uv run --project evaluation booklint-eval run smoke
 uv run --project evaluation booklint-eval status
-uv run --project evaluation booklint-eval baseline set smoke 实验编号
-uv run --project evaluation booklint-eval run --from-baseline smoke
+uv run --project evaluation booklint-eval rerun 实验目录名 --failed
 ```
 
 实验输出保存在 `experiments/<实验编号>/`。查看 `manifest.json` 核对输入与模型，查看 `results.jsonl` 区分完成、失败和超时。完成不等于修复正确。私有书籍仅放在 `cases/real/`，运行数据不提交到 Git。
