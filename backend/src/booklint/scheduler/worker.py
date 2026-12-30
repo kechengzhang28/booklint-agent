@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from ..agent.context import cost, dump, fit, remaining, visible_skills
 from ..agent.guard import NoProgressError, protection
+from ..agent.local_trace import callbacks
 from ..agent.models import model_timeout
 from ..agent.prompts import CHILD_PROMPT
 from ..agent.review import MAX_GRAPH_STEPS, Review
@@ -105,7 +106,7 @@ async def perform(team, task_id, item, history):
         checkpointer=saver,
     )
     config = {
-        "callbacks": [ModelCalls(team, key)],
+        "callbacks": [*callbacks(), ModelCalls(team, key)],
         "recursion_limit": MAX_GRAPH_STEPS,
         "configurable": {"thread_id": key},
     }

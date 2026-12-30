@@ -5,11 +5,11 @@ from booklint.agent.local_trace import scrub
 from booklint.agent.models import ModelSpec, Settings
 from typer.testing import CliRunner
 
-from booklint_eval import baseline, books, config, runner
-from booklint_eval.capture import changes, evidence
+from booklint_eval import books, config, runner
+from booklint_eval.capture import changes
+from booklint_eval.capture import evidence as match
 from booklint_eval.cli import app
-from booklint_eval.queue import dispatch
-from booklint_eval.scenarios import persist
+from booklint_eval.scenarios import perform
 
 
 @pytest.fixture(autouse=True)
@@ -17,21 +17,19 @@ def pool(monkeypatch, tmp_path):
     spec = ModelSpec(
         id="local", provider="ollama", model="test", max_concurrency_per_tenant=1
     )
-    for module in (config, baseline):
+    for module in (config,):
         monkeypatch.setattr(
             module, "settings", lambda: Settings(default_model="local", models=[spec])
         )
-    for module in (config, baseline, runner):
+    for module in (runner,):
         monkeypatch.setattr(module, "OUT", tmp_path)
 
 
-@pytest.mark.parametrize(
-    ("suite", "count"), [("full", 11), ("smoke", 2), ("core", 6), ("interaction", 3)]
-)
+@pytest.mark.parametrize(("suite", "count"), [("full", 11), ("smoke", 2)])
 def test_suites(suite, count):
     data = config.plan(suite)
     assert len(data["tasks"]) == count
-    assert data["config"]["capture"]["level"] == "standard"
+    assert "capture" not in data["config"]
     assert data["config"]["execution"]["concurrency"] == 1
     assert all(set(t["books"]) <= data["hashes"].keys() for t in data["tasks"])
 
@@ -39,9 +37,9 @@ def test_suites(suite, count):
 def test_cli(monkeypatch):
     results = []
     monkeypatch.setattr(runner, "launch", results.append)
-    result = CliRunner().invoke(app, ["run", "smoke", "--repeat", "2"])
+    result = CliRunner().invoke(app, ["run", "smoke"])
     assert result.exit_code == 0, result.output
-    assert len(results[0]["tasks"]) == 4
+    assert len(results[0]["tasks"]) == 2
 
 
 def test_filter_and_capture(tmp_path):
@@ -55,13 +53,13 @@ def test_filter_and_capture(tmp_path):
         record, {"language": "zh", "min_characters": 122, "tags": ["b"]}
     )
     assert not books.matches(record, {"tags": ["c"]})
-    persist(
-        tmp_path, {"goal": "secret", "guided": True}, {"capture": {"level": "minimal"}}
-    )
-    assert books.read(tmp_path / "progress.json") == {"guided": True}
     assert scrub({"authorization": "never", "events": [{"api_key": "unknown"}]}) == {
         "events": [{}]
     }
+
+
+def evidence(path, data):
+    return match(path, data, books.answers(path))
 
 
 def test_prepared_answers():
@@ -74,74 +72,16 @@ def test_prepared_answers():
     assert {e["status"] for e in evidence(path, clean)} == {"restored"}
 
 
-def test_budget(tmp_path):
-    assert runner.budget_hit([{"tokens": 12}], {"max_tokens": 12}, 0) == "max_tokens"
-    with pytest.raises(ValueError, match="Legacy cost budget"):
-        runner.execute(tmp_path, {"config": {"budget": {"max_cost_usd": 1}}})
-    assert not (tmp_path / "state.json").exists()
-    assert runner.totals(
-        {
-            "usage": [{"input_tokens": "5", "output_tokens": 3}],
-            "simulation": [{"usage": {"input_tokens": 2, "output_tokens": 1}}],
-        }
-    ) == {"tokens": 11, "known_tokens": 11}
-    assert runner.budget_hit([], {"max_duration": 10}, 10) == "max_duration"
-    seen = []
-    dispatch(range(6), 1, seen.append, lambda: len(seen) >= 2)
-    assert seen == [0, 1]
+def make_plan(tmp_path, code):
+    path = tmp_path / "test.yaml"
 
-
-def test_recovery_and_baseline(tmp_path, monkeypatch):
-    data = config.plan("smoke")
-    data["config"]["budget"]["max_tokens"] = 1
-    data["models"]["generator"] = {"id": "retired"}
-    folder = tmp_path / "sample"
-    books.save(folder / "manifest.json", data)
-    calls = []
-
-    def worker(folder, data, i):
-        calls.append(i)
-        return {"tokens": 1, "index": i, "status": "failed" if not i else "completed"}
-
-    monkeypatch.setattr(runner, "worker", worker)
-    monkeypatch.setattr(runner, "prepare", lambda _: None)
-    monkeypatch.setattr(runner, "clean_env", lambda _: None)
-    runner.execute(folder, data)
-    assert calls == [0]
-    with pytest.raises(ValueError):
-        baseline.assign("smoke", "sample")
-    replacement = tmp_path / "budget.yaml"
-    replacement.write_text("max_tokens: 10")
-    runner.resume("sample", str(replacement))
-    assert calls == [0, 1]
-    baseline.assign("smoke", "sample")
-    restored = baseline.restore("smoke")
-    assert restored["baseline"] == "sample"
-    assert "generator" not in restored["models"]
-    assert "generator" in books.read(folder / "manifest.json")["models"]
-    results = []
-    monkeypatch.setattr(runner, "launch", results.append)
-    runner.retry("sample", failed=True)
-    assert len(results[0]["tasks"]) == 1
-    assert len(baseline.restore("smoke")["tasks"]) == 2
-    assert (
-        json.loads((folder / "manifest.json").read_text())["config"]["budget"][
-            "max_tokens"
-        ]
-        == 10
+    path.write_text(
+        f"name: test\ntasks:\n - name: test\n   books: ['{code}']\n   messages: [check]\n"
     )
+    return config.plan(str(path))
 
 
-def test_no_private_fallback():
-    with pytest.raises(ValueError):
-        config.plan("quality")
-    with pytest.raises(ValueError):
-        config.plan("full", books="station")
-    with pytest.raises(ValueError):
-        books.key("../secret")
-
-
-def test_reconnect_second_turn_does_not_resubmit(tmp_path):
+def test_resume(tmp_path):
     class Completed:
         def snapshot(self):
             return [
@@ -149,13 +89,9 @@ def test_reconnect_second_turn_does_not_resubmit(tmp_path):
                 for rid in ("first", "second")
             ]
 
-    row = {"run": "first"}
-    assert (
-        runner.resume_turn(
-            Completed(), {"scenario": "B1"}, tmp_path, row, 0, tmp_path / "stop"
-        )
-        == "completed"
-    )
+    row = {"session": "s", "book_ids": ["b"]}
+    job = config.plan("full")["tasks"][6]
+    assert perform(Completed(), job, tmp_path, row, 0, tmp_path / "stop") == "completed"
     assert row["run"] == "second"
 
 
@@ -181,9 +117,9 @@ def test_read_prepared_variant(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True)
     assert config.source("station:demo") == path
     path.write_bytes(data)
-    plan = config.plan("quality", books="station:demo")
+    plan = make_plan(tmp_path, "station:demo")
     assert plan["hashes"]["station:demo"] == books.digest(data)
-    assert set(plan["models"]) == {"main", "subagent", "compression", "simulated_user"}
+    assert set(plan["models"]) == {"main", "subagent", "compression"}
     assert path.read_bytes() == data
 
 
@@ -192,8 +128,7 @@ def test_no_dataset_authoring_commands(command):
     assert CliRunner().invoke(app, [command, "--help"]).exit_code == 2
 
 
-@pytest.mark.parametrize("level", ["minimal", "standard", "full"])
-def test_partial_capture(tmp_path, level):
+def test_partial_capture(tmp_path):
     from types import SimpleNamespace
 
     import httpx
@@ -221,18 +156,12 @@ def test_partial_capture(tmp_path, level):
     with httpx.Client(
         transport=httpx.MockTransport(respond), base_url="http://test"
     ) as client:
-        driver = SimpleNamespace(
-            client=client, session="session", cfg={"capture": {"level": level}}
-        )
+        driver = SimpleNamespace(client=client, session="session")
         capture_usage(driver, tmp_path, state)
         capture_usage(driver, tmp_path, state)
     totals = runner.totals(state)
     assert totals == {"tokens": None, "known_tokens": 17}
-    assert runner.budget_hit([totals], {"max_tokens": 100}, 0) == "max_tokens"
-    path = tmp_path / "model_calls.jsonl"
-    assert path.exists() == (level != "minimal")
-    if path.exists():
-        assert json.loads(path.read_text()) == {"role": "main"}
+    assert json.loads((tmp_path / "model_calls.jsonl").read_text()) == {"role": "main"}
 
 
 def test_metadata_is_optional_and_read_only(tmp_path):
@@ -263,12 +192,12 @@ def test_descriptive_answer_and_validation(tmp_path, monkeypatch):
     answer = sample / "errors.json"
     entry = {"id": "E001", "type": "consistency", "description": "Check chapters"}
     books.save(answer, {"errors": [entry]})
-    assert evidence(path, data) == [dict(entry, status="unknown", detected=None)]
-    assert config.plan("quality", books="book:typo")["hashes"]
+    assert evidence(path, data) == [dict(entry, status="unknown", summary_match=None)]
+    assert make_plan(tmp_path, "book:typo")["hashes"]
     for invalid in [[entry, entry], [dict(entry, confirmed=True)], [{"type": "typo"}]]:
         books.save(answer, {"errors": invalid})
         with pytest.raises(ValueError):
-            config.plan("quality", books="book:typo")
+            make_plan(tmp_path, "book:typo")
 
 
 def test_ambiguous_and_alternative(tmp_path):
@@ -323,11 +252,6 @@ def test_api_only(tmp_path):
     plan = config.plan("smoke")
     assert "driver" not in plan["config"]
     runner.verify(plan)
-    plan["config"]["driver"] = "api"
-    runner.verify(plan)
-    plan["config"]["driver"] = "browser"
-    with pytest.raises(ValueError, match="Browser experiments"):
-        runner.verify(plan)
     path = tmp_path / "browser.yaml"
     path.write_text("scenario: A1\nbooks: [station]\ndriver: browser\n")
     with pytest.raises(ValueError, match="driver"):

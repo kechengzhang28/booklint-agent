@@ -1,12 +1,13 @@
 import difflib
 import json
+from pathlib import Path
 
 import httpx
 from booklint.agent.local_trace import scrub
 from booklint.epub.container import open_container, parse
 from lxml.etree import XMLSyntaxError
 
-from .books import answers, save
+from .books import Answers, digest, save
 from .config import source
 
 
@@ -100,15 +101,14 @@ def match_answer(item, before, after):
     return "restored" if hits[0] == item.expected[0] else "accepted"
 
 
-def evidence(path, output, summary=""):
-    items = answers(path)
+def evidence(path, output, items, summary=""):
     if not items:
         return []
     with open_container(path.read_bytes()) as before, open_container(output) as after:
         return [
             {
                 **e.model_dump(exclude_none=True),
-                "detected": True
+                "summary_match": True
                 if e.original and len(e.original) >= 3 and e.original in summary
                 else None,
                 "status": match_answer(e, before, after),
@@ -124,14 +124,13 @@ def capture_usage(d, folder, state):
         .json()
     )
     state["usage"] = [row["usage"] or {} for row in rows]
-    if d.cfg["capture"]["level"] != "minimal":
-        with (folder / "model_calls.jsonl").open("w", encoding="utf8") as out:
-            for row in rows:
-                for call in row["model_calls"]:
-                    print(json.dumps(call, ensure_ascii=False), file=out)
+    with (folder / "model_calls.jsonl").open("w", encoding="utf8") as out:
+        for row in rows:
+            for call in row["model_calls"]:
+                print(json.dumps(call, ensure_ascii=False), file=out)
 
 
-def collect(d, folder, task, state):
+def collect(d, folder, task, state, experiment, snapshots):
     runs = d.snapshot()
     try:
         capture_usage(d, folder, state)
@@ -140,16 +139,15 @@ def collect(d, folder, task, state):
         state["usage"] = [
             ((r.get("result") or {}).get("report") or {}).get("usage", {}) for r in runs
         ]
-    if d.cfg["capture"]["level"] != "minimal":
-        save(folder / "conversation.json", scrub(runs))
-        try:
-            with (folder / "business.jsonl").open("w", encoding="utf8") as out:
-                for event in d.events():
-                    if event["kind"] == "reset":
-                        state["missing_events"] = True
-                    print(json.dumps(scrub(event), ensure_ascii=False), file=out)
-        except httpx.HTTPError:
-            state["missing_events"] = True
+    save(folder / "conversation.json", scrub(runs))
+    try:
+        with (folder / "events.jsonl").open("w", encoding="utf8") as out:
+            for event in d.events():
+                if event["kind"] == "reset":
+                    state["missing_events"] = True
+                print(json.dumps(scrub(event), ensure_ascii=False), file=out)
+    except httpx.HTTPError:
+        state["missing_events"] = True
     state["turns"] = [
         {
             "status": r["status"],
@@ -160,11 +158,31 @@ def collect(d, folder, task, state):
         }
         for r in runs
     ]
-    for name, bid in zip(task["books"], runs[-1]["book_ids"], strict=True):
+    for name, bid in zip(task["books"], state["book_ids"], strict=True):
         path = source(name)
         before = path.read_bytes()
-        after = d.export(bid)
-        (folder / f"{bid}.epub").write_bytes(after)
+        if digest(before) != d.hashes[name]:
+            raise ValueError("Changed input: " + name)
+        dest = folder / "books" / Path(*name.split(":"))
+        dest.mkdir(exist_ok=True, parents=True)
+        result = {"book": name, "input_hash": digest(before)}
+        try:
+            after = d.export(bid)
+        except httpx.HTTPError as exc:
+            state["incomplete"] = True
+            save(dest / "result.json", {**result, "export_error": type(exc).__name__})
+            continue
+        result["output_hash"] = digest(after)
+        result["output"] = "input" if before == after else "output.epub"
+        if before != after:
+            (dest / "output.epub").write_bytes(after)
+        entry = snapshots[name]
+        items = []
+        if entry:
+            raw = (experiment / entry["path"]).read_bytes()
+            if digest(raw) != entry["sha256"]:
+                raise ValueError("Changed answers")
+            items = Answers.model_validate_json(raw).errors
 
         def check(data):
             response = d.client.post("epub/validate", content=data)
@@ -180,13 +198,13 @@ def collect(d, folder, task, state):
             for r in runs
         )
         save(
-            folder / f"{bid}.json",
+            dest / "result.json",
             {
-                "book": name,
+                **result,
                 "before": check(before),
                 "after": check(after),
                 "changes": delta,
                 "review_paragraphs": losses(before, after, delta),
-                "errors": evidence(path, after, summary),
+                "errors": evidence(path, after, items, summary),
             },
         )

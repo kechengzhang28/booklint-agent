@@ -1,5 +1,6 @@
 """Opt-in local callback for disposable evaluation workers."""
 
+import hashlib
 import json
 import os
 import re
@@ -29,25 +30,63 @@ def scrub(value):
 TRACE_FILE = Path("/tmp/booklint-events.jsonl")
 
 
+def fingerprint(message):
+    return hashlib.sha256(
+        json.dumps(message, sort_keys=True, ensure_ascii=False).encode()
+    ).digest()
+
+
+def records(path):
+    """Resolve message references in stream order without interpreting tool payloads."""
+    dictionary = {}
+    with path.open(encoding="utf8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            if row["event"] == "message":
+                if row["id"] != len(dictionary):
+                    raise ValueError("Conflicting trace definition")
+                dictionary[row["id"]] = row["data"]
+                continue
+            if "message_ids" in row:
+                row["data"] = [
+                    [dictionary[i] for i in group] for group in row.pop("message_ids")
+                ]
+            yield row
+
+
 class LocalTrace(BaseCallbackHandler):
-    def __init__(self, level):
-        self.level = level
+    def __init__(self):
+        self.ids = None
+
+    def restore(self):
+        ids = {}
+        if TRACE_FILE.exists():
+            with TRACE_FILE.open("r+b") as stream:
+                while line := stream.readline():
+                    if not line.endswith(b"\n"):
+                        stream.truncate(stream.tell() - len(line))
+                        TRACE_FILE.with_suffix(".incomplete").touch()
+                        break
+                    row = json.loads(line)
+                    if row["event"] == "message":
+                        if row["id"] != len(ids):
+                            raise ValueError("Invalid trace dictionary")
+                        ids[fingerprint(row["data"])] = row["id"]
+                    for group in row.get("message_ids", []):
+                        if any(not 0 <= i < len(ids) for i in group):
+                            raise ValueError("Missing definition")
+        self.ids = ids
 
     def emit(self, event, value, meta):
-        row = dict(
-            event=event,
-            time=time(),
-            run=str(meta["run_id"]),
-            parent=meta.get("parent_run_id"),
-            name=meta.get("name"),
-        )
-        if event == "model.end" and getattr(value, "generations", None):
-            row["usage"] = [
-                getattr(getattr(gen, "message", None), "usage_metadata", None)
-                for group in value.generations
-                for gen in group
-            ]
-        if self.level == "full" or event.startswith("tool") or event == "retry":
+        row = {
+            "event": event,
+            "time": time(),
+            "run": str(meta["run_id"]),
+            "parent": meta.get("parent_run_id"),
+            "name": meta.get("name"),
+            "tags": meta.get("tags", []),
+        }
+        if event not in ("chain.start", "chain.end"):
             row["data"] = value
 
         def encode(item):
@@ -59,12 +98,35 @@ class LocalTrace(BaseCallbackHandler):
 
         try:
             record = scrub(json.loads(json.dumps(row, default=encode)))
-            with (
-                LOCK,
-                TRACE_FILE.open("a", encoding="utf8") as stream,
-            ):
-                print(json.dumps(record, ensure_ascii=False), file=stream)
-        except (ValueError, OSError, TypeError):
+            with LOCK:
+                if self.ids is None:
+                    self.restore()
+                lines = []
+                pending = {}
+                if event == "model.start":
+                    groups = []
+                    for messages in record.pop("data"):
+                        group = []
+                        for msg in messages:
+                            h = fingerprint(msg)
+                            if h not in self.ids and h not in pending:
+                                pending[h] = len(self.ids) + len(pending)
+                                lines.append(
+                                    {"event": "message", "id": pending[h], "data": msg}
+                                )
+                            group.append(self.ids[h] if h in self.ids else pending[h])
+                        groups.append(group)
+                    record["message_ids"] = groups
+                lines.append(record)
+                with TRACE_FILE.open("a", encoding="utf8") as stream:
+                    for item in lines:
+                        print(
+                            json.dumps(item, ensure_ascii=False, separators=(",", ":")),
+                            file=stream,
+                        )
+                self.ids.update(pending)
+        except (KeyError, ValueError, OSError, TypeError):
+            self.ids = None
             TRACE_FILE.with_suffix(".incomplete").touch()
 
     def on_chat_model_start(self, serialized, messages, **kwargs):
@@ -99,6 +161,8 @@ class LocalTrace(BaseCallbackHandler):
         self.emit("retry", retry_state.attempt_number, kwargs)
 
 
+_TRACE = LocalTrace()
+
+
 def callbacks():
-    level = os.getenv("BOOKLINT_EVAL_CAPTURE")
-    return [LocalTrace(level)] if level in ("standard", "full") else []
+    return [_TRACE] if os.getenv("BOOKLINT_EVAL_CAPTURE") == "enabled" else []

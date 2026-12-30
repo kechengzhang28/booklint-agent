@@ -2,52 +2,21 @@ import json
 from uuid import uuid4
 
 import pytest
-from booklint.agent import local_trace
-
-from booklint_eval.scenarios import observe
+from booklint.agent import local_trace as trace
 
 
-@pytest.mark.parametrize("level", ["minimal", "standard", "full"])
-def test_callback_levels(monkeypatch, tmp_path, level):
-    path = tmp_path / "events.jsonl"
-    monkeypatch.setenv("BOOKLINT_EVAL_CAPTURE", level)
-    monkeypatch.setenv("TEST_API_KEY", "sample-sensitive-token")
-    monkeypatch.setattr(local_trace, "TRACE_FILE", path)
-    for handler in local_trace.callbacks():
-        handler.on_chat_model_start({}, ["hidden-model-context"], run_id=uuid4())
-        handler.on_tool_start(
-            {"name": "search"}, "sample-sensitive-token", run_id=uuid4()
-        )
-    if level == "minimal":
-        assert not path.exists()
-        return
-    text = path.read_text()
-    assert ("hidden-model-context" in text) == (level == "full")
-    assert "sample-sensitive-token" not in text
-    assert json.loads(text.splitlines()[1])["name"] == "search"
-
-
-def test_scenario_question_no_response(tmp_path):
-    class Stub:
-        def __init__(self):
-            self.cfg = {"user": {"strategy": "no_response"}}
-
-        def snapshot(self):
-            return [
-                {
-                    "id": "r",
-                    "status": "waiting",
-                    "book_ids": [],
-                    "questions": [{"question": "q", "id": "q1"}],
-                }
-            ]
-
-        def cancel(self, run):
-            return type("Response", (), {"status_code": 200})()
-
-    state = {"run": "r", "questions": 0}
-    assert (
-        observe(Stub(), "B3", tmp_path, state, float("inf"), tmp_path / "stop")
-        == "completed"
-    )
-    assert state["questions"] == 1 and state["stop_code"] == 200
+def test_dictionary(tmp_path, monkeypatch):
+    p = tmp_path / "trace.jsonl"
+    monkeypatch.setattr(trace, "TRACE_FILE", p)
+    m = {"content": "abc", "type": "human", "password": "sensitive"}
+    for i in range(2):
+        h = trace.LocalTrace()
+        h.on_chat_model_start({}, [[m, m]], run_id=uuid4())
+        h.on_chain_start({}, {"context": "not saved"}, run_id=uuid4())
+    assert len(p.read_text().splitlines()) == 5
+    assert "sensitive" not in p.read_text() and "not saved" not in p.read_text()
+    rows = list(trace.records(p))
+    assert rows[0]["data"] == rows[2]["data"] and len(rows[0]["data"][0]) == 2
+    p.write_text(json.dumps({"event": "model.start", "message_ids": [[3]]}))
+    with pytest.raises(KeyError):
+        list(trace.records(p))

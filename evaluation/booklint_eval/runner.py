@@ -3,12 +3,13 @@ import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import typer
 from filelock import FileLock
 
-from .books import OUT, ROOT, digest, read, save
+from .books import OUT, ROOT, Answers, digest, read, save
 from .capture import capture_usage, collect
 from .config import Config, models, plan, source
 from .drivers import Driver
@@ -83,6 +84,7 @@ def rerun(name: str, failed: bool = False):
         {
             "format": 2,
             "parent": name,
+            "answers": data["answers"],
             "original_indices": selected,
             "config": cfg,
             "models": models(cfg),
@@ -107,9 +109,45 @@ def allocate(name):
             return folder
 
 
+def snapshots(data, base=None):
+    payloads = {}
+    for code in data["hashes"]:
+        if base:
+            entry = data["answers"][code]
+            if entry is None:
+                continue
+            path = base / "answers" / Path(*code.split(":")) / "errors.json"
+        else:
+            if ":" not in code:
+                continue
+            path = source(code).with_name("errors.json")
+            if not path.exists():
+                continue
+        content = path.read_bytes()
+        if base and digest(content) != entry["sha256"]:
+            raise ValueError("Changed answer snapshot: " + code)
+        Answers.model_validate_json(content)
+        payloads[code] = content
+    return payloads
+
+
+def freeze(data, folder, files):
+    data["answers"] = {n: None for n in data["hashes"]}
+    for code, content in files.items():
+        path = folder / "answers" / Path(*code.split(":")) / "errors.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        data["answers"][code] = {
+            "path": path.relative_to(folder).as_posix(),
+            "sha256": digest(content),
+        }
+
+
 def launch(data):
     verify(data)
+    files = snapshots(data, project(data["parent"]) if "parent" in data else None)
     folder = allocate(data["config"]["name"])
+    freeze(data, folder, files)
     print(folder.name, flush=True)
     from booklint.tools.agent import agent_catalog
 
@@ -143,6 +181,38 @@ def loadrows(folder):
         if path.exists()
         else []
     )
+
+
+def consolidate(dest):
+    """Keep independent sources until their embedded records round-trip."""
+    for src, target, kind in [
+        ("conversation.json", "events.jsonl", "conversation_snapshot"),
+        ("model_calls.jsonl", "trace.jsonl", "model.usage"),
+    ]:
+        path = dest / src
+        if not path.exists():
+            continue
+        values = (
+            [read(path)]
+            if src.endswith(".json")
+            else [json.loads(line) for line in path.read_text("utf8").splitlines()]
+        )
+        with (dest / target).open("a+b") as out:
+            position = out.tell()
+            for value in values:
+                row = (
+                    {"event": kind, "data": value}
+                    if kind == "model.usage"
+                    else {"kind": kind, "payload": value}
+                )
+                out.write((json.dumps(row, ensure_ascii=False) + "\n").encode())
+            out.seek(position)
+            if [
+                json.loads(line)["data" if kind == "model.usage" else "payload"]
+                for line in out
+            ] != values:
+                raise ValueError("Incomplete export")
+        path.unlink()
 
 
 def worker(folder, data, i):
@@ -191,7 +261,7 @@ def worker(folder, data, i):
                 row["error"] = driver.snapshot()[-1].get("error") or row.get(
                     "backend_status"
                 )
-            collect(driver, dest, job, row)
+            collect(driver, dest, job, row, folder, data["answers"])
         docker("cp", name + ":/tmp/booklint-events.jsonl", str(dest / "trace.jsonl"))
         if (
             docker(
@@ -204,6 +274,7 @@ def worker(folder, data, i):
             == "1"
         ):
             row["missing_events"] = True
+        consolidate(dest)
         if (
             row.get("missing_events")
             or row.get("missing_usage")
@@ -310,6 +381,7 @@ def resume(name: str):
             raise ValueError("Already finished")
         data = read(path)
         verify(data)
+        snapshots(data, folder)
         (folder / "stop").unlink(missing_ok=True)
         execute(folder, data, True)
 
