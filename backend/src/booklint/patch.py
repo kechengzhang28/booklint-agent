@@ -409,6 +409,7 @@ def _paragraph_batch(data, patches):
     before = inspect_book(data)
     ordered = sorted(patches, key=lambda p: (p.spine_index, p.paragraph, p.start))
     roots: dict[str, xml._Element] = {}
+    declarations = {}
     runs_by_path: dict[str, list[list[tuple[xml._Element, str]]]] = {}
     previous = None
     with open_epub(data) as src:
@@ -428,16 +429,19 @@ def _paragraph_batch(data, patches):
             _, chapter, line, end = _validate_target(before, patch)
             path = chapter["path"]
             if path not in roots:
-                roots[path] = parse(src.read(path))
+                raw = src.read(path)
+                roots[path] = parse(raw)
+                # Keep the original UTF-8 prolog so a correction need not add an XML declaration.
+                prolog = re.match(rb"(?:\xef\xbb\xbf)?(?:<\?xml\s+[^?]*\?>\s*)?", raw)
+                declarations[path] = prolog.group()
                 if roots[path].getroottree().docinfo.encoding.upper() != "UTF-8":
                     raise ValueError("只支持 UTF-8 章节")
                 runs_by_path[path] = []
                 paragraphs(roots[path].find("./{*}body"), runs_by_path[path])
             _edit(runs_by_path[path], chapter, patch, line, end)
         updates = {
-            path: xml.tostring(
-                root.getroottree(), encoding="UTF-8", xml_declaration=True
-            )
+            path: declarations[path]
+            + xml.tostring(root.getroottree(), encoding="UTF-8", xml_declaration=False)
             for path, root in roots.items()
         }
         result = data.revised(updates)

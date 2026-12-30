@@ -79,7 +79,7 @@ class Sessions:
             if not row:
                 raise LookupError
             runs = cur.execute(
-                """SELECT id,started,book_ids,sent_books,access_request,grants,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
+                """SELECT id,started,COALESCE(checkpoint ? 'publication',false) AS publishing,book_ids,sent_books,access_request,grants,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
                 CASE WHEN status='completed' THEN jsonb_array_length(instructions)
                 ELSE COALESCE((checkpoint->'context'->>'seen')::int,0) END AS seen,
                 book_id,prompt,mode,model_id,compression_model_id,
@@ -200,11 +200,13 @@ class Sessions:
                     "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s",
                     (self.tenant, key),
                 ).fetchone()["team"]
+                for field in ("drafts", "draft", "frozen", "ops", "proposals"):
+                    data.pop(field, None)
                 for rounds in data.get("tasks", {}).values():
                     if rounds[-1]["status"] in {"queued", "running"}:
                         rounds[-1]["status"] = "cancelled"
                 cur.execute(
-                    "UPDATE agent_runs SET team=%s WHERE tenant_id=%s AND id=%s",
+                    "UPDATE agent_runs SET team=%s,checkpoint=NULL WHERE tenant_id=%s AND id=%s",
                     (Jsonb(data), self.tenant, key),
                 )
                 cur.execute(

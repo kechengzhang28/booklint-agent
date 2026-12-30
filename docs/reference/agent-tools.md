@@ -8,7 +8,7 @@
 
 由可信调用方在模型 Schema 之外绑定 `BookContext`（租户与书籍）：
 
-- `agent_catalog()` — 返回工具名称、描述和 JSON Schema（直接供模型工具定义使用）。
+- `agent_catalog()` — 返回工具名称、描述和 JSON Schema（底层预览工具定义，运行时按角色适配）。
 - `run_agent_tool(book, name, params)` — 校验参数、解析原文锚点并执行工具。
 
 ::: warning 写权限隔离
@@ -21,7 +21,11 @@
 
 直接复用书库工具实现：`inspect`、`list`、`read`、`search`、`check`、`diff`。参数说明见 [书库工具](/reference/tools)。
 
-#### 预览工具（5 个）
+主 Agent 默认操作当前工作副本。`read(baseline=true)` 可读取任务基准，`diff` 默认比较任务基准和当前草稿。纠错使用普通编辑，不提供模型回滚工具。
+
+#### 编辑与提案工具（每个角色 5 个）
+
+下表是子 Agent 的预览名称。主 Agent 使用对应的 `edit_text`、`edit_source`、`edit_create`、`edit_move`、`edit_delete`。修复模式下成功即写入任务草稿，下一次编辑使用返回的 `version`。仅报告模式拒绝写入。最终回复无需预览编号。
 
 统一接收 `expected_version` 和同类操作数组 `changes`（每项无需指定 `op`）：
 
@@ -113,8 +117,7 @@
 | `send_message` | 主 Agent | 向子任务追加指令；空闲时携带历史重新排队 |
 | `wait_agent` | 主 Agent | 无独立工作时等待任一指定 `task_ids` 本轮结束；用户引导可提前唤醒 |
 | `cancel_task` | 主 Agent | 取消指定子任务（已取消会话不能重启） |
-| `read_proposal` | 主 / 子 Agent | 主 Agent 可分页查看提案并按 `items` 展开原文与改法；子 Agent 仅可查看本轮自己产生的预览提案 |
-| `review_proposal` | 主 Agent | 按 `proposal_id` 对条目或组执行 `accept`（支持 `"all"`）、`reject`、`defer`；接受项进入私有草稿，结束时复检保存 |
+| `apply_proposal` | 主 Agent | 传入 `proposal_id` 和 `items`（`"all"` 或从 1 开始的条目编号数组），原子应用到工作副本。子任务结果自动包含差异和编号 |
 
 ::: info 子 Agent 隔离边界
 子 Agent 在独立 LangGraph 中运行，操作冻结快照，**不**继承主对话历史，**不能**修改便签、向用户提问、搜索书库、递归委派、审阅提案或写入书库。

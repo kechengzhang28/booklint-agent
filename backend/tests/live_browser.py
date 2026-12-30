@@ -37,7 +37,7 @@ def main():
         expect(page.locator(".chips")).to_contain_text("雾中小站")
         page.get_by_label("描述任务").fill(
             title
-            + "。先调用 check 检查格式，再修复目录中失效跳转，仅修复此处。直接使用 preview_source，不委派。"
+            + "。先调用 check 检查格式，再修复目录中失效跳转，仅修复此处。直接使用 edit_source，不委派。"
         )
         button("发送").click()
         page.locator(".agent-pane").wait_for()

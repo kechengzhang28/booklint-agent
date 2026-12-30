@@ -35,7 +35,7 @@ class Preview[T](StrictArgs):
     changes: list[T] = Field(
         min_length=1,
         max_length=MAX_BATCH,
-        description="同一版本上的修改，全部成功才返回预览。",
+        description="同一版本上的修改，整批验证，失败时全部不生效。",
     )
 
 
@@ -237,7 +237,7 @@ class Resolver:
                 raise AgentInputError(
                     "overlap",
                     "修改范围重叠",
-                    "合并重叠项，再预览整批。",
+                    "合并重叠项，再重试整批。",
                     index,
                     {"conflicts_with": other},
                 )

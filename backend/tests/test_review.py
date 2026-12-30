@@ -14,8 +14,8 @@ from test_workspace import _MemoryRepository
 
 from booklint import validation
 from booklint.agent.models import ModelSpec, model_timeout
-from booklint.agent.review import Review, ReviewError
-from booklint.storage import FileStore, VersionConflictError
+from booklint.agent.review import Review
+from booklint.storage import FileStore
 from booklint.tools.revisions import BookContext
 from booklint.workspace import BookWorkspace
 
@@ -56,24 +56,17 @@ class Script(BaseChatModel):
             answer = AIMessage(
                 content="", tool_calls=[dict(name="check", args={}, id="check")]
             )
-        elif last.name == "check":
+        elif last.name == "check" and self.accept:
             answer = AIMessage(
                 content="",
-                tool_calls=[
-                    dict(name="preview_text", args=edit(self.version), id="edit")
-                ],
+                tool_calls=[dict(name="edit_text", args=edit(self.version), id="edit")],
             )
         else:
             response = json.loads(last.content)
-            assert response["ok"], response
-            answer = AIMessage(
-                content=json.dumps(
-                    dict(
-                        summary="typo",
-                        preview_id=response["preview_id"] if self.accept else None,
-                    )
-                )
+            assert response["ok"] or response["error"]["code"] == "report_only", (
+                response
             )
+            answer = AIMessage(content=json.dumps(dict(summary="typo")))
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
 
@@ -86,71 +79,14 @@ def book(tmp_path, monkeypatch):
     return BookContext(space, "test", record.book_id)
 
 
-def test_failed_recheck_and_stale_preview(book, monkeypatch):
+def test_child_preview_is_readonly(book):
     base = book.load().version
-    state = Review(book, base, "repair")
-    ticket = state.tool("preview_text").invoke(edit(base))["preview_id"]
-    with pytest.raises(ReviewError):
-        state.save(ticket)
-    state.tool("check").invoke({})
-    with pytest.raises(ReviewError):
-        state.save("forged")
-    monkeypatch.setattr(validation, "check", lambda data: [{"level": "ERROR"}])
-    with pytest.raises(validation.RevisionRejectedError):
-        state.save(ticket)
+    state = Review(book, base)
+    result = state.tool("preview_text").invoke(edit(base))
+    assert result["proposal_id"] in state.proposals
+    assert result["result"]["changes"][0]["spine_index"] == 1
     assert book.load().version == base
-    monkeypatch.setattr(validation, "check", lambda data: [])
-    state.save(ticket)
-    with pytest.raises(VersionConflictError):
-        state.save(ticket)
-    assert len(book.space.list_versions("test", book.book_id)) == 2
-
-
-def test_preview_reuses_resolved_batch_and_validated_candidate(book, monkeypatch):
-    from unittest.mock import patch
-
-    from booklint import workspace
-    from booklint.tools import agent
-
-    base = book.load().version
-    state = Review(book, base, "repair")
-    state.tool("check").invoke({})
-    checked = []
-    monkeypatch.setattr(validation, "check", lambda data: checked.append(data) or [])
-    with (
-        patch.object(agent, "resolve_batch", wraps=agent.resolve_batch) as resolve,
-        patch.object(workspace, "apply_batch", wraps=workspace.apply_batch) as apply,
-    ):
-        result = state.tool("preview_text").invoke(edit(base))
-        assert set(result) == {"ok", "result", "preview_id", "book_id"}
-        assert result["result"]["changes"][0]["spine_index"] == 1
-        assert "chapter" not in result["result"]["changes"][0]
-        state.save(result["preview_id"])
-        assert resolve.call_count == apply.call_count == 1
-    assert len(checked) == 2
-    assert book.space.download_bytes(book.tenant, book.load()) == checked[1]
-
-
-@pytest.mark.parametrize("eviction", ["restart", "other_preview"])
-def test_rebuild_selected_preview(book, eviction):
-    from dataclasses import replace
-
-    from booklint.epub import inspect_book
-
-    base = book.load().version
-    state = Review(book, base, "repair")
-    ticket = state.tool("preview_text").invoke(edit(base))["preview_id"]
-    if eviction == "restart":
-        state = replace(state, candidate=None)
-    else:
-        second = edit(base)
-        second["changes"][0]["replacement"] = "马上"
-        assert state.tool("preview_text").invoke(second)["ok"]
-    state.tool("check").invoke({})
-    state.save(ticket)
-    assert inspect_book(book.load().snapshot)["chapters"][0]["paragraphs"] == [
-        "他迫不及待地出发了。"
-    ]
+    assert not hasattr(state, "save")
 
 
 def test_candidate_is_scoped_to_book_and_tenant(book):
@@ -161,8 +97,8 @@ def test_candidate_is_scoped_to_book_and_tenant(book):
     current = book.load()
     state = Review(book, current.version, "repair")
     result = state.tool("preview_text").invoke(edit(current.version))
-    patches = state.proposals[result["preview_id"]].patches()
-    cached = state.candidate
+    patches = state.proposals[result["proposal_id"]].patches()
+    cached = Candidate.prepare(current, patches)
     assert Candidate.prepare(current, patches, cached) is cached
     for key in ("tenant_id", "book_id"):
         record = replace(current.record, **{key: "other"})
@@ -194,8 +130,8 @@ def test_queue_time_does_not_spend_model_or_run_budget(book, monkeypatch):
             middleware=[queue, model_timeout(MODEL)],
         )
         result = await graph.ainvoke({"messages": [("user", "检查")]})
-        assert len(result["messages"]) == 6
-        assert elapsed == 903
+        assert len(result["messages"]) == 4
+        assert elapsed == 602
 
     asyncio.run(run())
 

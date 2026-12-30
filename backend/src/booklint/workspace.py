@@ -76,7 +76,7 @@ class CommittedVersion:
 
 @dataclass(frozen=True)
 class Candidate:
-    """One in-memory preview. Checkpoints persist only the resolved edits."""
+    """One in-memory preview scoped to its book and exact source snapshot."""
 
     tenant: str
     book_id: str

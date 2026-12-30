@@ -77,17 +77,13 @@ def test_delegate_review_commit(job, monkeypatch):
             return answer(tool("wait_agent", task_ids=[data["task_id"]]))
         if last.name == "wait_agent":
             assert data["ready"][0]["status"] == "completed", data
+            proposal = data["ready"][0]["diffs"][0]
+            assert proposal["items"][0]["change"]["original"] == "迫不急待"
             return answer(
-                tool("read_proposal", proposal_id=data["ready"][0]["proposals"][0])
+                tool("apply_proposal", proposal_id=proposal["proposal_id"], items="all")
             )
-        if last.name == "read_proposal":
-            assert data["items"][0]["change"]["original"] == "迫不急待"
-            proposal = json.loads(
-                next(m.text for m in messages if m.name == "wait_agent")
-            )["ready"][0]["proposals"][0]
-            return answer(tool("review_proposal", proposal_id=proposal, accept="all"))
-        if last.name == "review_proposal":
-            assert data["counts"]["applied"] == 1
+        if last.name == "apply_proposal":
+            assert data["applied"] == [1]
             assert len(scheduler.space.list_versions(store.tenant, book.book_id)) == 1
             return answer(tool("check"))
         return answer(done())
@@ -102,14 +98,17 @@ def test_delegate_review_commit(job, monkeypatch):
     )
     assert row["result"]["paths"]
     assert len(scheduler.space.list_versions(store.tenant, book.book_id)) == 2
-    assert {"load_skill", "read_proposal", "preview_text"} <= child_tools
+    assert {"load_skill", "preview_text"} <= child_tools
     assert not child_tools & {
         "delegate_task",
         "update_plan",
         "write_notes",
         "read_notes",
         "ask_user",
+        "apply_proposal",
+        "read_proposal",
         "review_proposal",
+        "edit_text",
         "commit_edits",
     }
     assert not scheduler.children
@@ -175,7 +174,7 @@ def test_limits_cancel_followup(job, monkeypatch):
 def test_atomic_review(job, mode):
     team = fixture_team(job, mode)
     draft = team.draft
-    version = draft.frames[0].version
+    version = draft.base.version
     with team.ledger.change() as (data, parent):
         for name in ["a", "b"]:
             data["proposals"][name] = dict(
@@ -185,34 +184,21 @@ def test_atomic_review(job, mode):
                     expected_version=version,
                     changes=[dict(edit(version)["changes"][0], start=1)],
                 ),
-                states=["pending"],
-                frame=0,
+                applied=[],
+                book_id=team.run.book_id,
                 seen=0,
             )
 
     def accept(op, key="a"):
-        return draft.review(op, key, 0, "all", [], [])
+        return draft.apply(op, key, 0, "all")
 
     if mode == "report":
         assert accept("first")["error"] == "report_only"
-        assert (
-            draft.review("reject", "a", 0, [], ["001"], [])["counts"]["rejected"] == 1
-        )
         return
-    assert (
-        draft.review("bad", "a", 0, ["001"], ["001"], [])["error"]
-        == "invalid_selection"
-    )
-    from booklint.scheduler.proposals import describe, expand_details
-
-    page = describe(team.ledger.read()["proposals"]["a"], items=["001"])
-    assert (
-        expand_details(page, draft.frames[0])["items"][0]["context"]["before"] == "他"
-    )
+    assert draft.apply("bad", "a", 0, [1, 1])["error"] == "invalid_selection"
     first = accept("first")
-    assert first == accept("first") and first["counts"]["applied"] == 1
-    assert accept("duplicate", "b")["counts"]["resolved"] == 1
-    assert len(draft.frames) == 2
+    assert first == accept("first") and first["applied"] == [1]
+    assert not accept("duplicate", "b")["ok"]
     assert draft.book.load().version != version
     assert (
         len(
@@ -222,25 +208,6 @@ def test_atomic_review(job, mode):
         )
         == 1
     )
-
-
-def test_selection_all_pages():
-    from booklint.scheduler.proposals import choose, describe
-
-    proposal = dict(
-        states=["pending"] * 55,
-        batch=dict(
-            expected_version="1" * 64,
-            changes=[dict(original="X", replacement="Y", start=i) for i in range(55)],
-        ),
-    )
-    page = describe(proposal, offset=50)
-    assert page["total"] == 55 and len(page["items"]) == 5
-    assert choose(proposal, ["g001"], [], [])[0] == {f"{i:03d}" for i in range(1, 56)}
-    yes, no = choose(proposal, "all", ["001"], ["055"])
-    assert len(yes) == 53 and "055" not in yes and no == {"001"}
-    with pytest.raises(ValueError):
-        choose(proposal, "all", ["unknown"], [])
 
 
 def test_wait_resume_shared_limit(job, monkeypatch):
@@ -299,7 +266,7 @@ def test_draft_recovery_and_new_instruction(job):
 
     team = fixture_team(job)
     draft = team.draft
-    base = draft.frames[0]
+    base = draft.base
     change = dict(edit(base.version)["changes"][0], start=1)
     with team.ledger.change() as (data, _):
         for name in ("one", "two"):
@@ -307,17 +274,18 @@ def test_draft_recovery_and_new_instruction(job):
                 task_id="t",
                 run_id="r",
                 batch=dict(expected_version=base.version, changes=[change]),
-                states=["pending"],
-                frame=0,
+                applied=[],
+                book_id=team.run.book_id,
                 seen=0,
             )
-    first = draft.review("op", "one", 0, "all", [], [])
+    first = draft.apply("op", "one", 0, "all")
     recovered = Draft(team.ledger, draft.book, base)
     assert recovered.book.load().version == first["version"]
-    assert recovered.review("op", "one", 0, "all", [], []) == first
+    assert recovered.apply("op", "one", 0, "all") == first
     store = team.scheduler.store
-    store.inbox.send(team.run.id, uuid4(), "保留原文")
-    assert recovered.review("new", "two", 0, "all", [], [])["error"] == "stale_decision"
+    store.inbox.send(team.run.id, uuid4(), "也检查标点")
+    assert not recovered.apply("new", "two", 0, "all")["ok"]
+    team.drafts[team.run.book_id] = recovered
     state = Review(recovered.book, base.version, "repair", team=team)
     from booklint.agent.review import Event
 
@@ -331,30 +299,30 @@ def test_draft_recovery_and_new_instruction(job):
         model_id="script",
         base=base.version,
         events=[],
-        decision=Decision(summary="保留原文", preview_id=None),
+        decision=Decision(summary="已修订"),
     )
     team.scheduler.publish(team.run, state, outcome)
-    assert outcome.draft_discarded and not outcome.version
-    assert len(team.scheduler.space.list_versions(store.tenant, team.run.book_id)) == 1
+    assert outcome.version == first["version"]
+    assert len(team.scheduler.space.list_versions(store.tenant, team.run.book_id)) == 2
 
 
 def test_review_conflict_rolls_back(job):
     team = fixture_team(job)
     draft = team.draft
-    version = draft.frames[0].version
+    version = draft.base.version
     change = dict(edit(version)["changes"][0], start=1)
     with team.ledger.change() as (data, _):
         data["proposals"]["p"] = dict(
             task_id="t",
             run_id="r",
-            frame=0,
-            states=["pending"] * 2,
+            book_id=team.run.book_id,
+            applied=[],
             batch=dict(expected_version=version, changes=[change, change]),
         )
-    result = draft.review("op", "p", 0, "all", [], [])
+    result = draft.apply("op", "p", 0, "all")
     assert not result["ok"]
-    assert team.ledger.read()["proposals"]["p"]["states"] == ["pending"] * 2
-    assert len(draft.frames) == 1
+    assert team.ledger.read()["proposals"]["p"]["applied"] == []
+    assert not draft.changed
 
 
 def test_version_change_during_validation(job, monkeypatch):
@@ -363,7 +331,7 @@ def test_version_change_during_validation(job, monkeypatch):
 
     team = fixture_team(job)
     draft = team.draft
-    version = draft.frames[0].version
+    version = draft.base.version
     batch = Batch(
         expected_version=version, changes=[dict(edit(version)["changes"][0], start=1)]
     )
@@ -371,11 +339,11 @@ def test_version_change_during_validation(job, monkeypatch):
         data["proposals"]["p"] = dict(
             task_id="t",
             run_id="r",
-            frame=0,
-            states=["pending"],
+            book_id=team.run.book_id,
+            applied=[],
             batch=batch.model_dump(),
         )
-    prepare = proposals.prepare
+    prepare = proposals.preview_batch
 
     def race(*args):
         result = prepare(*args)
@@ -384,11 +352,11 @@ def test_version_change_during_validation(job, monkeypatch):
         )
         return result
 
-    monkeypatch.setattr(proposals, "prepare", race)
-    result = draft.review("op", "p", 0, "all", [], [])
+    monkeypatch.setattr(proposals, "preview_batch", race)
+    result = draft.apply("op", "p", 0, "all")
     assert result["error"] == "stale_decision"
-    assert team.ledger.read()["proposals"]["p"]["states"] == ["pending"]
-    assert len(draft.frames) == 1
+    assert team.ledger.read()["proposals"]["p"]["applied"] == []
+    assert not draft.changed
 
 
 def test_worker_checkpoint_takeover(job, monkeypatch):
@@ -431,3 +399,185 @@ def test_worker_checkpoint_takeover(job, monkeypatch):
         await restored.close()
 
     asyncio.run(asyncio.wait_for(run(), 15))
+
+
+def main_review(team):
+    from booklint.agent.review import Review
+
+    return Review(
+        team.draft.book,
+        team.draft.base.version,
+        team.run.mode,
+        team=team,
+        books={k: d.book for k, d in team.drafts.items()},
+    )
+
+
+def test_direct_edit_baseline_correction_cancel(job):
+    team = fixture_team(job)
+    state = main_review(team)
+    draft = team.draft
+    base = draft.base.version
+
+    def change(original, replacement):
+        args = edit(draft.live.version)
+        args["changes"][0].update(original=original, replacement=replacement)
+        result = state.tool("preview_text").invoke(args)
+        assert result["ok"] and result["version"] == draft.live.version
+
+    change("迫不急待", "迫不及待")
+    change("出发", "出门")
+    change("出门", "出发")
+    read = state.tool("read")
+    assert "迫不及待" in read.invoke({"spine_index": 1})["result"]["items"][0]["text"]
+    assert (
+        "迫不急待"
+        in read.invoke({"spine_index": 1, "baseline": True})["result"]["items"][0][
+            "text"
+        ]
+    )
+    diff = state.tool("diff").invoke({})["result"]
+    assert (
+        diff["base"] == base and diff["target"] == draft.live.version and diff["total"]
+    )
+    assert (
+        state.tool("preview_text").invoke(edit(base))["error"]["code"]
+        == "stale_version"
+    )
+    store = team.scheduler.store
+    store.control(team.run.id, "cancel")
+    with store.cursor() as cur:
+        row = cur.execute(
+            "SELECT team,checkpoint FROM agent_runs WHERE id=%s", (team.run.id,)
+        ).fetchone()
+        assert not row["checkpoint"] and "drafts" not in row["team"]
+    assert (
+        team.scheduler.space.load_book(store.tenant, team.run.book_id).version == base
+    )
+
+
+def test_partial_proposal_after_edit_and_ambiguous_anchor(job):
+    team = fixture_team(job)
+    state = main_review(team)
+    draft = team.draft
+    args = edit(draft.base.version)
+    first = dict(args["changes"][0], start=1)
+    second = dict(first, original="出发", replacement="离开", start=6)
+    with team.ledger.change() as (data, _):
+        data["proposals"]["p"] = dict(
+            task_id="t",
+            run_id="r",
+            book_id=team.run.book_id,
+            batch=dict(expected_version=draft.base.version, changes=[first, second]),
+        )
+    args["changes"][0].update(original="他", replacement="小明")
+    assert state.tool("preview_text").invoke(args)["ok"]
+    assert draft.apply("one", "p", 0, [1])["applied"] == [1]
+    assert not draft.apply("two", "p", 0, [1])["ok"]
+    args["expected_version"] = draft.live.version
+    args["changes"][0].update(original="了", replacement="出发了")
+    assert state.tool("preview_text").invoke(args)["ok"]
+    version = draft.live.version
+    error = draft.apply("three", "p", 0, "all")
+    assert error["error"] == "anchor_ambiguous" and error["item"] == 2
+    assert draft.live.version == version
+    assert team.ledger.read()["proposals"]["p"]["applied"] == [1]
+
+
+def test_late_steering_fences_direct_edit(job):
+    team = fixture_team(job)
+    state = main_review(team)
+    team.scheduler.store.inbox.send(team.run.id, uuid4(), "检查标点")
+    tool = state.tool("preview_text")
+    assert tool.invoke(edit(state.base))["error"]["code"] == "stale_decision"
+    assert not team.draft.changed
+    state.context.seen = 1
+    assert tool.invoke(edit(state.base))["ok"]
+    assert team.draft.changed
+
+
+def test_forward_fix_can_leave_no_net_changes(job):
+    from booklint.agent.review import Decision, Outcome
+
+    team = fixture_team(job)
+    state = main_review(team)
+    tool = state.tool("preview_text")
+    assert tool.invoke(edit(state.base))["ok"]
+    args = edit(team.draft.live.version)
+    args["changes"][0].update(original="迫不及待", replacement="迫不急待")
+    assert tool.invoke(args)["ok"]
+    assert not team.draft.changed
+    outcome = Outcome(
+        model_id="script",
+        base=state.base,
+        events=state.events,
+        decision=Decision(summary="保留原文"),
+    )
+    team.scheduler.publish(team.run, state, outcome)
+    assert not outcome.version
+    assert (
+        len(
+            team.scheduler.space.list_versions(
+                team.ledger.store.tenant, team.run.book_id
+            )
+        )
+        == 1
+    )
+
+
+def test_old_journal_cannot_silently_disappear(job):
+    from booklint.scheduler.proposals import Draft, LegacyDraftError
+
+    team = fixture_team(job)
+    with team.ledger.change() as (data, _):
+        data["draft"].append(
+            {"book_id": team.run.book_id, "batch": edit(team.draft.base.version)}
+        )
+    with pytest.raises(LegacyDraftError):
+        Draft(team.ledger, team.draft.book, team.draft.base)
+
+
+def test_duplicate_direct_edit_replays_receipt(job):
+    from booklint.agent.review import active_operation
+
+    team = fixture_team(job)
+    state = main_review(team)
+    operation = active_operation.set("retry")
+    try:
+        tool = state.tool("preview_text")
+        first = tool.invoke(edit(state.base))
+        second = tool.invoke(edit(state.base))
+    finally:
+        active_operation.reset(operation)
+    assert first["version"] == second["version"] == team.draft.live.version
+    assert len(team.ledger.read()["draft"]) == 1
+
+
+def test_invalid_revision_does_not_publish(job, monkeypatch):
+    from booklint import validation
+    from booklint.agent.review import Decision, Outcome
+
+    team = fixture_team(job)
+    state = main_review(team)
+    assert state.tool("check").invoke({})["ok"]
+    assert state.tool("preview_text").invoke(edit(state.base))["ok"]
+
+    def reject(*args):
+        raise validation.RevisionRejectedError("invalid")
+
+    monkeypatch.setattr(team.scheduler.space, "validate_publication", reject)
+    outcome = Outcome(
+        model_id="script",
+        base=state.base,
+        events=state.events,
+        decision=Decision(summary="复检"),
+    )
+    team.scheduler.publish(team.run, state, outcome)
+    assert outcome.report["books"][0]["status"] == "failed"
+    assert not outcome.version
+    assert (
+        team.scheduler.space.load_book(
+            team.ledger.store.tenant, team.run.book_id
+        ).version
+        == state.base
+    )

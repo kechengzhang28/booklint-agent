@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .agent.models import ConfigurationError, load_settings
 from .library import Tenant, create_workspace, current_tenant
+from .scheduler.inbox import PublishingError
 from .scheduler.ledger import limit
 from .scheduler.report import bundle, markdown
 from .scheduler.runtime import Scheduler
@@ -218,6 +219,8 @@ async def send(key: UUID, body: Instruction, runtime: Runtime):
         item = await asyncio.to_thread(
             runtime.store.inbox.send, key, body.message_id, body.text, body.question_id
         )
+    except PublishingError as exc:
+        raise HTTPException(409, "任务已进入最终发布，请选择完成后发送") from exc
     except LookupError as exc:
         raise HTTPException(409, "任务已结束、问题已回答或消息编号冲突") from exc
     runtime.wake.set()
@@ -237,6 +240,8 @@ def edit_queue(key: UUID, body: Message, runtime: Runtime):
 def promote(key: UUID, target: UUID, runtime: Runtime):
     try:
         runtime.store.inbox.queue(key, target=target)
+    except PublishingError as exc:
+        raise HTTPException(409, "任务已进入最终发布，请选择完成后发送") from exc
     except LookupError as exc:
         raise HTTPException(
             409, "仅可向同会话、同书籍、相同授权的当前任务提前发送"

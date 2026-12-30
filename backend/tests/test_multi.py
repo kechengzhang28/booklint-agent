@@ -71,7 +71,7 @@ def test_search_then_authorize(job, monkeypatch):
         [
             tool("search_library", request_access=True),
             tool("check"),
-            AIMessage(content='{"summary":"ok","preview_id":null}'),
+            AIMessage(content='{"summary":"ok"}'),
         ]
     )
     monkeypatch.setattr(Script, "_generate", lambda *args, **kw: answer(next(steps)))
@@ -96,6 +96,14 @@ def test_batch_and_delivery(job, monkeypatch):
     other = second(sched)
     ids = [first.book_id, other.book_id]
     store = sched.store
+    validate = sched.space.validate_publication
+
+    def fail_second(tenant, base, content):
+        if base.record.book_id == ids[1]:
+            raise ValueError("invalid revision")
+        return validate(tenant, base, content)
+
+    monkeypatch.setattr(sched.space, "validate_publication", fail_second)
     session = store.create("batch")
     key = store.submit(session, None, "repair", "repair", "script", book_ids=ids)
     actions = iter(
@@ -106,7 +114,9 @@ def test_batch_and_delivery(job, monkeypatch):
             tool("check", book_id=ids[1]),
             tool("search", query="不存在", book_id=ids[0]),
             tool("read", spine_index=1, limit=1, book_id=ids[1]),
-            tool("preview_text", book_id=ids[0], **edit(first.current_version)),
+            tool("edit_text", book_id=ids[0], **edit(first.current_version)),
+            tool("search", query="不存在", book_id=ids[0]),
+            tool("edit_text", book_id=ids[1], **edit(other.current_version)),
         ]
     )
     results = []
@@ -127,10 +137,6 @@ def test_batch_and_delivery(job, monkeypatch):
                                 book_id=ids[0], location="第 1 章", reason="译名待核对"
                             )
                         ],
-                        previews={
-                            ids[0]: results[-1]["preview_id"],
-                            ids[1]: results[-1]["preview_id"],
-                        },
                         coverage=[
                             dict(goal="查找不存在", book_id=ids[0], chapters=[1]),
                             dict(goal="校对", book_id=ids[1], chapters=[1]),
@@ -189,13 +195,10 @@ def test_ranges():
     assert ranges([read(2, None), read(1, 3), read(1, 3)], {1}) == {1}
 
 
-def test_null_preview_is_not_a_write():
+def test_no_ticket_in_final_reply():
     from booklint.agent.review import Decision
 
-    decision = Decision.model_validate(
-        dict(summary="ok", previews={"first": "ticket", "second": None})
-    )
-    assert decision.previews["second"] is None
+    assert not {"preview_id", "previews", "keep_draft"} & Decision.model_fields.keys()
 
 
 def test_cross_book_child(job, monkeypatch):
@@ -248,7 +251,7 @@ def test_cross_book_child(job, monkeypatch):
             return answer(tool("check", book_id=ids[1]))
         if last.name == "check":
             return answer(
-                tool("review_proposal", proposal_id=ready["proposals"][0], accept="all")
+                tool("apply_proposal", proposal_id=ready["proposals"][0], items="all")
             )
         return answer(
             AIMessage(
@@ -319,10 +322,10 @@ def test_missing_check_feedback():
     state = SimpleNamespace(
         owners={"ticket": "book"},
         team=SimpleNamespace(
-            drafts={"book": SimpleNamespace(frames=[SimpleNamespace(version="v")])}
+            drafts={"book": SimpleNamespace(versions={"v"}, changed=True)}
         ),
         events=[],
     )
-    assert feedback(state, '{"summary":"ok","preview_id":"ticket"}') == [
+    assert feedback(state, '{"summary":"ok"}') == [
         {"book_id": "book", "missing_check": True}
     ]

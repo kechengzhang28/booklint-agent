@@ -27,7 +27,7 @@ def test_cycle_progress_and_delegation():
         warning = guard.record(
             key,
             outcome(
-                key, json.dumps(dict(preview_id=str(i), error={"code": "ambiguous"}))
+                key, json.dumps(dict(proposal_id=str(i), error={"code": "ambiguous"}))
             ),
             False,
         )
@@ -191,7 +191,7 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
             ),
             tool("delegate_task", book_ids=[other.book_id], scope="1", goal=marker),
             tool("check"),
-            tool("preview_text", **edit(book.current_version)),
+            tool("edit_text", **edit(book.current_version)),
         ]
     )
     results = []
@@ -202,23 +202,16 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
         if messages[-1].type == "tool":
             results.append(json.loads(messages[-1].text))
         step = next(actions, None)
-        return answer(
-            step
-            or AIMessage(
-                content=json.dumps(
-                    dict(summary="ignore", preview_id=results[-1]["preview_id"])
-                )
-            )
-        )
+        return answer(step or AIMessage(content=json.dumps(dict(summary="ignore"))))
 
     monkeypatch.setattr(Script, "_generate", generate)
     asyncio.run(scheduler.supervise(run))
     assert marker in json.dumps(results[0], ensure_ascii=False)
     assert results[2]["error"]["code"] == "book_out_of_scope"
     assert results[3]["error"] == results[4]["error"] == "book_out_of_scope"
-    assert "preview_id" in results[-1]
+    assert results[-1]["error"]["code"] == "report_only"
     row = store.history(session)[0]
-    assert row["status"] == "paused" and row["error"] == "ReviewError", row
+    assert row["status"] == "completed", row
     assert not row["subtasks"] and not row["grants"]
     assert Notes(store, run).read()["revision"] == 0
     for item in (book, other):
@@ -245,21 +238,14 @@ def test_batch_resume_after_first_receipt(job, monkeypatch):
             for b in books
             for action in (
                 tool("check", book_id=b.book_id),
-                tool("preview_text", book_id=b.book_id, **edit(b.current_version)),
+                tool("edit_text", book_id=b.book_id, **edit(b.current_version)),
             )
         ]
     )
-    tickets = {}
 
     def generate(self, messages, *a, **kw):
-        if messages[-1].name == "preview_text":
-            result = json.loads(messages[-1].text)
-            tickets[result["book_id"]] = result["preview_id"]
         step = next(actions, None)
-        return answer(
-            step
-            or AIMessage(content=json.dumps(dict(summary="done", previews=tickets)))
-        )
+        return answer(step or AIMessage(content=json.dumps(dict(summary="done"))))
 
     monkeypatch.setattr(Script, "_generate", generate)
     publish = report.publish_one
@@ -278,6 +264,20 @@ def test_batch_resume_after_first_receipt(job, monkeypatch):
         cur.execute("UPDATE agent_runs SET expires=now() WHERE id=%s", (run.id,))
     recovered = store.claim()
     assert list(recovered.deliveries) == ids[:1]
+    from uuid import uuid4
+
+    from booklint.scheduler.inbox import PublishingError
+
+    assert store.history(session)[0]["publishing"]
+    with pytest.raises(PublishingError):
+        store.inbox.send(run.id, uuid4(), "新要求")
+    queued = store.submit(session, None, "next", "repair", "script", book_ids=ids)
+    with pytest.raises(PublishingError):
+        store.inbox.queue(queued, target=run.id)
+    assert store.history(session)[1]["status"] == "queued"
+    scheduler.model_factory = lambda spec: pytest.fail(
+        "publication must not restart model"
+    )
     asyncio.run(scheduler.execute(recovered))
     result = store.history(session)[0]["result"]["report"]
     assert [b["status"] for b in result["books"]] == ["published", "published"]

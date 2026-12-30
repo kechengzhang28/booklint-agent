@@ -5,6 +5,10 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 
+class PublishingError(LookupError):
+    """Steering closed before this instruction arrived."""
+
+
 class ReconsiderError(RuntimeError):
     """The model decision predates an instruction or an outstanding question."""
 
@@ -19,7 +23,7 @@ def pending(questions):
 
 def locked(cur, tenant, key):
     row = cur.execute(
-        """SELECT id,session_id,book_id,book_ids,access_request,grants,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
+        """SELECT id,session_id,COALESCE(checkpoint ? 'publication',false) AS publishing,book_id,book_ids,access_request,grants,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
         FROM agent_runs WHERE tenant_id=%s AND id=%s FOR UPDATE""",
         (tenant, key),
     ).fetchone()
@@ -80,6 +84,8 @@ class Inbox:
                 if item["text"] != text or item.get("question_id") != question_id:
                     raise LookupError
                 return item
+        if row["publishing"]:
+            raise PublishingError
         if not row["started"] or row["status"] in ("cancelled", "completed"):
             raise LookupError
         message = dict(id=key, text=text, seq=len(messages) + 1)
@@ -175,6 +181,21 @@ class Inbox:
             row = self.owned(cur, run)
             self._park(
                 cur, run, "waiting" if pending(row["questions"]) else "queued", True
+            )
+
+    def begin_publication(self, run, seen, outcome):
+        # Serialize the transition with steering before validating the first book.
+        with self.store.cursor() as cur:
+            self.guard(cur, run, seen)
+            self.store._owned(
+                cur,
+                run,
+                "checkpoint=COALESCE(checkpoint,'{}'::jsonb) || %s",
+                Jsonb({"publication": outcome.model_dump(mode="json")}),
+            )
+            cur.execute(
+                "SELECT agent_emit(%s,%s,%s,'status',%s)",
+                (self.tenant, run.session_id, run.id, Jsonb({"publishing": True})),
             )
 
     def guard(self, cur, run, seen):

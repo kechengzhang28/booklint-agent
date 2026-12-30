@@ -26,6 +26,7 @@ export type Run = {
 	sent_books: string[];
 	access_request?: Access;
 	started: boolean;
+	publishing: boolean;
 	status: string;
 	mode: string;
 	autonomy: string;

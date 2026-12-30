@@ -5,7 +5,6 @@ from dataclasses import replace
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
-from langchain.tools import tool
 from langchain_core.messages import AIMessage, HumanMessage
 
 from ..agent.context import dump, visible_skills, working_messages
@@ -16,38 +15,27 @@ from ..agent.prompts import CHILD_PROMPT
 from ..agent.review import MAX_GRAPH_STEPS, Review
 from ..tools.agent import AGENT_TOOLS
 from .checkpoint import RunSaver
-from .ledger import failure
 from .policy import model_slot, summarization
-from .proposals import FrozenBook, describe
+from .proposals import FrozenBook
 from .task_tools import SKILLS, task_tools
 from .usage import ModelCalls
 
 
 def worker_tools(state):
-    @tool
-    def read_proposal(proposal_id: str, offset: int = 0):
-        """查看本轮自己的预览提案。"""
-        batch = state.proposals.get(proposal_id)
-        if not batch or offset < 0:
-            return failure("unknown_proposal")
-        return describe(
-            dict(batch=batch.model_dump(), states=["pending"] * len(batch.changes)),
-            offset,
-        )
-
     shared = [t for t in task_tools(None, state.context) if t.name == "load_skill"]
-    return [state.tool(name) for name in AGENT_TOOLS] + shared + [read_proposal]
+    return [state.tool(name) for name in AGENT_TOOLS] + shared
 
 
 async def perform(team, task_id, item, history):
     scheduler = team.scheduler
     spec = team.selection.subagent
     key = item["run_id"]
+    data = await asyncio.to_thread(team.ledger.read)
     books = {
         k: FrozenBook(
-            scheduler.space, scheduler.store.tenant, k, team.drafts[k].frames[i]
+            scheduler.space, scheduler.store.tenant, k, team.drafts[k].frozen(data, i)
         )
-        for k, i in item["frames"].items()
+        for k, i in item["snapshots"].items()
     }
     book = next(iter(books.values()))
     frame = book.view

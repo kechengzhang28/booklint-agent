@@ -9,7 +9,7 @@ import psycopg
 from ..agent.context import dump
 from ..agent.guard import protection
 from ..agent.models import Settings, create_model
-from ..agent.review import Review, review_book
+from ..agent.review import Outcome, Review, review_book
 from ..tools.revisions import BookContext
 from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
@@ -53,21 +53,32 @@ class Scheduler:
         publish(self, run, state, outcome)
 
     async def execute(self, run: Run):
-        selection = self.settings.resolve(
-            main=run.model_id,
-            compression=run.compression_model_id,
-            subagent=run.subagent_model_id,
+        publication = (run.checkpoint or {}).get("publication")
+        selection = (
+            None
+            if publication
+            else self.settings.resolve(
+                main=run.model_id,
+                compression=run.compression_model_id,
+                subagent=run.subagent_model_id,
+            )
         )
         book = BookContext(self.space, self.store.tenant, run.book_id)
         team = await asyncio.to_thread(Team, self, run, selection, book, None)
         books = {k: d.book for k, d in team.drafts.items()}
         state = Review(
             team.draft.book if team.draft else book,
-            team.draft.frames[0].version if team.draft else "",
+            team.draft.base.version if team.draft else "",
             run.mode,
             team=team,
             books=books,
         )
+        if publication:
+            outcome = Outcome.model_validate(publication)
+            state.context.seen = run.checkpoint.get("context", {}).get("seen", 0)
+            state.events = outcome.events
+            await asyncio.to_thread(self.publish, run, state, outcome)
+            return
         try:
             await team.start()
             await self.run_parent(run, state, selection)

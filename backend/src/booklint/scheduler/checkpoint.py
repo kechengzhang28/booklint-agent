@@ -1,4 +1,4 @@
-"""Latest complete LangGraph step plus the preview capabilities for that step."""
+"""Graph progress and child proposals. Parent drafts advance independently under the same lease."""
 
 import asyncio
 from base64 import b64decode, b64encode
@@ -23,7 +23,7 @@ class RunSaver(BaseCheckpointSaver):
             state.events = [Event.model_validate(e) for e in self.latest["events"]]
             state.proposals = {
                 key: Batch.model_validate(b)
-                for key, b in self.latest["proposals"].items()
+                for key, b in self.latest.get("proposals", {}).items()
             }
             state.owners = self.latest.get("owners", {})
 
@@ -57,7 +57,7 @@ class RunSaver(BaseCheckpointSaver):
             metadata=metadata,
             events=[e.model_dump() for e in self.state.events],
             owners=self.state.owners,
-            bases={k: d.frames[0].version for k, d in self.state.team.drafts.items()}
+            bases={k: d.base.version for k, d in self.state.team.drafts.items()}
             if self.state.team
             else {},
             proposals={

@@ -119,6 +119,7 @@ type Props = {
 	permit: (b: boolean) => void;
 	active: boolean;
 	queue: boolean;
+	publishing?: boolean;
 	later: (b: boolean) => void;
 };
 const modes = [
@@ -226,6 +227,7 @@ export function Composer(p: Props) {
 				{p.active && (
 					<Select
 						size="small"
+						disabled={p.publishing}
 						value={p.queue ? "queue" : "steer"}
 						options={[
 							{ value: "steer", label: "引导当前任务" },

@@ -94,7 +94,10 @@ def test_recover_before_commit(job, monkeypatch):
         sched.space, store.tenant, sched.settings, sched.model_factory
     )
     recovered = restarted.store.claim()
-    assert recovered.checkpoint["proposals"] and recovered.lease != first.lease
+    assert (
+        recovered.checkpoint["publication"]["decision"]["summary"]
+        and recovered.lease != first.lease
+    )
     with pytest.raises(LostLeaseError):
         store.save(first, {})
 
@@ -178,7 +181,7 @@ def test_resume_between_tools_and_model(job, monkeypatch):
     assert observed == ["human", "tool", "tool", "tool"]
     assert [e["name"] for e in store.history(session)[0]["result"]["events"]] == [
         "check",
-        "preview_text",
+        "edit_text",
     ]
 
 
@@ -284,9 +287,7 @@ def test_task_context_graph(job, monkeypatch):
                 content="", tool_calls=[dict(name=name, args=params, id=str(i))]
             )
         else:
-            answer = AIMessage(
-                content=json.dumps(dict(summary="完成", preview_id=None))
-            )
+            answer = AIMessage(content=json.dumps(dict(summary="完成")))
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
     monkeypatch.setattr(Script, "_generate", respond)
@@ -350,9 +351,7 @@ def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
                     content="", tool_calls=[dict(name="check", args={}, id="2")]
                 )
             else:
-                answer = AIMessage(
-                    content=json.dumps(dict(summary="ok", preview_id=None))
-                )
+                answer = AIMessage(content=json.dumps(dict(summary="ok")))
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
     monkeypatch.setattr(Script, "_generate", generate)
@@ -404,11 +403,8 @@ def test_scheduled_review(job, mode, accept):
     store.submit(session, record.book_id, "校对", mode, "script")
     asyncio.run(scheduler.supervise(store.claim()))
     row = store.history(session)[0]
-    if mode == "report" and accept:
-        assert row["status"] == "paused"
-    else:
-        assert row["status"] == "completed"
-        assert row["result"]["report"]["usage"]["calls"] == 3
+    assert row["status"] == "completed", row
+    assert row["result"]["report"]["usage"]["calls"] == 2 + int(accept)
     assert len(scheduler.space.list_versions(store.tenant, record.book_id)) == 1 + int(
         mode == "repair" and accept
     )

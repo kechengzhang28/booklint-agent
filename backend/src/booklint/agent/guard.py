@@ -13,7 +13,7 @@ REPETITIONS = 3
 BLOCK_LIMIT = 2
 # Keep history bounded even for very long books. Only fingerprints are stored.
 WINDOW = MAX_PERIOD * REPETITIONS
-TRANSIENT = {"request_id", "preview_id", "timestamp", "elapsed_ms", "duration_ms"}
+TRANSIENT = {"request_id", "proposal_id", "timestamp", "elapsed_ms", "duration_ms"}
 ADVICE = "工具与结果连续重复。换章节或游标、读取候选上下文、复用已有子任务，或说明未完成范围后结束。"
 
 
@@ -103,7 +103,7 @@ def signature(state, call):
     ):
         args["book_ids"] = sorted(set(args["book_ids"]))
     versions = (
-        {k: d.frames[-1].version for k, d in state.team.drafts.items()}
+        {k: d.live.version for k, d in state.team.drafts.items()}
         if state.team
         else state.base
     )
@@ -145,7 +145,7 @@ def protection(state):
                 return result
             warning = guard.record(key, data, delegate)
             if (
-                name == "review_proposal"
+                (name == "apply_proposal" or name.startswith("edit_"))
                 and isinstance(data, dict)
                 and data.get("ok")
                 and data.get("version")

@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from ..agent.review import ReviewError, checked
 from ..epub import inspect_book
-from ..storage import BookNotFoundError, StorageError
+from ..storage import BookNotFoundError, StorageError, VersionConflictError
 from ..validation import CheckUnavailableError
 
 
@@ -122,19 +122,12 @@ def feedback(state, text):
             {"invalid_final_json": e["loc"], "expected": e["type"]}
             for e in exc.errors(include_input=False)[:6]
         ]
-    requested = {key for key, ticket in decision.previews.items() if ticket}
-    if decision.preview_id:
-        requested.add(state.owners.get(decision.preview_id))
-    requested.update(
-        key for key, draft in state.team.drafts.items() if len(draft.frames) > 1
-    )
+    requested = {key for key, draft in state.team.drafts.items() if draft.changed}
     gaps = [
         dict(book_id=k, missing_check=True)
         for k in state.team.drafts
         if k in requested
-        and not checked(
-            state.events, k, {frame.version for frame in state.team.drafts[k].frames}
-        )
+        and not checked(state.events, k, state.team.drafts[k].versions)
     ]
     if not decision.coverage:
         return gaps[:16]
@@ -143,7 +136,7 @@ def feedback(state, text):
         model_id="", base=state.base, decision=decision, events=state.events
     )
     for key, draft in state.team.drafts.items():
-        record = coverage(key, draft.frames[-1], outcome, data)
+        record = coverage(key, draft.live, outcome, data)
         for goal, detail in record["goals"].items():
             if (detail["missing"] or detail["failed"]) and not detail["reasons"]:
                 gaps.append(
@@ -158,7 +151,7 @@ def feedback(state, text):
 
 
 def row_for(key, draft, outcome, team):
-    frame = draft.frames[-1]
+    frame = draft.live
     checks = [
         e for e in outcome.events if e.book_id == key and e.name == "check" and e.ok
     ]
@@ -167,12 +160,12 @@ def row_for(key, draft, outcome, team):
     counts = defaultdict(int)
     for p in team.get("proposals", {}).values():
         if p.get("book_id") == key:
-            for status in p["states"]:
-                counts[status] += 1
+            counts["proposed"] += len(p["batch"]["changes"])
+            counts["applied"] += len(p.get("applied", []))
     return dict(
         book_id=key,
         title=frame.record.title,
-        base=draft.frames[0].version,
+        base=draft.base.version,
         version=frame.version,
         format=summary,
         coverage=coverage(key, frame, outcome, team),
@@ -190,9 +183,9 @@ def row_for(key, draft, outcome, team):
     )
 
 
-def publish_one(scheduler, run, state, outcome, draft, row, ticket, complete):
+def publish_one(scheduler, run, state, outcome, draft, row, complete):
     key = draft.book.book_id
-    base = draft.frames[0].version
+    base = draft.base.version
 
     def commit(cur, version):
         row.update(
@@ -203,24 +196,13 @@ def publish_one(scheduler, run, state, outcome, draft, row, ticket, complete):
         )
         complete(cur)
 
-    def direct(cur, version, paths):
-        outcome.paths = list(paths)
-        commit(cur, version)
-
-    if len(draft.frames) > 1 or ticket:
-        if not checked(state.events, key, {frame.version for frame in draft.frames}):
+    if draft.changed:
+        if not checked(state.events, key, draft.versions):
             raise ReviewError("missing_check")
-        if ticket and state.owners.get(ticket) != key:
-            raise ReviewError("wrong_book")
-        from dataclasses import replace
-
-        scoped = replace(state, book=draft.book, base=base)
-        if len(draft.frames) > 1:
-            draft.publish(scoped, outcome, ticket, commit)
-        else:
-            scoped.save(ticket, direct)
+        draft.publish(state, outcome, commit)
     else:
-        draft.book.load()
+        if draft.book.space.load_book(draft.book.tenant, key).version != base:
+            raise VersionConflictError("书库版本变化")
         with scheduler.store.cursor() as cur:
             complete(cur)
 
@@ -232,7 +214,8 @@ def publish(scheduler, run, state, outcome):
     data = team.ledger.read()
     rows = dict(team.deliveries)
     keys = run.book_ids or []
-    original = outcome.decision.preview_id
+    if "publication" not in (run.checkpoint or {}):
+        scheduler.store.inbox.begin_publication(run, state.context.seen, outcome)
 
     def finish(cur):
         scheduler.store.inbox.guard(cur, run, state.context.seen)
@@ -266,9 +249,6 @@ def publish(scheduler, run, state, outcome):
             )
             continue
         row = rows[key] = row_for(key, draft, outcome, data)
-        ticket = outcome.decision.previews.get(key)
-        if original and state.owners.get(original, run.book_id) == key:
-            ticket = original
         outcome.paths = []
         try:
             publish_one(
@@ -278,7 +258,6 @@ def publish(scheduler, run, state, outcome):
                 outcome,
                 draft,
                 row,
-                ticket,
                 lambda cur: save_receipt(cur, scheduler, run, state, rows, finish),
             )
         except (
@@ -296,7 +275,11 @@ def publish(scheduler, run, state, outcome):
                 paths=[],
             )
             if len(keys) == 1:
-                raise
+                if isinstance(exc, (CheckUnavailableError, OSError)):
+                    raise
+                with scheduler.store.cursor() as cur:
+                    finish(cur)
+                return
         if len(keys) == 1:
             return
     with scheduler.store.cursor() as cur:

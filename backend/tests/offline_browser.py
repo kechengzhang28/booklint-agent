@@ -39,7 +39,7 @@ def test_local_ui(job, monkeypatch):
                 return answer(done())
             return answer(
                 tool(
-                    "preview_source",
+                    "edit_source",
                     expected_version=result["result"]["version"],
                     changes=[
                         dict(
@@ -51,13 +51,7 @@ def test_local_ui(job, monkeypatch):
                     ],
                 )
             )
-        return answer(
-            AIMessage(
-                content=json.dumps(
-                    dict(summary="已预览", preview_id=result["preview_id"])
-                )
-            )
-        )
+        return answer(AIMessage(content=json.dumps(dict(summary="已修订"))))
 
     monkeypatch.setattr(Script, "_generate", respond)
 
@@ -102,6 +96,17 @@ def test_local_ui(job, monkeypatch):
 def interaction(scheduler, first, port, monkeypatch):
     store = scheduler.store
     ids = [first.book_id, second(scheduler).book_id]
+    validate = scheduler.space.validate_publication
+
+    release = threading.Event()
+
+    def validate_one(tenant, base, content):
+        assert release.wait(45)
+        if base.record.book_id == ids[1]:
+            raise ValueError("invalid revision")
+        return validate(tenant, base, content)
+
+    monkeypatch.setattr(scheduler.space, "validate_publication", validate_one)
     session = store.create("等待用户")
     batch = store.create("部分交付")
     actions = iter(
@@ -110,7 +115,12 @@ def interaction(scheduler, first, port, monkeypatch):
             done(),
             tool("check", book_id=ids[0]),
             tool("check", book_id=ids[1]),
-            tool("preview_text", book_id=ids[0], **edit(first.current_version)),
+            tool("edit_text", book_id=ids[0], **edit(first.current_version)),
+            tool(
+                "edit_text",
+                book_id=ids[1],
+                **edit(scheduler.space.load_book(store.tenant, ids[1]).version),
+            ),
         ]
     )
 
@@ -118,14 +128,7 @@ def interaction(scheduler, first, port, monkeypatch):
         action = next(actions, None)
         if action:
             return answer(action)
-        ticket = json.loads(messages[-1].text)["preview_id"]
-        return answer(
-            AIMessage(
-                content=json.dumps(
-                    dict(summary="修订", previews=dict.fromkeys(ids, ticket))
-                )
-            )
-        )
+        return answer(done())
 
     monkeypatch.setattr(Script, "_generate", respond)
     store.submit(session, first.book_id, "请先确认", "report", "script")
@@ -145,6 +148,20 @@ def interaction(scheduler, first, port, monkeypatch):
         page.locator(".agent-turn").get_by_text("已完成", exact=True).first.wait_for()
         store.submit(batch, None, "校对两本书", "repair", "script", book_ids=ids)
         nav.get_by_text("部分交付", exact=True).click()
+        try:
+            page.get_by_text("发布中", exact=True).wait_for()
+            expect(page.locator(".agent-compose .ant-select-disabled")).to_contain_text(
+                "完成后发送"
+            )
+            page.get_by_label("描述任务").fill("排队复核")
+            page.get_by_role("button", name="发送", exact=True).click()
+            expect(page.locator(".agent-compose")).to_contain_text("排队复核")
+            assert store.history(batch)[1]["status"] == "queued"
+            expect(page.get_by_text("立即引导", exact=True)).to_have_count(0)
+            page.get_by_role("button", name=re.compile(r"^撤\s*回$")).click()
+            expect(page.locator(".agent-compose")).not_to_contain_text("排队复核")
+        finally:
+            release.set()
         page.locator(".agent-turn").get_by_text(
             "处理失败", exact=False
         ).first.wait_for()

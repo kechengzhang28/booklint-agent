@@ -58,7 +58,7 @@ booklint-agent/
 │   │   ├── scheduler/           # 后台持久化调度与多 Agent 编排
 │   │   │   ├── runtime.py       # 独立进程内调度循环与租约接管
 │   │   │   ├── sessions.py      # 会话历史与 FIFO 任务认领
-│   │   │   ├── checkpoint.py    # LangGraph 步骤检查点与预览凭证
+│   │   │   ├── checkpoint.py    # LangGraph 步骤检查点与子任务提案
 │   │   │   ├── inbox.py         # 运行中引导、提问挂起/唤醒与 SSE 事件日志
 │   │   │   ├── policy.py        # 单次任务的上下文与自主模式策略
 │   │   │   ├── task_tools.py    # 计划、便签、技能与 ask_user 工具
@@ -68,7 +68,7 @@ booklint-agent/
 │   │   │   ├── worker.py        # 冻结快照的只读子 Agent LangGraph
 │   │   │   ├── management.py    # delegate_task、send_message、wait_agent、cancel_task 与提案工具
 │   │   │   ├── ledger.py        # 父任务租约围栏与子任务账本
-│   │   │   ├── proposals.py     # 基于版本基线的私有草稿与提案回放
+│   │   │   ├── proposals.py     # 基于版本基线的私有草稿与提案应用
 │   │   │   ├── report.py        # 覆盖范围核对、Markdown 报告与 ZIP 交付打包
 │   │   │   ├── stream.py        # 受控流式输出（仅公开摘要字段）
 │   │   │   └── usage.py         # agent_model_calls 逐次调用持久化与汇总
@@ -125,7 +125,7 @@ booklint-agent/
 ## 核心调用关系
 
 - **后台调度与交付**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），使用 LangChain 原生摘要压缩历史，并持久化检查点和 SSE 事件（`agent_events`）；异常退出在租约到期后接管，连续三次过期或执行报错则暂停。
-- **主子 Agent 协作**：子任务在 `worker.py` 中基于冻结快照运行，仅可调用只读、预览和技能加载工具；主 Agent 通过 `read_proposal` 与 `review_proposal` 审阅提案并写入私有草稿，任务结束时统一复检有净变化的版本并在事务内提交工作版本。
+- **主子 Agent 协作**。子任务从委派时的只读快照生成提案，结果附带摘要、条目编号和差异。主 Agent 用 `apply_proposal` 选择全部或部分条目，复用直接编辑的工作副本写入逻辑。快照改变后重新检查唯一原文锚点和文件依赖。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用写入 `agent_model_calls`，独立于检查点和最终报告，中断任务也能保留已知 Token。
 - **持久化书库与批量操作**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`；`shelf.py` 负责封面读取、批量 ZIP 导出及在锁保护下校验活动任务占用后的事务性删除。
 - **独立校验**：实验框架通过 `/api/epub/validate` 对上传内容执行 EPUBCheck，不写入书库。
@@ -149,8 +149,8 @@ booklint-agent/
 
 ## 编辑工具与写入边界
 
-- **预览复用**。正文和源码命中均返回 `original`，正文使用 `spine_index`。单项修改也走 `apply_batch` 和 `commit_batch`。模型预览只解析一次锚点，服务端保存解析后的批次。每个 Review 最多保留最近一次候选，只有租户、书籍、基准版本和完整补丁序列都相同才复用文件级快照。检查点不保存候选内容。恢复后按已解析批次重新生成候选，无需重新匹配原文。
+- **任务工作副本**。每个任务按书保存基准版本和最新 CAS 清单。PostgreSQL 在同一事务中登记清单与操作回执。重启后按清单加载，重放已完成操作不重复写入。追加指令保留已写入的草稿，过期决策不能继续写入。取消清除未发布草稿引用。
 - **预览与提交分离**。内部工具 `edit` 只生成预览，调度器按权限与版本检查发布修改。HTTP 不提供直接提交补丁的入口。
-- **模型侧隔离**：`tools/agent.py` 仅开放 `6` 个只读工具和 `5` 个预览工具，经 `tools/anchors.py` 解析原文锚点后复用 `preview_batch`，不暴露 `edit` 或 `commit_edits`。
+- **模型侧隔离**。主 Agent 的 `edit_*` 只推进工作副本，子 Agent 的 `preview_*` 只生成提案。最终发布前锁定指令序号，发布期间仅允许排队。运行时检查每本书的净变化、权限、校验结果和基准版本，重启后按逐书回执继续，无需再次推理。
 - **多书授权隔离**：`search_library` 只返回书目元数据；新增内容访问必须经用户通过 `POST /api/sessions/runs/{run}/references/{token}` 确认（即使 `automatic` 模式也不例外）。
 - **身份边界**：租户由服务端依赖提供，HTTP 参数与请求头不能切换租户；当前免登录实例仅限本机，未实现账号登录体系。

@@ -1,13 +1,13 @@
-"""Rebuild a private draft from a versioned base and an ordered journal of validated batches."""
+"""One durable working snapshot per book. Only the parent can advance it."""
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from threading import RLock
 
-from ..storage import VersionConflictError
+from ..storage import StoredObject, VersionConflictError
 from ..storage.cas import ObjectStore
-from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote, locate
-from ..tools.revisions import Batch, BookContext, Edit, SourceEdit
-from ..workspace import Candidate, LoadedBook
+from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote
+from ..tools.revisions import Batch, BookContext, Edit, SourceEdit, preview_batch
+from ..workspace import LoadedBook
 from .inbox import pending
 from .ledger import failure
 
@@ -24,267 +24,203 @@ class FrozenBook(BookContext):
 
 @dataclass(frozen=True)
 class DraftBook(BookContext):
-    frames: list[LoadedBook]
+    draft: "Draft"
 
     def load(self, version=None):
-        if version and version != self.frames[-1].version:
+        if version and version == self.draft.base.version:
+            return self.draft.base
+        if version and version != self.draft.live.version:
             return super().load(version)
-        if super().load().version != self.frames[0].version:
-            raise VersionConflictError("书库版本变化，请重新检查")
-        return self.frames[-1]
+        return self.draft.live
 
 
-def advance(frame, batch, candidate=None):
-    revision = Candidate.prepare(frame, batch.patches(), candidate).revision
-    return replace(
-        frame, snapshot=revision.snapshot, version=revision.snapshot.version
-    ), list(revision.paths)
-
-
-def describe(proposal, offset=0, limit=20, status=None, items=None):
-    rows = []
-    groups = {}
-    for n, change in enumerate(proposal["batch"]["changes"]):
-        key = f"{n + 1:03d}"
-        state = proposal["states"][n]
-        signature = (
-            (change.get("original"), change.get("replacement"))
-            if "original" in change
-            else (key,)
-        )
-        group = groups.setdefault(signature, "g" + key)
-        if (status and status != state) or (
-            items and key not in items and group not in items
-        ):
-            continue
-        detail = (
-            change
-            if items
-            else {k: v[:120] if isinstance(v, str) else v for k, v in change.items()}
-        )
-        rows.append(dict(id=key, group=group, status=state, change=detail))
-    end = offset + limit
+def proposal_diff(key, proposal):
     return dict(
-        ok=True,
+        proposal_id=key,
+        book_id=proposal["book_id"],
         base=proposal["batch"]["expected_version"],
-        total=len(rows),
-        items=rows[offset:end],
-        next=end if end < len(rows) else None,
+        items=[
+            dict(id=i, change=change)
+            for i, change in enumerate(proposal["batch"]["changes"], 1)
+            if i not in proposal.get("applied", [])
+        ],
     )
 
 
-def choose(proposal, accept, reject, defer):
-    entries = describe(proposal, limit=len(proposal["states"]))["items"]
-    ids = {row["id"] for row in entries if row["status"] == "pending"}
-
-    def expand(values):
-        chosen = set()
-        for value in values:
-            matches = {
-                r["id"]
-                for r in entries
-                if value in (r["id"], r["group"]) and r["id"] in ids
-            }
-            if not matches:
-                raise ValueError
-            chosen.update(matches)
-        return chosen
-
-    no = expand(reject)
-    later = expand(defer)
-    yes = ids - no - later if accept == "all" else expand(accept)
-    if no & later or yes & (no | later) or not (no | later | yes):
-        raise ValueError
-    return yes, no
-
-
-def expand_details(page, frame):
-    resolver = Resolver(frame.snapshot)
-    for row in page["items"]:
-        change = row["change"]
-        if "original" not in change:
-            continue
-        schema = TextQuote if "spine_index" in change else SourceQuote
-        _, text, key = resolver.scope(schema.model_validate(change), int(row["id"]) - 1)
-        start = change[key]
-        end = start + len(change["original"])
-        row["context"] = {
-            "before": text[max(0, start - 40) : start],
-            "after": text[end : end + 40],
-        }
-    return page
-
-
-def relocate(base, live, change, index):
-    if base.version == live.version:
-        return change
-    if not isinstance(change, (Edit, SourceEdit)):
-        if base.snapshot.files.get(change.path) != live.snapshot.files.get(change.path):
-            raise ValueError("文件状态已变化")
-        return change
-    body = isinstance(change, Edit)
-    quote = (TextQuote if body else SourceQuote).model_validate(change.model_dump())
-    before, after = Resolver(base.snapshot), Resolver(live.snapshot)
-    _, old, field = before.scope(quote, index)
-    _, new, _ = after.scope(quote, index)
-    if (
-        body
-        and before.chapters[change.spine_index - 1]["path"]
-        != after.chapters[change.spine_index - 1]["path"]
-    ):
-        raise ValueError("章节路径变化")
-    if old == new:
-        return change
-    pos = getattr(change, field)
-    stop = pos + len(change.original)
-    if new == old[:pos] + change.replacement + old[stop:]:
-        return None
-    offset = locate(new, quote.model_copy(update={field: None}), field, index)
-    left = old[max(0, pos - 6) : pos]
-    right = old[stop : stop + 6]
-    if not new[:offset].endswith(left) or not new[
-        offset + len(change.original) :
-    ].startswith(right):
-        raise ValueError("锚点上下文变化")
-    return change.model_copy(update={field: offset})
-
-
-def prepare(proposal, base, live, yes, no):
+def select_changes(batch, ids, base, live):
+    resolver = Resolver(live.snapshot)
+    before = Resolver(base.snapshot)
     changes = []
-    index = 0
-    try:
-        batch = Batch.model_validate(proposal["batch"])
-        for index, change in enumerate(batch.changes):
-            key = f"{index + 1:03d}"
-            if key in no:
-                proposal["states"][index] = "rejected"
-            if key in yes:
-                item = relocate(base, live, change, index)
-                proposal["states"][index] = "resolved" if item is None else "applied"
-                if item is not None:
-                    changes.append(item)
-        if not changes:
-            return None
-        selected = Batch(expected_version=live.version, changes=changes)
-        frame, paths = advance(live, selected)
-        return frame, dict(
-            batch=selected.model_dump(), paths=paths, version=frame.version
-        )
-    except (ValueError, AgentInputError, KeyError, IndexError) as exc:
-        raise ProposalError(
-            failure(
-                getattr(exc, "code", "conflict"),
-                item=f"{index + 1:03d}",
-                base=base.version,
-                current=live.version,
-                details=getattr(exc, "details", {}),
-            )
-        ) from exc
+    for index in ids:
+        change = batch.changes[index - 1]
+        if base.version != live.version:
+            if isinstance(change, (Edit, SourceEdit)):
+                if isinstance(change, Edit):
+                    chapter = change.spine_index - 1
+                    if (
+                        before.chapters[chapter]["path"]
+                        != resolver.chapters[chapter]["path"]
+                    ):
+                        raise AgentInputError(
+                            "chapter_changed", "章节路径变化", "请重新检查章节", index
+                        )
+                    quote = TextQuote.model_validate(
+                        change.model_dump(exclude={"start"})
+                    )
+                else:
+                    quote = SourceQuote.model_validate(
+                        change.model_dump(exclude={"column"})
+                    )
+                change = type(change).model_validate(resolver.resolve(quote, index))
+            elif base.snapshot.files.get(change.path) != live.snapshot.files.get(
+                change.path
+            ):
+                raise AgentInputError(
+                    "file_changed", "文件发生变化", "请重新检查文件", index
+                )
+        changes.append(change)
+    return Batch(expected_version=live.version, changes=changes)
 
 
-class ProposalError(ValueError):
-    def __init__(self, result):
-        self.result = result
+class LegacyDraftError(RuntimeError):
+    """Never silently lose an in-flight pre-snapshot journal on upgrade."""
 
 
 class Draft:
-    def __init__(self, ledger, book, current):
+    def __init__(self, ledger, book, current, data=None):
         self.ledger = ledger
         self.lock = RLock()
-        self.frames = [current]
-        self.book = DraftBook(book.space, book.tenant, book.book_id, self.frames)
-        for record in self.journal(ledger.read()):
-            frame, _ = advance(self.frames[-1], Batch.model_validate(record["batch"]))
-            if frame.version != record["version"]:
-                raise VersionConflictError("工作副本不一致")
-            self.frames.append(frame)
-
-    def journal(self, data):
-        return [
-            r
+        self.base = current
+        self.book = DraftBook(book.space, book.tenant, book.book_id, self)
+        self.cas = ObjectStore(book.space.store.root, book.tenant)
+        if data is None:
+            data = ledger.read()
+        record = data.get("drafts", {}).get(book.book_id)
+        if not record and any(
+            "batch" in r and r.get("book_id", ledger.run.book_id) == book.book_id
             for r in data.get("draft", [])
-            if r.get("book_id", self.ledger.run.book_id) == self.book.book_id
-        ]
+        ):
+            raise LegacyDraftError("旧版未发布草稿需要在原版本完成或取消")
+        if record and record["base"] != current.version:
+            raise VersionConflictError("工作副本基准已变化")
+        self.live = self.restore(record["stored"]) if record else current
+        self.versions = {current.version, self.live.version}
+        self.versions.update(
+            r["version"]
+            for r in data.get("draft", [])
+            if r.get("book_id") == book.book_id
+        )
 
-    def review(self, op, key, seen, accept, reject, defer):
+    def restore(self, reference):
+        if reference["version"] == self.base.version:
+            return self.base
+        stored = StoredObject(**reference)
+        return replace(
+            self.base,
+            stored=stored,
+            version=stored.version,
+            snapshot=self.cas.load(stored),
+        )
+
+    def frozen(self, data, version):
+        if version == self.base.version:
+            return self.base
+        return self.restore(data["frozen"][self.book.book_id][version])
+
+    @property
+    def changed(self):
+        return self.live.snapshot.files != self.base.snapshot.files
+
+    def apply(self, op, key, seen, items):
         with self.lock:
-            team = self.ledger.read()
-            if op in team.get("ops", {}):
-                return team["ops"][op]
-            proposal = team.get("proposals", {}).get(key)
-            if (
-                not proposal
-                or proposal.get("book_id", self.ledger.run.book_id) != self.book.book_id
-            ):
+            data = self.ledger.read()
+            if op in data.get("ops", {}):
+                return data["ops"][op]
+            proposal = data.get("proposals", {}).get(key)
+            if not proposal or proposal["book_id"] != self.book.book_id:
                 return failure("unknown_proposal")
-            try:
-                yes, no = choose(proposal, accept, reject, defer)
-            except ValueError:
+            batch = Batch.model_validate(proposal["batch"])
+            remaining = set(range(1, len(batch.changes) + 1)) - set(
+                proposal.get("applied", [])
+            )
+            ids = sorted(remaining) if items == "all" else items
+            if not ids or len(set(ids)) != len(ids) or not set(ids) <= remaining:
                 return failure("invalid_selection")
-            if yes and self.ledger.run.mode != "repair":
-                return failure("report_only")
-            live = self.book.load()
             try:
-                result = prepare(
-                    proposal, self.frames[proposal["frame"]], live, yes, no
+                base = self.frozen(data, batch.expected_version)
+                selected = select_changes(batch, ids, base, self.live)
+                preview = preview_batch(self.live, selected)
+            except AgentInputError as exc:
+                return failure(
+                    exc.code,
+                    item=exc.index,
+                    details=exc.details,
+                    next_step=exc.next_step,
                 )
-            except ProposalError as exc:
-                return exc.result
-            with self.ledger.change(check_book=self.book.book_id) as (latest, parent):
+            except (ValueError, KeyError, IndexError):
+                return failure("conflict", items=ids, current=self.live.version)
+            return self.write(op, seen, preview, key, ids)
+
+    def write(self, op, seen, preview, proposal=None, items=None):
+        with self.lock:
+            if self.ledger.run.mode != "repair":
+                return failure("report_only")
+            if preview.batch.expected_version != self.live.version:
+                return failure("stale_version")
+            revision = preview.candidate.revision
+            stored = (
+                self.base.stored
+                if revision.snapshot.files == self.base.snapshot.files
+                else self.cas.persist(revision.snapshot)
+            )
+            book_id = self.book.book_id
+            frame = self.restore(asdict(stored))
+            with self.ledger.change(check_book=book_id) as (data, parent):
+                if op in data["ops"]:
+                    return data["ops"][op]
+                drafts = data.setdefault("drafts", {})
+                previous = (
+                    drafts.get(book_id, {})
+                    .get("stored", {})
+                    .get("version", self.base.version)
+                )
                 if (
-                    parent["library_version"] != self.frames[0].version
-                    or len(self.journal(latest)) != len(self.frames) - 1
+                    previous != self.live.version
+                    or parent["library_version"] != self.base.version
                     or len(parent["instructions"]) != seen
+                    or parent["publishing"]
                 ):
                     return failure("stale_decision")
-                if yes and pending(parent["questions"]):
+                if pending(parent["questions"]) or parent["access_request"]:
                     return failure("question_pending")
-                if result:
-                    frame, entry = result
-                    latest["draft"].append(
-                        dict(
-                            entry, proposal_id=key, seen=seen, book_id=self.book.book_id
-                        )
+                if proposal:
+                    data["proposals"][proposal].setdefault("applied", []).extend(items)
+                drafts[book_id] = dict(base=self.base.version, stored=asdict(stored))
+                data["draft"].append(
+                    dict(
+                        book_id=book_id,
+                        proposal_id=proposal,
+                        seen=seen,
+                        version=frame.version,
+                        paths=list(revision.paths),
                     )
-                latest["proposals"][key] = proposal
-                counts = {
-                    s: proposal["states"].count(s)
-                    for s in ("pending", "applied", "resolved", "rejected")
-                }
+                )
                 reply = dict(
                     ok=True,
-                    counts=counts,
-                    book_id=self.book.book_id,
-                    version=frame.version if result else live.version,
+                    book_id=book_id,
+                    version=frame.version,
+                    paths=list(revision.paths),
                 )
-                latest.setdefault("decisions", {})[op] = dict(
-                    proposal_id=key,
-                    book_id=self.book.book_id,
-                    accepted=sorted(yes),
-                    rejected=sorted(no),
-                    deferred=defer,
-                    seen=seen,
-                    version=reply["version"],
-                )
-                latest["ops"][op] = reply
-            if result:
-                self.frames.append(frame)
+                if proposal:
+                    reply.update(proposal_id=proposal, applied=items)
+                data["ops"][op] = reply
+            self.live = frame
+            self.versions.add(frame.version)
             return reply
 
-    def publish(self, state, outcome, ticket, complete):
-        live = self.book.load()
-        base = self.frames[0]
-        journal = self.journal(self.ledger.read())
-        superseded = any(entry["seen"] != state.context.seen for entry in journal)
-        if outcome.decision.keep_draft is False or (
-            superseded and outcome.decision.keep_draft is not True
-        ):
-            outcome.draft_discarded = True
-            with self.ledger.store.cursor() as cur:
-                complete(cur, None)
-            return
-        if ticket:
-            live, _ = advance(live, state.proposals[ticket], state.candidate)
+    def publish(self, state, outcome, complete):
+        live = self.live
+        base = self.base
         if state.mode != "repair":
             raise ValueError("未经授权")
         space = self.book.space
@@ -294,12 +230,8 @@ class Draft:
             for p in base.snapshot.files.keys() | live.snapshot.files.keys()
             if base.snapshot.files.get(p) != live.snapshot.files.get(p)
         )
-        if not paths:
-            with self.ledger.store.cursor() as cur:
-                complete(cur, None)
-            return
         space.validate_publication(tenant, base, live.snapshot.pack())
-        stored = ObjectStore(space.store.root, tenant).persist(live.snapshot)
+        stored = live.stored
         outcome.paths = paths
         space.repository.record_working_version(
             tenant,

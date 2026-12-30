@@ -24,7 +24,7 @@ def tool(name, **args):
 
 
 def done():
-    return AIMessage(content=json.dumps(dict(summary="ok", preview_id=None)))
+    return AIMessage(content=json.dumps(dict(summary="ok")))
 
 
 def test_wait_restart(job, monkeypatch):

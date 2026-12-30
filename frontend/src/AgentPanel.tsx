@@ -142,7 +142,7 @@ export function Conversation({ id }: { id: string }) {
 	async function submit(later: boolean, replay?: string) {
 		if (!(replay ?? text).trim() || busy || !snapshot.data) return;
 		const ok =
-			active && !later
+			active && !active.publishing && !later
 				? await act(`/runs/${active.id}/messages`, {
 						message_id: crypto.randomUUID(),
 						text,
@@ -167,7 +167,11 @@ export function Conversation({ id }: { id: string }) {
 				.map((r) => (
 					<div className="agent-turn" key={r.id}>
 						<Space wrap>
-							<Tag>{labels[r.status]}</Tag>
+							<Tag>
+								{r.publishing && r.status === "running"
+									? "发布中"
+									: labels[r.status]}
+							</Tag>
 							<span>
 								{labels[r.autonomy]} ·{" "}
 								{r.mode === "report" ? "仅检查" : "允许修复"}
@@ -406,6 +410,7 @@ export function Conversation({ id }: { id: string }) {
 									撤回
 								</Button>
 								{active &&
+									!active.publishing &&
 									active.book_ids.join() === r.book_ids.join() &&
 									active.mode === r.mode && (
 										<Button
@@ -434,7 +439,8 @@ export function Conversation({ id }: { id: string }) {
 					repair={repair}
 					permit={setRepair}
 					active={!!active}
-					queue={queue}
+					queue={!!active?.publishing || queue}
+					publishing={active?.publishing}
 					later={setQueue}
 				/>
 			</div>

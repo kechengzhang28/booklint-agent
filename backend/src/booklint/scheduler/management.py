@@ -3,10 +3,9 @@
 from typing import Annotated, Literal
 
 from langchain.tools import ToolRuntime, tool
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from .ledger import failure
-from .proposals import describe, expand_details
 from .task_tools import operation
 
 Text = Annotated[str, Field(min_length=1, max_length=6000)]
@@ -56,68 +55,16 @@ def management(team, state):
         return await team.wait(operation(runtime), task_ids, state.context.seen)
 
     @tool
-    def read_proposal(
-        proposal_id: str,
-        offset: Annotated[int, Field(ge=0)] = 0,
-        limit: Annotated[int, Field(ge=1, le=50)] = 20,
-        status: str | None = None,
-        items: list[str] | None = None,
+    def apply_proposal(
+        proposal_id: str, items: Literal["all"] | list[StrictInt], runtime: ToolRuntime
     ):
-        """按状态分页查看提案，传 items 条目或组编号展开原文与改法。"""
-        data = team.ledger.read()
-        proposal = data.get("proposals", {}).get(proposal_id)
-        if not proposal:
-            return failure("unknown_proposal")
-        record = next(
-            r
-            for r in data["tasks"][proposal["task_id"]]
-            if r["run_id"] == proposal["run_id"]
-        )
-        page = describe(proposal, offset, limit, status, items)
-        if items:
-            expand_details(
-                page,
-                team.drafts[proposal.get("book_id", team.run.book_id)].frames[
-                    proposal["frame"]
-                ],
-            )
-        return dict(
-            page,
-            book_id=proposal.get("book_id", team.run.book_id),
-            evidence=record["summary"],
-            scope=record["scope"],
-            instruction_seq=proposal["seen"],
-        )
-
-    @tool
-    def review_proposal(
-        proposal_id: str,
-        runtime: ToolRuntime,
-        accept: Literal["all"] | list[str] | None = None,
-        reject: list[str] | None = None,
-        defer: list[str] | None = None,
-    ):
-        """批量决策条目或组。accept=all 跨页接受全部待决项，扣除 reject 和 defer。接受项立即进入草稿，结束时复检保存。"""
+        """仅在确认子任务建议符合最新要求时应用。items 为 all 或从 1 开始的条目编号列表。选中项整批写入工作副本。"""
         proposal = team.ledger.read().get("proposals", {}).get(proposal_id)
         if not proposal:
             return failure("unknown_proposal")
-        draft = team.drafts.get(proposal.get("book_id", team.run.book_id))
+        draft = team.drafts.get(proposal["book_id"])
         if not draft:
             return failure("stale_book")
-        return draft.review(
-            operation(runtime),
-            proposal_id,
-            state.context.seen,
-            accept or [],
-            reject or [],
-            defer or [],
-        )
+        return draft.apply(operation(runtime), proposal_id, state.context.seen, items)
 
-    return [
-        delegate_task,
-        send_message,
-        wait_agent,
-        cancel_task,
-        read_proposal,
-        review_proposal,
-    ]
+    return [delegate_task, send_message, wait_agent, cancel_task, apply_proposal]

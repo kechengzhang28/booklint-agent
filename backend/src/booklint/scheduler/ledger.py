@@ -59,13 +59,14 @@ def compact(team):
         )
     pending = []
     for key, p in team.get("proposals", {}).items():
-        count = p["states"].count("pending")
+        count = len(p["batch"]["changes"]) - len(p.get("applied", []))
         if count:
             pending.append(
                 dict(
                     proposal_id=key,
                     book_id=p.get("book_id"),
                     count=count,
+                    applied=p.get("applied", []),
                     task_id=p["task_id"],
                     run_id=p["run_id"],
                 )
@@ -78,6 +79,18 @@ class Ledger:
         self.store = store
         self.run = run
         self.key = (store.tenant, run.id)
+
+    def operation_result(self, op):
+        # Only the receipt is needed to detect a graph step replay.
+        with self.store.cursor() as cur:
+            row = cur.execute(
+                """SELECT team->'ops'->%s::text AS reply FROM agent_runs
+                WHERE tenant_id=%s AND id=%s AND status='running' AND lease=%s AND expires>clock_timestamp()""",
+                (op, *self.key, self.run.lease),
+            ).fetchone()
+            if not row:
+                raise LostLeaseError
+            return row["reply"]
 
     def read(self):
         with self.store.cursor() as cur:

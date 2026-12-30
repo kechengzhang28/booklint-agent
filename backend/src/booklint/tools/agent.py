@@ -144,7 +144,7 @@ def execute_tool(
         return failure(
             "stale_version",
             "书籍版本已变化",
-            "用 inspect 获取当前版本，重新搜索后再预览。",
+            "用 inspect 获取当前版本，重新搜索后再试。",
         )
     except BookNotFoundError:
         return failure("not_found", "书籍或版本不可用", "请调用方核对书籍和版本。")
@@ -172,6 +172,6 @@ def execute_tool(
         return failure(
             "unsafe_operation",
             "无法安全执行整批操作",
-            "核对原文、文件类型和包结构，必要时拆分预览。",
+            "核对原文、文件类型和包结构，必要时拆分批次。",
             index,
         )

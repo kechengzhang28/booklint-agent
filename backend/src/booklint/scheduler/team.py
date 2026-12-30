@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from ..storage import StorageError
 from .ledger import ACTIVE, Ledger, compact, failure, limit
-from .proposals import Draft
+from .proposals import Draft, proposal_diff
 from .sessions import LostLeaseError
 from .worker import perform
 
@@ -20,6 +20,7 @@ class Team:
         self.run = run
         self.selection = selection
         self.ledger = Ledger(scheduler.store, run)
+        data = self.ledger.read()
         self.drafts = {}
         self.failed = {}
         self.draft = None
@@ -34,7 +35,7 @@ class Team:
                 if frame.version != self.bases.get(key, frame.version):
                     self.failed[key] = "version_changed"
                     continue
-                self.drafts[key] = Draft(self.ledger, target, frame)
+                self.drafts[key] = Draft(self.ledger, target, frame, data)
             except (StorageError, OSError, ValueError) as exc:
                 self.failed[key] = type(exc).__name__
         self.draft = next(iter(self.drafts.values()), None)
@@ -72,11 +73,17 @@ class Team:
                 raise LostLeaseError
             item["status"] = "running"
             ids = item.get("book_ids", [self.run.book_id])
-            item.setdefault("frames", {k: len(self.drafts[k].frames) - 1 for k in ids})
-            item["snapshots"] = {
-                k: self.drafts[k].frames[index].version
-                for k, index in item["frames"].items()
-            }
+            if "snapshots" not in item:
+                item["snapshots"] = {}
+                for k in ids:
+                    draft = data.get("drafts", {}).get(k)
+                    version = self.drafts[k].base.version
+                    if draft:
+                        version = draft["stored"]["version"]
+                        data.setdefault("frozen", {}).setdefault(k, {})[version] = (
+                            draft["stored"]
+                        )
+                    item["snapshots"][k] = version
             item["snapshot"] = item["snapshots"][ids[0]]
             item["model_id"] = self.selection.subagent.id
             history = []
@@ -116,11 +123,10 @@ class Team:
                 data["proposals"][ticket] = dict(
                     task_id=task,
                     run_id=key,
-                    frame=item["frames"][state.owners[ticket]],
                     book_id=state.owners[ticket],
                     seen=item["seen"],
                     batch=batch.model_dump(),
-                    states=["pending"] * len(batch.changes),
+                    applied=[],
                 )
                 item["proposals"].append(ticket)
             data["notice"] += 1
@@ -196,6 +202,10 @@ class Team:
                     ready.append(
                         dict(
                             task_id=task,
+                            diffs=[
+                                proposal_diff(k, data["proposals"][k])
+                                for k in item["proposals"]
+                            ],
                             **{
                                 k: item[k]
                                 for k in (
@@ -241,12 +251,8 @@ class Team:
             latest = data["tasks"][row["task_id"]][-1]
             if latest.get("notice", 0) <= seen and "summary" in row:
                 row["summary"] = row["summary"][:160]
-        view["draft"] = [
-            {
-                "proposal_id": r["proposal_id"],
-                "instruction_seq": r["seen"],
-                "paths": r["paths"],
-            }
-            for r in data.get("draft", [])
-        ]
+            if latest.get("notice", 0) > seen:
+                row["diffs"] = [
+                    proposal_diff(k, data["proposals"][k]) for k in latest["proposals"]
+                ]
         return data.get("notice", 0), view

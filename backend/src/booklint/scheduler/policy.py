@@ -21,7 +21,7 @@ from ..agent.context import (
     working_messages,
 )
 from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
-from ..agent.review import Event, checked
+from ..agent.review import Event, active_operation, checked
 from .task_tools import SKILLS
 
 
@@ -127,17 +127,15 @@ def context_policy(scheduler, run, state, selection, prompt):
         facts = dict(
             book_id=run.book_id if len(run.book_ids) == 1 else None,
             books={
-                k: {"version": d.frames[-1].version}
-                for k, d in state.team.drafts.items()
+                k: {"version": d.live.version} for k, d in state.team.drafts.items()
             },
             unavailable=state.team.failed,
             already_processed=list(state.team.deliveries),
             checked_books=[
                 k
                 for k, d in state.team.drafts.items()
-                if checked(state.events, k, {frame.version for frame in d.frames})
+                if checked(state.events, k, d.versions)
             ],
-            previews=state.owners,
         )
         system = (
             request.system_message.text
@@ -155,13 +153,19 @@ def context_policy(scheduler, run, state, selection, prompt):
         notice, report = await asyncio.to_thread(state.team.report, context.notice)
         material = dict(
             source="task_data",
-            titles={
-                k: d.frames[0].record.title[:256] for k, d in state.team.drafts.items()
-            },
+            titles={k: d.base.record.title[:256] for k, d in state.team.drafts.items()},
             plan=context.plan,
             coverage_feedback=context.feedback,
         )
         context_note = [AIMessage(content=dump(material))]
+        # wait_agent already returned these diffs in the current tool messages.
+        for message in reversed(request.messages):
+            if message.type != "tool":
+                break
+            if message.name == "wait_agent":
+                for row in report["tasks"]:
+                    if row["run_id"] in message.text:
+                        row.pop("diffs", None)
         if report["tasks"] or report["pending"]:
             child_note = [
                 AIMessage(content=dump({"source": "child_reports", **report}))
@@ -203,7 +207,13 @@ def task_audit(state, tools, store, run):
     async def audit(request, handler):
         name = request.tool_call["name"]
         await asyncio.to_thread(store.inbox.emit, run, "tool_start", {"name": name})
-        result = await handler(request)
+        token = active_operation.set(
+            json.dumps([request.state["messages"][-1].id, request.tool_call["id"]])
+        )
+        try:
+            result = await handler(request)
+        finally:
+            active_operation.reset(token)
         await asyncio.to_thread(
             store.inbox.emit,
             run,

@@ -1,6 +1,7 @@
-"""Scheduled review graph. Only the host can promote a validated preview."""
+"""Scheduled review graph. Only the host can publish the working snapshot."""
 
 import secrets
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
@@ -13,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..storage import StorageError, VersionConflictError
 from ..tools.agent import AGENT_TOOLS, execute_tool
 from ..tools.revisions import Batch, BookContext, ResolvedPreview
-from ..workspace import Candidate
 from .context import Context
 from .models import ModelSpec, model_timeout
 from .prompts import SYSTEM
@@ -21,6 +21,7 @@ from .prompts import SYSTEM
 if TYPE_CHECKING:
     from ..scheduler.team import Team
 
+active_operation: ContextVar[str] = ContextVar("active_operation")
 MAX_GRAPH_STEPS = 512
 
 
@@ -41,11 +42,8 @@ class Doubt(BaseModel):
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     summary: str = Field(min_length=1)
-    preview_id: str | None = None
-    previews: dict[str, str | None] = Field(default_factory=dict)
     coverage: list[Declaration] = Field(default_factory=list)
     doubts: list[Doubt] = Field(default_factory=list)
-    keep_draft: bool | None = Field(default=None, strict=True)
 
 
 class Event(BaseModel):
@@ -70,7 +68,6 @@ class Outcome(BaseModel):
     decision: Decision
     events: list[Event]
     plan: list[dict] = Field(default_factory=list)
-    draft_discarded: bool = False
     version: str | None = None
     report: dict = Field(default_factory=dict)
     paths: list[str] = Field(default_factory=list)
@@ -126,98 +123,107 @@ class Review:
     books: dict[str, BookContext] | None = None
     owners: dict[str, str] = field(default_factory=dict)
 
-    candidate: Candidate | None = field(default=None, repr=False)
-
     def current(self):
         current = self.book.load()
         if self.team is None and current.version != self.base:
             raise VersionConflictError("任务基准已变化，请重新检查")
         return current
 
+    def resolve(self, key, preview, op):
+        if self.team:
+            response = self.team.drafts[key].write(op, self.context.seen, preview)
+            if not response["ok"]:
+                return {"ok": False, "error": {"code": response["error"]}}
+            return {**response, "result": preview.result}
+        ticket = secrets.token_hex(6)
+        self.proposals[ticket] = preview.batch
+        self.owners[ticket] = key
+        return {"ok": True, "result": preview.result, "proposal_id": ticket}
+
+    def invoke(self, name, public, direct, params):
+        books = self.books if self.books is not None else {self.book.book_id: self.book}
+        key = params.pop("book_id", None)
+        if key is None and len(books) == 1:
+            key = next(iter(books))
+        if not isinstance(key, str) or key not in books:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "book_required" if key is None else "book_out_of_scope"
+                },
+            }
+        book = books[key]
+        op = active_operation.get(None)
+        if direct:
+            op = op or secrets.token_hex(16)
+            replay = self.team.ledger.operation_result(op)
+            if replay:
+                return replay
+        if self.team and name == "diff" and not params.get("base"):
+            params["base"] = self.team.drafts[key].base.version
+        if self.team and name == "read" and params.pop("baseline", False):
+            from ..scheduler.proposals import FrozenBook
+
+            book = FrozenBook(book.space, book.tenant, key, self.team.drafts[key].base)
+        try:
+            current = book.load() if self.books is not None else self.current()
+            result = execute_tool(book, name, params, current=current)
+            if book.load().version != current.version:
+                raise VersionConflictError
+        except (VersionConflictError, StorageError):
+            return {"ok": False, "error": {"code": "stale_book"}}
+        if isinstance(result, ResolvedPreview):
+            response = self.resolve(key, result, op)
+        else:
+            response = result
+        response["book_id"] = key
+        self.events.append(
+            Event(
+                name=public,
+                book_id=key,
+                version=current.version,
+                evidence=evidence(name, params, response.get("result", {})),
+                ok=response["ok"],
+                error=response.get("error", {}).get("code"),
+            )
+        )
+        return response
+
     def tool(self, name: str) -> StructuredTool:
         spec = AGENT_TOOLS[name]
+        direct = self.team is not None and name.startswith("preview_")
+        public = name.replace("preview_", "edit_") if direct else name
 
         def invoke(**params):
-            books = (
-                self.books if self.books is not None else {self.book.book_id: self.book}
-            )
-            key = params.pop("book_id", None)
-            if key is None and len(books) == 1:
-                key = next(iter(books))
-            if not isinstance(key, str) or key not in books:
-                return {
-                    "ok": False,
-                    "error": {
-                        "code": "book_required" if key is None else "book_out_of_scope"
-                    },
-                }
-            book = books[key]
-            try:
-                current = book.load() if self.books is not None else self.current()
-                result = execute_tool(book, name, params, current=current)
-                if book.load().version != current.version:
-                    raise VersionConflictError
-            except (VersionConflictError, StorageError):
-                return {"ok": False, "error": {"code": "stale_book"}}
-            if isinstance(result, ResolvedPreview):
-                ticket = secrets.token_hex(6)
-                self.proposals[ticket] = result.batch
-                self.owners[ticket] = key
-                self.candidate = result.candidate
-                response = {"ok": True, "result": result.result, "preview_id": ticket}
-            else:
-                response = result
-            response["book_id"] = key
-            self.events.append(
-                Event(
-                    name=name,
-                    book_id=key,
-                    version=current.version,
-                    evidence=evidence(name, params, response.get("result", {})),
-                    ok=response["ok"],
-                    error=response.get("error", {}).get("code"),
-                )
-            )
-            return response
+            return self.invoke(name, public, direct, params)
 
         schema = spec.model.model_json_schema()
         schema.setdefault("properties", {})["book_id"] = {
             "type": "string",
             "description": "多书必填，单书可省略",
         }
+        if self.team and name == "read":
+            schema["properties"]["baseline"] = {
+                "type": "boolean",
+                "description": "只读查询本任务基准，默认读取最新工作副本。",
+            }
+        if self.team and name == "diff":
+            schema["properties"]["base"]["description"] = "默认任务基准。"
+        description = (
+            "比较任务基准与当前工作副本，按需指定版本与视图。"
+            if self.team and name == "diff"
+            else spec.description
+        )
+        if direct:
+            description = "成功即写入工作副本。" + description.replace(
+                "预览", ""
+            ).replace("不会写入。", "").replace("preview_", "edit_")
         return StructuredTool.from_function(
             invoke,
-            name=name,
-            description=spec.description,
+            name=public,
+            description=description,
             args_schema=schema,
         )
-
-    def save(self, ticket: str, publish=None):
-        if (
-            self.mode != "repair"
-            or not checked(self.events, self.book.book_id, {self.base})
-            or self.owners.get(ticket) != self.book.book_id
-            or ticket not in self.proposals
-        ):
-            raise ReviewError("缺少写入授权、成功检查或有效预览")
-        batch = self.proposals[ticket]
-
-        def validate(current, revision):
-            self.book.space.validate_publication(
-                self.book.tenant, current, revision.snapshot.pack()
-            )
-
-        saved, revision = self.book.space.commit_batch(
-            self.book.tenant,
-            self.book.book_id,
-            self.base,
-            batch.patches(),
-            candidate=self.candidate,
-            validate=validate,
-            on_publish=publish,
-        )
-        self.book.load(saved.version_record.version)
-        return {"version": saved.version_record.version, "paths": revision.paths}
 
 
 async def review_book(
@@ -235,7 +241,7 @@ async def review_book(
 ) -> Outcome:
     from ..scheduler.stream import stream_graph
 
-    prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止采用预览。"
+    prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止编辑与应用提案。"
     graph = create_agent(
         model=model,
         tools=[state.tool(name) for name in AGENT_TOOLS] + list(extra_tools),

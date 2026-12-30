@@ -15,8 +15,8 @@ from booklint.scheduler.checkpoint import RunSaver
 from booklint.tools.revisions import BookContext
 
 
-@pytest.mark.parametrize(("turns", "previews"), [(0, 1), (3, 12)])
-def test_checkpoint_size(job, monkeypatch, turns, previews):
+@pytest.mark.parametrize(("turns", "edits"), [(0, 1), (3, 12)])
+def test_checkpoint_size(job, monkeypatch, turns, edits):
     scheduler, book = job
     store = scheduler.store
     session = store.create("measure")
@@ -27,7 +27,7 @@ def test_checkpoint_size(job, monkeypatch, turns, previews):
                 """UPDATE agent_runs SET status='completed',result='{"decision":{"summary":"完成"}}' WHERE id=%s""",
                 (key,),
             )
-    key = store.submit(session, book.book_id, "检查", "report", "script")
+    key = store.submit(session, book.book_id, "检查", "repair", "script")
     run = store.claim()
     sizes = []
     save = store.save
@@ -52,12 +52,20 @@ def test_checkpoint_size(job, monkeypatch, turns, previews):
                 generations=[ChatGeneration(message=AIMessage(content="校对"))]
             )
         step += 1
-        if step <= previews:
-            params = edit(self.version)
+        if step == 1:
+            answer = AIMessage(
+                content="", tool_calls=[dict(name="check", args={}, id="check")]
+            )
+        elif step <= edits + 1:
+            last = json.loads(messages[-1].text)
+            assert last["ok"], last
+            params = edit(self.version if step == 2 else last["version"])
+            if step > 2:
+                params["changes"][0]["original"] = "改" + str(step - 1)
             params["changes"][0]["replacement"] = "改" + str(step)
             answer = AIMessage(
                 content="",
-                tool_calls=[dict(name="preview_text", args=params, id=str(step))],
+                tool_calls=[dict(name="edit_text", args=params, id=str(step))],
             )
         else:
             answer = AIMessage(content='{"summary":"完成"}')
@@ -80,12 +88,15 @@ def test_checkpoint_size(job, monkeypatch, turns, previews):
     saver = RunSaver(store, resumed, state)
     checkpoint = asyncio.run(saver.aget_tuple({}))
     elapsed = round((perf_counter() - start) * 1000, 2)
-    assert checkpoint and len(state.proposals) == previews
+    assert (
+        checkpoint
+        and sum(e.name == "edit_text" and e.ok for e in state.events) == edits
+    )
     print(
         json.dumps(
             dict(
                 turns=turns,
-                previews=previews,
+                edits=edits,
                 writes=len(sizes),
                 peak_bytes=max(sizes),
                 total_bytes=sum(sizes),
