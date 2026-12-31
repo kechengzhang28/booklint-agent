@@ -9,11 +9,13 @@ RUN pnpm build
 FROM python:3.12-slim AS build
 RUN pip install --no-cache-dir uv==0.12.6
 WORKDIR /app
-COPY backend/pyproject.toml backend/uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-COPY backend/src/ src/
-COPY --from=ui /build/backend/src/booklint/static/ src/booklint/static/
-RUN uv sync --locked --no-dev --no-editable
+COPY pyproject.toml uv.lock ./
+COPY backend/pyproject.toml backend/
+COPY evaluation/pyproject.toml evaluation/
+RUN uv sync --locked --package booklint-agent --no-dev --no-install-workspace
+COPY backend/src/ backend/src/
+COPY --from=ui /build/backend/src/booklint/static/ backend/src/booklint/static/
+RUN uv sync --locked --package booklint-agent --no-dev --no-editable
 
 FROM python:3.12-slim AS validator
 ADD --checksum=sha256:33350c61038e71dfb3d45a76aed04bf5481e6d5500cb780f6e98db8bbd15a28c https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip /tmp/check.zip

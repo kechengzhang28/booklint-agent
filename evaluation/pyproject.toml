@@ -11,7 +11,7 @@ dependencies=[
     "filelock>=4.7.0",
 ]
 [tool.uv.sources]
-booklint-agent={path="../backend",editable=true}
+booklint-agent={workspace=true}
 [project.scripts]
 booklint-eval="booklint_eval.cli:app"
 [build-system]

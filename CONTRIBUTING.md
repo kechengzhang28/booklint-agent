@@ -1,6 +1,6 @@
 # 贡献指南
 
-先按 [README](README.md) 安装依赖。每次改动尽量聚焦一个问题，在拉取请求中说明预期行为、测试方式和结果。修改依赖时一并更新对应锁文件。
+先按 [README](README.md) 安装依赖。每次改动尽量聚焦一个问题，在拉取请求中说明预期行为、测试方式和结果。后端与评测框架各自声明 Python 依赖，共享根目录的 uv Workspace、`uv.lock` 和 `.venv`。修改 Python 依赖后在根目录运行 `uv lock`，使用 `uv sync --all-packages --locked` 安装两个包。仅运行后端时可用 `uv sync --project backend --locked`。Docker 构建只安装后端生产依赖，包含 OpenAI、DeepSeek、Anthropic、Google GenAI 和 Ollama 五个适配器。
 
 ## 提交前检查
 

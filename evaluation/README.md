@@ -4,6 +4,8 @@
 
 ## 快速开始
 
+评测包与后端共享根目录的 uv Workspace。根目录的 `uv.lock` 统一锁定依赖，开发环境位于根目录的 `.venv`。
+
 公开合成 EPUB 已随仓库提供，无须手工生成。全新检出可复制 `config/settings.example.toml` 为 `config/settings.toml` 做离线校验，无需密钥。
 
 ```bash

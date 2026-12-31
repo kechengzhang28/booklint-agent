@@ -1,7 +1,10 @@
 **
 !backend/
 !backend/pyproject.toml
-!backend/uv.lock
+!pyproject.toml
+!uv.lock
+!evaluation/
+!evaluation/pyproject.toml
 !backend/src/
 !backend/src/booklint/
 !backend/src/booklint/**
