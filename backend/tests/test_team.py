@@ -632,10 +632,10 @@ def test_parent_tools_follow_each_submitted_run(job, monkeypatch):
 
     monkeypatch.setattr(Script, "_generate", generate)
     for mode, autonomy, count in (
-        ("report", "standard", 17),
-        ("repair", "writing", 23),
-        ("repair", "automatic", 22),
-        ("report", "automatic", 16),
+        ("report", "standard", 14),
+        ("repair", "writing", 20),
+        ("repair", "automatic", 19),
+        ("report", "automatic", 13),
     ):
         store.submit(
             session, [book.book_id], "review", mode, "script", autonomy=autonomy
@@ -647,8 +647,8 @@ def test_parent_tools_follow_each_submitted_run(job, monkeypatch):
         assert {"delegate_task", "send_message", "wait_agent", "cancel_task"} <= names
         assert ("ask_user" in names) == (autonomy != "automatic")
         assert ("apply_proposal" in names) == (mode == "repair")
-        assert "edit_notes" in names
-        assert sum(name.startswith("edit_") for name in names - {"edit_notes"}) == (
+        assert not {"edit_notes", "read_notes", "write_notes"} & names
+        assert sum(name.startswith("edit_") for name in names) == (
             5 if mode == "repair" else 0
         )
 

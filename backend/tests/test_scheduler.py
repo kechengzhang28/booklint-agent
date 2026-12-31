@@ -199,60 +199,11 @@ def test_expired_lease_limit(job):
     assert store.history(session)[0]["error"] == "restart_limit"
 
 
-def test_note_races_and_replay(job):
-    from concurrent.futures import ThreadPoolExecutor
-
-    from booklint.scheduler.notes import Change, Notes
-
-    sched, book = job
-    store = sched.store
-    sessions = [store.create("notes") for _ in range(2)]
-    for key in sessions:
-        store.submit(key, [book.book_id], "notes", "report", "script")
-    first, second = [Notes(store, store.claim(), book.book_id) for _ in sessions]
-    assert first.read() == {"content": "", "revision": 0}
-    assert first.update("create", expected_revision=0, content="正文") == {
-        "revision": 1
-    }
-
-    def append(notes, word):
-        return notes.update("append", changes=[Change(original=None, replacement=word)])
-
-    with ThreadPoolExecutor(3) as pool:
-        results = list(pool.map(append, [first, second, first], ["甲", "乙", "甲"]))
-    assert results[0] == results[2]
-    assert first.read()["content"] in {"正文甲乙", "正文乙甲"}
-    assert (
-        second.update("stale", expected_revision=1, content="替换")["error"]
-        == "revision_conflict"
-    )
-    assert (
-        second.update(
-            "batch",
-            changes=[
-                Change(original="正文", replacement=""),
-                Change(original="不存在", replacement=""),
-            ],
-        )["index"]
-        == 1
-    )
-    assert second.read()["revision"] == 3
-    other = Sessions(store.repo, uuid4().hex)
-    with other.cursor() as cur:
-        assert not cur.execute("SELECT * FROM book_notes").fetchall()
-    store.delete(sessions[0])
-    assert second.read()["revision"] == 3
-    with pytest.raises(LostLeaseError):
-        append(first, "丙")
-
-
 def test_task_context_graph(job, monkeypatch):
     import json
 
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
-
-    from booklint.scheduler.notes import Notes
 
     sched, book = job
     store = sched.store
@@ -260,13 +211,8 @@ def test_task_context_graph(job, monkeypatch):
     store.submit(session, [book.book_id], "只读，不要改正文", "report", "script")
     run = store.claim()
     plan = [{"description": "查证地名", "status": "in_progress"}]
-    args = {"book_id": book.book_id}
     calls = [
         ("update_plan", {"steps": plan}),
-        ("write_notes", {**args, "expected_revision": 0, "content": "白沙港" * 600}),
-        ("edit_notes", {**args, "changes": [{"original": None, "replacement": "!"}]}),
-        ("read_notes", args),
-        ("read_notes", {"book_id": "outside"}),
         ("check", {}),
     ]
     observed = []
@@ -291,24 +237,11 @@ def test_task_context_graph(job, monkeypatch):
 
     monkeypatch.setattr(Script, "_generate", respond)
     asyncio.run(sched.execute(run))
-    assert observed[3]["revision"] == 2
-    assert observed[4]["content"] == "白沙港" * 600 + "!"
-    assert observed[5]["error"] == "book_out_of_scope"
-    assert Notes(store, run, book.book_id).read()["content"].endswith("!")
     row = store.history(session)[0]
     assert row["plan"] == plan
     assert [event["name"] for event in row["result"]["events"]] == [
         name for name, _ in calls
     ]
-    assert row["result"]["events"][-2]["error"] == "book_out_of_scope"
-    other = sched.space.import_book(
-        store.tenant, make_book(Case("other", "新书", [["第二本。"]], "", 0, []))
-    )
-    store.submit(session, [other.book_id], "another book", "report", "script")
-    assert Notes(store, store.claim(), other.book_id).read() == {
-        "content": "",
-        "revision": 0,
-    }
 
 
 def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):

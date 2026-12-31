@@ -161,8 +161,6 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     from test_multi import second
     from test_review import edit
 
-    from booklint.scheduler.notes import Notes
-
     scheduler, _ = job
     store = scheduler.store
     other = second(scheduler)
@@ -183,12 +181,6 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
             tool("read", spine_index=1),
             tool("update_plan", steps=[dict(description=marker, status="pending")]),
             tool("read", book_id=other.book_id, spine_index=1),
-            tool(
-                "write_notes",
-                book_id=other.book_id,
-                expected_revision=0,
-                content=marker,
-            ),
             tool("delegate_task", book_ids=[other.book_id], scope="1", goal=marker),
             tool("check"),
             tool("edit_text", **edit(book.current_version)),
@@ -213,12 +205,11 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     asyncio.run(scheduler.supervise(run))
     assert marker in json.dumps(results[0], ensure_ascii=False)
     assert results[2]["error"]["code"] == "book_out_of_scope"
-    assert results[3]["error"] == results[4]["error"] == "book_out_of_scope"
+    assert results[3]["error"] == "book_out_of_scope"
     assert results[-1].name == "edit_text"
     row = store.history(session)[0]
     assert row["status"] == "completed", row
     assert not row["subtasks"] and not row["grants"]
-    assert Notes(store, run, book.book_id).read()["revision"] == 0
     for item in (book, other):
         assert len(scheduler.space.list_versions(store.tenant, item.book_id)) == 1
 

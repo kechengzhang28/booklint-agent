@@ -27,7 +27,7 @@
 
 #### 编辑与提案工具（每个角色 5 个）
 
-下表是子 Agent 的预览名称。主 Agent 使用对应的 `edit_text`、`edit_source`、`edit_create`、`edit_move`、`edit_delete`。修复模式下成功即写入任务草稿，下一次编辑使用返回的 `version`。仅检查模式隐藏这五个工具和 `apply_proposal`，保留书籍便签工具。最终回复无需预览编号。
+下表是子 Agent 的预览名称。主 Agent 使用对应的 `edit_text`、`edit_source`、`edit_create`、`edit_move`、`edit_delete`。修复模式下成功即写入任务草稿，下一次编辑使用返回的 `version`。仅检查模式隐藏这五个工具和 `apply_proposal`。最终回复无需预览编号。
 
 统一接收 `expected_version` 和同类操作数组 `changes`（每项无需指定 `op`）：
 
@@ -103,15 +103,12 @@
 
 调度层通过 Pydantic 参数模型为书籍工具声明可选的 `book_id`。任务只授权一本书时可以省略，多书时必须指定。主 Agent 读取时可用 `baseline=true` 查看基准，默认比较基准与工作副本。子 Agent 的读取固定在分配的快照上。
 
-### 任务与便签（`scheduler/task_tools.py`）
+### 任务与提问（`scheduler/task_tools.py`）
 
 | 工具名 | 开放角色 | 说明 |
 | --- | --- | --- |
 | `update_findings` | 主 Agent | 按书批量记录存疑和未完成事项，仅报告模式也可用 |
 | `update_plan` | 主 Agent | 整体更新有序计划步骤（最多 `32` 项），状态取 `pending`、`in_progress`、`completed` |
-| `read_notes` | 主 Agent | 按 `book_id` 读取当前书籍的 Markdown 便签与修订号 |
-| `edit_notes` | 主 Agent | 对同一便签快照批量替换唯一原文（`original` 为 `null` 表示追加），最多 `100` 项 |
-| `write_notes` | 主 Agent | 创建或整体重写便签（创建填 `0`，覆盖须填最新 `expected_revision`） |
 | `ask_user` | 主 Agent（非 `automatic` 模式） | 向用户发起提问（最多 `6` 个参考选项，`wait=false` 可继续独立工作） |
 
 ### 书库检索、子任务与提案（`scope.py` / `management.py` / `worker.py`）
@@ -128,11 +125,11 @@
 新任务按提交时的权限与自主模式选择工具。切换模式不会改变当前任务、追加引导或已排队任务。主 Agent 收到初始并发上限供规划。创建或重新激活子任务时，服务端按最新配置核验。满额返回 `subagent_limit_reached` 和最新的 `max_children`、`active_children`，关闭委派返回 `delegation_disabled`。未获名额的请求不排队。可等待本任务的子任务或直接继续其他工作。
 
 ::: info 子 Agent 隔离边界
-子 Agent 在独立 LangGraph 中运行，操作冻结快照，**不**继承主对话历史，**不能**修改便签、向用户提问、搜索书库、递归委派、审阅提案或写入书库。
+子 Agent 在独立 LangGraph 中运行，操作冻结快照，**不**继承主对话历史，**不能**向用户提问、搜索书库、递归委派、审阅提案或写入书库。
 :::
 
 ### 任务问题记录
 
 主 Agent 使用 `update_findings(book_id, findings)` 批量维护一本已授权书籍的问题。新增项提供 `type`（`doubt` 或 `incomplete`）、`location`、`reason`。返回的 `ids` 与请求顺序一致。后续传 `id` 和需要修改的字段，传 `status="resolved"` 标记解决。任一项无效时整批不写入，重放同一次调用不会重复新增。
 
-未解决项在上下文压缩或任务恢复后仍提供给主 Agent。问题记录不会写入书籍便签或创建版本。没有问题时无需调用。最终回复可直接使用 Markdown，无需提交章节数组或重新抄写工具记录。
+未解决项在上下文压缩或任务恢复后仍提供给主 Agent。问题记录不会创建版本。没有问题时无需调用。最终回复可直接使用 Markdown，无需提交章节数组或重新抄写工具记录。

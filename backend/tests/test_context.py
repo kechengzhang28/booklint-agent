@@ -5,34 +5,8 @@ from booklint.agent.context import (
     Context,
     working_messages,
 )
-from booklint.scheduler.notes import Change, ConflictError, apply_changes
 from booklint.scheduler.policy import summary_input
 from booklint.scheduler.task_tools import task_tools
-
-
-def test_multi_edit():
-    assert (
-        apply_changes(
-            "ABC",
-            [
-                Change(original="A", replacement="B"),
-                Change(original="B", replacement=""),
-                Change(original=None, replacement="1"),
-                Change(original=None, replacement="2"),
-            ],
-        )
-        == "BC12"
-    )
-    for original, code in [("aa", "ambiguous"), ("xy", "not_found"), ("bc", "overlap")]:
-        with pytest.raises(ConflictError) as caught:
-            apply_changes(
-                "aaabc",
-                [
-                    Change(original="ab", replacement=""),
-                    Change(original=original, replacement=""),
-                ],
-            )
-        assert caught.value.code == code and caught.value.index == 1
 
 
 def turn(name, text, key):
@@ -48,13 +22,13 @@ def test_static_guidance():
     for prompt in (CHILD_PROMPT, GUIDANCE):
         assert "中文校对" in prompt and "目录与跳转" in prompt
         assert "load_skill" not in prompt
-    assert "load_skill" not in {t.name for t in task_tools(None, None, Context())}
+    assert "load_skill" not in {t.name for t in task_tools(Context())}
 
 
 def test_unabridged_tool_result():
     messages = [HumanMessage(content="校对"), *turn("read", "正文" * 3000, "a")]
     assert working_messages(messages, "校对")[-1].text == "正文" * 3000
-    assert "read_evidence" not in {t.name for t in task_tools(None, None, Context())}
+    assert "read_evidence" not in {t.name for t in task_tools(Context())}
 
 
 @pytest.mark.parametrize("retained", [True, False])

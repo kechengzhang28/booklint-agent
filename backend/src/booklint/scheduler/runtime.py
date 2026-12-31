@@ -104,7 +104,7 @@ class Scheduler:
             )
 
         model = await asyncio.to_thread(self.model_factory, spec)
-        tools = task_tools(self.store, run, state.context)
+        tools = task_tools(state.context)
         from .scope import library_tool
 
         tools.append(library_tool(self.store, run))

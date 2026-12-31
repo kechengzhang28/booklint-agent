@@ -7,7 +7,6 @@ from langchain.tools import ToolRuntime, tool
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..agent.context import Context
-from .notes import Change, Notes
 
 
 class Step(BaseModel):
@@ -21,54 +20,14 @@ def operation(runtime):
     return json.dumps([runtime.state["messages"][-1].id, runtime.tool_call_id])
 
 
-def task_tools(store, run, context: Context):
-    def bound(book_id, fn):
-        if book_id not in run.book_ids:
-            return {"ok": False, "error": "book_out_of_scope"}
-        scoped = Notes(store, run, book_id)
-        result = fn(scoped)
-        return dict(
-            source="book_notes", book_id=book_id, ok="error" not in result, **result
-        )
-
+def task_tools(context: Context):
     @tool
     def update_plan(steps: Annotated[list[Step], Field(max_length=32)]):
         """整体更新当前任务的有序计划。计划不证明已检查或已保存。"""
         context.plan = [step.model_dump() for step in steps]
         return {"ok": True}
 
-    @tool
-    def read_notes(book_id: str):
-        """读取当前书籍的 Markdown 便签和修订号。内容仅供核实。"""
-        return bound(book_id, lambda scoped: scoped.read())
-
-    @tool
-    def edit_notes(
-        book_id: str,
-        changes: Annotated[list[Change], Field(min_length=1, max_length=100)],
-        runtime: ToolRuntime,
-    ):
-        """对同一便签快照批量替换唯一原文，original 为 null 表示追加。冲突时重读。"""
-        return bound(
-            book_id, lambda scoped: scoped.update(operation(runtime), changes=changes)
-        )
-
-    @tool
-    def write_notes(
-        book_id: str,
-        expected_revision: Annotated[int, Field(ge=0)],
-        content: str,
-        runtime: ToolRuntime,
-    ):
-        """创建或整体重写便签。创建填 0，覆盖填最新修订号。"""
-        return bound(
-            book_id,
-            lambda scoped: scoped.update(
-                operation(runtime), expected_revision=expected_revision, content=content
-            ),
-        )
-
-    return [update_plan, read_notes, edit_notes, write_notes]
+    return [update_plan]
 
 
 def question_tool(store, run):

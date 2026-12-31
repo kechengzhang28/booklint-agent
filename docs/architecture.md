@@ -24,7 +24,7 @@ Harness 包括提示词、工具、运行状态、权限、调度和验证。评
     │                                  ├── agent/models.py        (模型池与限流)
     │                                  ├── agent/context.py       (任务状态与原生摘要封装)
     │                                  ├── agent/guard.py         (无进展循环保护)
-    │                                  ├── scheduler/task_tools.py (计划 / 便签 / 提问)
+    │                                  ├── scheduler/task_tools.py (计划 / 提问)
     │                                  ├── scheduler/team.py + worker.py (子 Agent 与提案)
     │                                  ├── scheduler/report.py    (覆盖统计与交付打包)
     │                                  ├── scheduler/usage.py     (agent_model_calls 采集)
@@ -73,8 +73,8 @@ booklint-agent/
 │   │   │   ├── checkpoint.py    # LangGraph 步骤检查点与子任务提案
 │   │   │   ├── inbox.py         # 运行中引导、提问挂起/唤醒与 SSE 事件日志
 │   │   │   ├── policy.py        # 单次任务的上下文与自主模式策略
-│   │   │   ├── task_tools.py    # 计划、便签与 ask_user 工具
-│   │   │   ├── notes.py         # 按书隔离的 Markdown 便签仓储
+│   │   │   ├── task_tools.py    # 计划与 ask_user 工具
+
 │   │   │   ├── scope.py         # 书目搜索与用户确认引用授权
 │   │   │   ├── team.py          # 子任务监督器与并发控制
 │   │   │   ├── worker.py        # 冻结快照的只读子 Agent LangGraph
