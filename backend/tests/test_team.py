@@ -77,7 +77,9 @@ def test_delegate_review_commit(job, monkeypatch):
             return answer(tool("wait_agent", task_ids=[data["task_id"]]))
         if last.name == "wait_agent":
             assert data["ready"][0]["status"] == "completed", data
-            assert data["ready"][0]["summary"] == "证据" * 900 + "第 1 章错字"
+            report = "证据" * 900 + "第 1 章错字"
+            assert data["ready"][0]["summary"] == report
+            assert sum(m.text.count(report) for m in messages) == 1
             return answer(tool("edit_text", **edit(book.current_version)))
         if last.name == "edit_text":
             assert len(scheduler.space.list_versions(store.tenant, book.book_id)) == 1
@@ -128,12 +130,17 @@ def test_limits_cancel_followup(job, monkeypatch):
         assert first == await team.command("c", "delegate", 0, **params)
         ready = await team.wait("wait", [task], 0)
         assert ready["ready"][0]["summary"] == "first result", ready
+        notice, reports = team.report(0)
+        assert reports["tasks"][0]["summary"] == "first result"
+        assert "summary" not in team.report(notice)[1]["tasks"][0]
         second = await team.command("d", "message", 0, task_id=task, goal="followup")
         assert second["run_id"] != first["run_id"]
         assert await team.wait("wait", [task], 0) == ready
         assert (await team.wait("again", [task], 0))["ready"][0][
             "summary"
         ] == "second result"
+
+        assert team.report(notice)[1]["tasks"][0]["summary"] == "second result"
 
         async def hold(*args, **kwargs):
             await asyncio.Event().wait()
