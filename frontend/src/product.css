@@ -458,3 +458,31 @@ body {
 		font-size: 10px;
 	}
 }
+
+.agent-markdown {
+	overflow-wrap: anywhere;
+	min-width: 0;
+	line-height: 1.65;
+}
+.product .agent-turn .agent-markdown p {
+	white-space: normal;
+}
+.agent-markdown > :first-child {
+	margin-top: 0;
+}
+.agent-markdown > :last-child {
+	margin-bottom: 0;
+}
+.agent-markdown :is(h1, h2, h3) {
+	font-size: 1.12em;
+	margin: 1em 0 0.4em;
+}
+.agent-markdown :is(ul, ol) {
+	padding-left: 1.6em;
+}
+.agent-markdown pre {
+	overflow: auto;
+	padding: 12px;
+	background: rgb(128 128 128 / 10%);
+	border-radius: 8px;
+}

@@ -23,6 +23,14 @@ type Goal = {
 type Entry = {
 	format?: Record<string, number>;
 	base?: string;
+	check_status?: string;
+	findings?: {
+		id: string;
+		type: "doubt" | "incomplete";
+		location: string;
+		reason: string;
+		status: "open" | "resolved";
+	}[];
 	doubts?: { location: string; reason: string }[];
 	book_id: string;
 	title?: string;
@@ -33,7 +41,13 @@ type Entry = {
 	error?: string;
 	coverage?: {
 		total: number | null;
-		goals: Record<string, Goal>;
+		partial?: number[];
+		modified?: number[];
+		reread?: number[];
+		files?: string[];
+		searches?: number;
+		failures?: number;
+		goals?: Record<string, Goal>;
 		observed: number[];
 	};
 	proposals?: Record<string, number>;
@@ -176,6 +190,14 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 						{states[b.status]} {b.error}
 					</Tag>
 					{!b.eligible && <small>未交付</small>}
+					{b.findings
+						?.filter((f) => f.status === "open")
+						.map((f) => (
+							<p key={f.id}>
+								{f.type === "doubt" ? "存疑" : "未完成"} · {f.location}　
+								{f.reason}
+							</p>
+						))}
 					{b.doubts?.map((d) => (
 						<p key={d.location + d.reason}>
 							存疑 · {d.location}　{d.reason}
@@ -197,12 +219,35 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 					)}
 					{b.format && Object.keys(b.format).length > 0 && (
 						<small>
-							检查时 · 严重 {b.format.fatal ?? 0} · 错误 {b.format.error ?? 0} ·
-							警告 {b.format.warning ?? 0}
+							EPUBCheck · 严重 {b.format.fatal ?? 0} · 错误{" "}
+							{b.format.error ?? 0} · 警告 {b.format.warning ?? 0}
 						</small>
 					)}
 					{b.paths?.length ? <div>涉及文件 · {b.paths.join("、")}</div> : null}
-					{b.coverage &&
+					{b.check_status && b.check_status !== "checked" && (
+						<small>
+							EPUBCheck ·{" "}
+							{b.check_status === "unchecked"
+								? "当前版本未检查"
+								: "校验未通过或执行失败"}
+						</small>
+					)}
+					{b.coverage?.partial && (
+						<div>
+							<div>
+								本轮完整读取 {b.coverage.observed.length} 章 · 部分读取{" "}
+								{b.coverage.partial.length} 章 · 源码读取{" "}
+								{b.coverage.files?.length} 个文件
+							</div>
+							<div>
+								搜索 {b.coverage.searches} 次 · 修改{" "}
+								{b.coverage.modified?.length} 章 · 修改后重读{" "}
+								{b.coverage.reread?.length} 章 · 工具失败 {b.coverage.failures}{" "}
+								次
+							</div>
+						</div>
+					)}
+					{b.coverage?.goals &&
 						Object.entries(b.coverage.goals).map(([goal, g]) => (
 							<div key={goal}>
 								{goal} · {g.completed.length} / {b.coverage?.total ?? "未知"} 章{" "}
@@ -211,7 +256,7 @@ export function Delivery({ id, report }: { id: string; report: Report }) {
 								{g.reasons.join("、")}
 							</div>
 						))}
-					{b.coverage && !Object.keys(b.coverage.goals).length && (
+					{b.coverage?.goals && !Object.keys(b.coverage.goals).length && (
 						<small>未声明章节覆盖</small>
 					)}
 					<details>

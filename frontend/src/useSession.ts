@@ -142,6 +142,7 @@ export function useSession(id: string) {
 			last = event.seq;
 			if (!acceptsProgress(event.kind, event.run_id, running)) return;
 			if (event.kind === "tool_start") {
+				setDraft({ id: "", text: "" });
 				setActivity(`正在调用 ${event.payload.name}`);
 				return;
 			}

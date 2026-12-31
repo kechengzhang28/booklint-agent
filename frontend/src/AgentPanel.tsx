@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Space, Tag } from "antd";
 import { Copy, Pencil, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
 import { ConfirmBooks, catalog, Delivery } from "./AgentBooks";
 import { Composer } from "./Composer";
 import { drafts, modelOptions, usePreferences } from "./preferences";
@@ -261,7 +262,7 @@ export function Conversation({ id }: { id: string }) {
 						)}
 						{r.result && (
 							<>
-								<p>{r.result.decision.summary}</p>
+								<AgentMarkdown>{r.result.decision.summary}</AgentMarkdown>
 								<div className="replyOps">
 									<Button
 										type="text"
@@ -335,7 +336,13 @@ export function Conversation({ id }: { id: string }) {
 										</ol>
 									</details>
 								)}
-								<p aria-live="polite">{draft || activity || "正在处理…"}</p>
+								<div aria-live="polite">
+									{draft ? (
+										<AgentMarkdown>{draft}</AgentMarkdown>
+									) : (
+										activity || "正在处理…"
+									)}
+								</div>
 							</>
 						)}
 						{["running", "waiting", "paused"].includes(r.status) && (
@@ -444,6 +451,16 @@ export function Conversation({ id }: { id: string }) {
 					later={setQueue}
 				/>
 			</div>
+		</div>
+	);
+}
+
+function AgentMarkdown({ children }: { children: string }) {
+	return (
+		<div className="agent-markdown">
+			<Markdown skipHtml components={{ img: ({ alt }) => <span>{alt}</span> }}>
+				{children}
+			</Markdown>
 		</div>
 	);
 }
