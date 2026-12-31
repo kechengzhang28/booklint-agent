@@ -12,7 +12,7 @@
     │                                  ├── agent/models.py        (模型池与限流)
     │                                  ├── agent/context.py       (任务状态与原生摘要封装)
     │                                  ├── agent/guard.py         (无进展循环保护)
-    │                                  ├── scheduler/task_tools.py (计划 / 便签 / 技能 / 提问)
+    │                                  ├── scheduler/task_tools.py (计划 / 便签 / 提问)
     │                                  ├── scheduler/team.py + worker.py (子 Agent 与提案)
     │                                  ├── scheduler/report.py    (覆盖统计与交付打包)
     │                                  ├── scheduler/usage.py     (agent_model_calls 采集)
@@ -61,7 +61,7 @@ booklint-agent/
 │   │   │   ├── checkpoint.py    # LangGraph 步骤检查点与子任务提案
 │   │   │   ├── inbox.py         # 运行中引导、提问挂起/唤醒与 SSE 事件日志
 │   │   │   ├── policy.py        # 单次任务的上下文与自主模式策略
-│   │   │   ├── task_tools.py    # 计划、便签、技能与 ask_user 工具
+│   │   │   ├── task_tools.py    # 计划、便签与 ask_user 工具
 │   │   │   ├── notes.py         # 按书隔离的 Markdown 便签仓储
 │   │   │   ├── scope.py         # 书目搜索与用户确认引用授权
 │   │   │   ├── team.py          # 子任务监督器与并发控制
@@ -69,8 +69,10 @@ booklint-agent/
 │   │   │   ├── management.py    # delegate_task、send_message、wait_agent、cancel_task 与提案工具
 │   │   │   ├── ledger.py        # 父任务租约围栏与子任务账本
 │   │   │   ├── proposals.py     # 基于版本基线的私有草稿与提案应用
-│   │   │   ├── report.py        # 覆盖范围核对、Markdown 报告与 ZIP 交付打包
-│   │   │   ├── stream.py        # 受控流式输出（仅公开摘要字段）
+│   │   │   ├── access.py        # 按任务逐书汇总跨快照访问
+│   │   │   ├── findings.py      # 存疑与未完成事项
+│   │   │   ├── report.py        # 逐书发布、Markdown 报告与 ZIP 交付打包
+│   │   │   ├── stream.py        # 主 Agent 的 Markdown 正文增量
 │   │   │   └── usage.py         # agent_model_calls 逐次调用持久化与汇总
 │   │   ├── epub/                # 安全读取与操作内核
 │   │   │   ├── snapshot.py      # 文件清单、内存预览和按需打包
@@ -126,6 +128,7 @@ booklint-agent/
 
 - **后台调度与交付**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），使用 LangChain 原生摘要压缩历史，并持久化检查点和 SSE 事件（`agent_events`）；异常退出在租约到期后接管，连续三次过期或执行报错则暂停。
 - **主子 Agent 协作**。子任务从委派时的只读快照生成提案，结果附带摘要、条目编号和差异。主 Agent 用 `apply_proposal` 选择全部或部分条目，复用直接编辑的工作副本写入逻辑。快照改变后重新检查唯一原文锚点和文件依赖。
+- **任务报告**。主 Agent 直接流式输出 Markdown。`scheduler/findings.py` 保存需要判断的问题，`scheduler/access.py` 逐书汇总本次任务的跨版本访问，`scheduler/report.py` 结合校验和发布结果生成报告。Agent 自行判断是否补查。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用写入 `agent_model_calls`，独立于检查点和最终报告，中断任务也能保留已知 Token。
 - **持久化书库与批量操作**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`；`shelf.py` 负责封面读取、批量 ZIP 导出及在锁保护下校验活动任务占用后的事务性删除。
 - **独立校验**：实验框架通过 `/api/epub/validate` 对上传内容执行 EPUBCheck，不写入书库。

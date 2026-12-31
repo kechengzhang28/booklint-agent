@@ -64,7 +64,7 @@
 
 ### 快速示例
 
-先创建会话并提交任务（示例使用多书；单书可改传 `book_id`）：
+先创建会话并提交任务（示例使用多书；单书传只包含一个 ID 的 `book_ids` 数组）：
 
 ```sh
 curl -sS -X POST http://127.0.0.1:18080/api/sessions \
@@ -104,7 +104,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `POST` | `/{key}/runs` | 提交任务，返回 `202` 与 `{"id":"<run_id>"}`。支持 `book_id` / `book_ids`（互斥）、`prompt`（最长 `16000` 字符）、`mode`（默认 `"report"`）、`autonomy`（默认 `"standard"`）、`request_id`（UUID 去重）、`model_id`、`compression_model_id`、`subagent_model_id`、`preferences`（最长 `4000` 字符） |
+| `POST` | `/{key}/runs` | 提交任务，返回 `202` 与 `{"id":"<run_id>"}`。支持 `book_ids`、`prompt`（最长 `16000` 字符）、`mode`（默认 `"report"`）、`autonomy`（默认 `"standard"`）、`request_id`（UUID 去重）、`model_id`、`compression_model_id`、`subagent_model_id`、`preferences`（最长 `4000` 字符） |
 | `POST` | `/runs/{key}/messages` | 发送运行中引导或答复问题：`{"message_id":"<UUID>","text":"保留繁体","question_id":"<可选 UUID>"}`。任务已结束、问题已答或编号冲突返回 `409` |
 | `PATCH` | `/queue/{key}` | 编辑尚未启动的排队任务：`{"text":"新的要求"}` |
 | `POST` | `/queue/{key}/steer/{target}` | 原子将排队项转为同会话、同书、同授权目标任务的引导；原队列项标为 `cancelled` |
@@ -116,17 +116,20 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 ### 关键参数与默认行为
 
 - **`mode`**：`"report"`（API 默认，只检查不写入）或 `"repair"`（允许保存修复）。前端中，产品首页默认开启修复。
-- **`autonomy`**：`"writing"`、`"standard"`（默认）或 `"automatic"`。`book_id` 与 `book_ids` 互斥，同时传入返回 `422`；两者都省略时继承会话默认引用，传 `[]` 时仅允许查书目。
+- **`autonomy`**：`"writing"`、`"standard"`（默认）或 `"automatic"`。省略 `book_ids` 时继承会话默认引用。传 `[]` 时仅允许查书目。传数组时按首次出现的顺序去重。
+- **引用与授权**。任务的 `sent_books` 固定发送时的引用，`book_ids` 是当前授权列表，`grants` 保存后续授权记录。升级至数据库迁移 10 后，任务接口移除单值 `book_id`。旧客户端提交此字段会收到 `422`。单书工具仍按 `book_id` 定位。
 - **运行中引导与提问**：新指令在下次推理前读取，`instructions` 中 `seq` 不大于 `seen` 的消息表示已读。无独立工作时任务进入 `waiting`，所有未答问题收到答复后重新入队；`paused` 状态不会被答复自动唤醒。
 - **取消与连带影响**：取消已开始的任务会暂停后续排队任务，错误标记为 `predecessor_cancelled`；取消父任务同时取消仍在排队或执行的子任务。
 - **无进展暂停**：主任务因循环保护暂停时，`status` 为 `paused`、`error` 为 `NoProgressError`，服务重启不会自动重试，可手动 `resume` 或 `cancel`。子任务触发时当前轮标记为 `failed`。
-- **交付与覆盖统计**：报告的 `elapsed_seconds` 包含排队和等待；`coverage.snapshot` 是证据所属版本，可能早于发布版本。`doubts` 记录模型主动标注的存疑位置与原因。
+- **回复与交付**。主 Agent 用自然语言回复，可包含 Markdown。服务端把原文存入 `result.decision.summary`，报告的 `elapsed_seconds` 包含排队和等待。逐书的 `status`、`eligible` 和 `version` 决定实际交付结果。
+- **访问统计**。`coverage.snapshot` 标识最后的工作副本。`coverage.evidence` 按事件保留来源、快照、成功状态和详情。主、子 Agent 在同一快照内的连续阅读区间可合并。跨快照按章节汇总完整读取 `observed` 和部分读取 `partial`，分别列出修改 `modified`、最后一次修改后再次读取 `reread`、源码文件 `files`、成功搜索次数 `searches` 和失败次数 `failures`。搜索命中与扫描范围独立记录。阅读次数和范围不代表完成了校对。
+- **校验与问题**。`check_status` 区分当前快照已检查、未检查、检查失败和修订被拒绝。`format` 提供可用的诊断计数。`findings` 记录主 Agent 的存疑和未完成事项，界面只列出 `open` 项。历史报告保留原有的 `doubts` 和 `coverage.goals`。
 
 ### SSE 事件流
 
 - 事件编号 `seq` 按会话递增，每条事件包含 `session_id`、`run_id`、`seq`、`kind` 和 `payload`。
 - 常见 `kind`：`status`、`message`、`read`、`questions`、`plan`、`tool_start`、`tool_result`、`text_delta`、`text`、`usage`、`subtask`、`references`、`reset`。
-- `text_delta` 的 `offset` 按 Unicode 码点计数，仅作草稿展示，最终以持久化结果为准。
+- `text_delta` 推送主 Agent 的 Markdown 正文，`offset` 按 Unicode 码点计数，仅作草稿展示，最终以持久化结果为准。
 - 每个会话保留最近 `512` 条事件，心跳不入库；收到 `reset` 时关闭连接，重新请求 `GET /{key}/snapshot` 并按新游标重连，无需重复提交任务。
 
 ### 子任务设置与用量接口
@@ -153,5 +156,5 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 | `409` | 书库版本过期、删除存在活动任务占用、引导/控制状态冲突、候选引用失效，或 `bundle` 含报告外书籍 |
 | `413` | 单文件上传超过 `64 MiB`，或批量导出 ZIP 超过 `256 MiB` |
 | `415` | `POST /api/books` 未使用 `application/epub+zip` 或 `application/octet-stream` |
-| `422` | 参数不符合 JSON Schema、`book_id` 与 `book_ids` 同时传入、模型配置无效、EPUB 无法解析或安全修改校验失败 |
+| `422` | 参数不符合 JSON Schema、提交任务使用已移除的 `book_id`、模型配置无效、EPUB 无法解析或安全修改校验失败 |
 | `503` | 未配置 `EPUBCHECK_JAR`、未配置 `BOOKLINT_ROOT`、未启用 Agent 调度器、书库暂不可用、Java 调用失败、等待校验槽超时（`65` 秒）或单次校验超时（`60` 秒） |
