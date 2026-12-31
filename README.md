@@ -2,6 +2,10 @@
 
 在本机管理 EPUB，和 Agent 对话检查或修复一本或多本书。可以先只读检查，再决定是否允许保存；修订后可比较版本、恢复旧版并导出 EPUB。
 
+## 设计理念
+
+让模型能力的提升自然转化为产品能力的提升。BookLint 提供可靠的 EPUB 工具、清晰的授权边界和可复查的结果。主 Agent 根据用户目标决定检查顺序、任务分工和修复方式。详见 [Harness 设计原则](docs/architecture.md#harness-设计原则)。
+
 ## 快速启动
 
 准备 Docker Compose。首次部署将 `.env.example` 复制为 `.env`，为 `POSTGRES_PASSWORD` 和 `BOOKLINT_DB_PASSWORD` 分别设置独立随机密码。已有部署保留原管理员密码，只补充应用密码，停止旧应用后再升级。旧版 `/data/.booklint-db` 不再读取。
