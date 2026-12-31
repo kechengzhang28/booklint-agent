@@ -459,3 +459,34 @@ def test_archive_beyond_replay_window(tmp_path):
     assert "missing_events" not in state
     lines = (tmp_path / "events.jsonl").read_bytes().splitlines()
     assert [json.loads(line)["seq"] for line in lines] == list(range(1, 1278))
+
+
+@pytest.mark.parametrize("failure", [None, "disconnect", "unavailable"])
+def test_export_validation_disconnect(failure):
+    import httpx
+
+    from booklint_eval.capture import validate_export
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.url.path == "/api/epub/validate"
+        assert request.content == b"book"
+        if len(requests) == 1 or failure == "disconnect":
+            raise httpx.ReadError("closed")
+        return httpx.Response(503 if failure else 200, json={"valid": True})
+
+    with httpx.Client(
+        base_url="http://test/api/", transport=httpx.MockTransport(handler)
+    ) as client:
+        result = validate_export(client, b"book")
+    assert len(requests) == 2
+    assert (
+        result
+        == {
+            None: {"valid": True},
+            "disconnect": {"error": "ReadError"},
+            "unavailable": {"error": 503},
+        }[failure]
+    )

@@ -165,6 +165,22 @@ def restore_cursor(folder, state):
                     state["archived"] = event["seq"]
 
 
+def validate_export(client, data):
+    """Retry only stateless validation. Keep evidence if the service remains unavailable."""
+    for attempt in range(2):
+        try:
+            response = client.post("epub/validate", content=data)
+        except httpx.HTTPError as exc:
+            if attempt == 0 and isinstance(
+                exc, (httpx.ReadError, httpx.RemoteProtocolError)
+            ):
+                continue
+            return {"error": type(exc).__name__}
+        return (
+            response.json() if response.is_success else {"error": response.status_code}
+        )
+
+
 def collect(d, folder, task, state, experiment, snapshots):
     runs = d.snapshot()
     try:
@@ -212,25 +228,22 @@ def collect(d, folder, task, state, experiment, snapshots):
                 raise ValueError("Changed answers")
             items = Answers.model_validate_json(raw).errors
 
-        def check(data):
-            response = d.client.post("epub/validate", content=data)
-            return (
-                response.json()
-                if response.is_success
-                else {"error": response.status_code}
-            )
-
         delta = changes(before, after)
         summary = "\n".join(
             ((r.get("result") or {}).get("decision") or {}).get("summary", "")
             for r in runs
         )
+        checks = {
+            "before": validate_export(d.client, before),
+            "after": validate_export(d.client, after),
+        }
+        if any("error" in check for check in checks.values()):
+            state["incomplete"] = True
         save(
             dest / "result.json",
             {
                 **result,
-                "before": check(before),
-                "after": check(after),
+                **checks,
                 "changes": delta,
                 "review_paragraphs": losses(before, after, delta),
                 "errors": evidence(path, after, items, summary),
