@@ -18,7 +18,7 @@ from ..tools.read import ReadArgs
 from ..tools.revisions import Batch, BookContext, ResolvedPreview, Version
 from .context import Context
 from .models import ModelSpec, model_timeout
-from .prompts import SYSTEM
+from .prompts import PERMISSIONS, SYSTEM
 
 if TYPE_CHECKING:
     from ..scheduler.team import Team
@@ -260,7 +260,9 @@ async def review_book(
 ) -> Outcome:
     from ..scheduler.stream import stream_graph
 
-    prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止编辑与应用提案。"
+    prompt = (
+        f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。{PERMISSIONS[mode]}"
+    )
     graph = create_agent(
         model=model,
         tools=parent_tools(state, mode, extra_tools),

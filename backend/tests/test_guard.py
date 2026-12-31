@@ -199,8 +199,13 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     def generate(self, messages, *a, **kw):
         assert marker not in messages[0].text
         assert any(marker in m.text for m in messages[1:])
-        if messages[-1].type == "tool":
-            results.append(json.loads(messages[-1].text))
+        last = messages[-1]
+        if last.type == "tool":
+            if last.name == "edit_text":
+                assert last.status == "error" and "edit_text" in last.text
+                results.append(last)
+            else:
+                results.append(json.loads(last.text))
         step = next(actions, None)
         return answer(step or AIMessage(content="ignore"))
 
@@ -209,7 +214,7 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     assert marker in json.dumps(results[0], ensure_ascii=False)
     assert results[2]["error"]["code"] == "book_out_of_scope"
     assert results[3]["error"] == results[4]["error"] == "book_out_of_scope"
-    assert results[-1]["error"]["code"] == "report_only"
+    assert results[-1].name == "edit_text"
     row = store.history(session)[0]
     assert row["status"] == "completed", row
     assert not row["subtasks"] and not row["grants"]
