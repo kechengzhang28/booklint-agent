@@ -25,7 +25,7 @@ Harness 包括提示词、工具、运行状态、权限、调度和验证。评
     │                                  ├── agent/context.py       (任务状态与原生摘要封装)
     │                                  ├── agent/guard.py         (无进展循环保护)
     │                                  ├── scheduler/task_tools.py (计划 / 提问)
-    │                                  ├── scheduler/team.py + worker.py (子 Agent 与提案)
+    │                                  ├── scheduler/team.py + worker.py (子 Agent 调查)
     │                                  ├── scheduler/report.py    (覆盖统计与交付打包)
     │                                  ├── scheduler/usage.py     (agent_model_calls 采集)
     │                                  └── tools/agent.py         (6 只读 + 5 预览白名单)
@@ -70,7 +70,7 @@ booklint-agent/
 │   │   ├── scheduler/           # 后台持久化调度与多 Agent 编排
 │   │   │   ├── runtime.py       # 独立进程内调度循环与租约接管
 │   │   │   ├── sessions.py      # 会话历史与 FIFO 任务认领
-│   │   │   ├── checkpoint.py    # LangGraph 步骤检查点与子任务提案
+│   │   │   ├── checkpoint.py    # LangGraph 步骤检查点
 │   │   │   ├── inbox.py         # 运行中引导、提问挂起/唤醒与 SSE 事件日志
 │   │   │   ├── policy.py        # 单次任务的上下文与自主模式策略
 │   │   │   ├── task_tools.py    # 计划与 ask_user 工具
@@ -78,9 +78,9 @@ booklint-agent/
 │   │   │   ├── scope.py         # 书目搜索与用户确认引用授权
 │   │   │   ├── team.py          # 子任务监督器与并发控制
 │   │   │   ├── worker.py        # 冻结快照的只读子 Agent LangGraph
-│   │   │   ├── management.py    # delegate_task、send_message、wait_agent、cancel_task 与提案工具
+│   │   │   ├── management.py    # delegate_task、send_message、wait_agent、cancel_task
 │   │   │   ├── ledger.py        # 父任务租约围栏与子任务账本
-│   │   │   ├── proposals.py     # 基于版本基线的私有草稿与提案应用
+│   │   │   ├── drafts.py     # 基于版本基线的私有草稿
 │   │   │   ├── access.py        # 按任务逐书汇总跨快照访问
 │   │   │   ├── findings.py      # 存疑与未完成事项
 │   │   │   ├── report.py        # 逐书发布、Markdown 报告与 ZIP 交付打包
@@ -124,7 +124,7 @@ booklint-agent/
     ├── biome.json               # Biome 检查与格式配置
     └── src/
         ├── Product.tsx          # 产品首页与新对话发起
-        ├── AgentPanel.tsx       # Agent 对话面板、提案审阅与报告交付
+        ├── AgentPanel.tsx       # Agent 对话面板、子任务状态与报告交付
         ├── Composer.tsx         # 输入框、上传、@ 引用与模式切换
         ├── AgentBooks.tsx       # 对话内引用书籍选择器
         ├── Shelf.tsx            # 书籍管理（列表/书架、批量操作与版本恢复）
@@ -139,7 +139,7 @@ booklint-agent/
 ## 核心调用关系
 
 - **后台调度与交付**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），使用 LangChain 原生摘要压缩历史，并持久化检查点和 SSE 事件（`agent_events`）；异常退出在租约到期后接管，连续三次过期或执行报错则暂停。
-- **主子 Agent 协作**。子任务从委派时的只读快照生成提案，结果附带摘要、条目编号和差异。主 Agent 用 `apply_proposal` 选择全部或部分条目，复用直接编辑的工作副本写入逻辑。快照改变后重新检查唯一原文锚点和文件依赖。
+- **主子 Agent 协作**。子任务只读委派时的快照，返回检查范围、位置、证据和疑点。主 Agent 在当前工作副本核实并独立决定修改。
 - **任务报告**。主 Agent 直接流式输出 Markdown。`scheduler/findings.py` 保存需要判断的问题，`scheduler/access.py` 逐书汇总本次任务的跨版本访问，`scheduler/report.py` 结合校验和发布结果生成报告。Agent 自行判断是否补查。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用写入 `agent_model_calls`，独立于检查点和最终报告，中断任务也能保留已知 Token。
 - **持久化书库与批量操作**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`；`shelf.py` 负责封面读取、批量 ZIP 导出及在锁保护下校验活动任务占用后的事务性删除。
@@ -166,6 +166,6 @@ booklint-agent/
 
 - **任务工作副本**。每个任务按书保存基准版本和最新 CAS 清单。PostgreSQL 在同一事务中登记清单与操作回执。重启后按清单加载，重放已完成操作不重复写入。追加指令保留已写入的草稿，过期决策不能继续写入。取消清除未发布草稿引用。
 - **预览与提交分离**。内部工具 `edit` 只生成预览，调度器按权限与版本检查发布修改。HTTP 不提供直接提交补丁的入口。
-- **模型侧隔离**。主 Agent 的 `edit_*` 只推进工作副本，子 Agent 的 `preview_*` 只生成提案。最终发布前锁定指令序号，发布期间仅允许排队。运行时检查每本书的净变化、权限、校验结果和基准版本，重启后按逐书回执继续，无需再次推理。
+- **模型侧隔离**。主 Agent 的 `edit_*` 只推进工作副本，子 Agent 仅读取冻结快照。最终发布前锁定指令序号，发布期间仅允许排队。运行时检查每本书的净变化、权限、校验结果和基准版本，重启后按逐书回执继续，无需再次推理。
 - **多书授权隔离**：`search_library` 只返回书目元数据；新增内容访问必须经用户通过 `POST /api/sessions/runs/{run}/references/{token}` 确认（即使 `automatic` 模式也不例外）。
 - **身份边界**：租户由服务端依赖提供，HTTP 参数与请求头不能切换租户；当前免登录实例仅限本机，未实现账号登录体系。

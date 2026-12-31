@@ -90,9 +90,8 @@ def book(tmp_path, monkeypatch):
 def test_child_preview_is_readonly(book):
     base = book.load().version
     state = Review(book, base)
-    result = state.tool("preview_text").invoke(edit(base))
-    assert result["proposal_id"] in state.proposals
-    assert result["result"]["changes"][0]["spine_index"] == 1
+    with pytest.raises(PermissionError):
+        state.tool("preview_text")
     assert book.load().version == base
     assert not hasattr(state, "save")
 
@@ -103,9 +102,9 @@ def test_candidate_is_scoped_to_book_and_tenant(book):
     from booklint.workspace import Candidate
 
     current = book.load()
-    state = Review(book, current.version, "repair")
-    result = state.tool("preview_text").invoke(edit(current.version))
-    patches = state.proposals[result["proposal_id"]].patches()
+    from booklint.tools.agent import execute_tool
+
+    patches = execute_tool(book, "preview_text", edit(current.version)).batch.patches()
     cached = Candidate.prepare(current, patches)
     assert Candidate.prepare(current, patches, cached) is cached
     for key in ("tenant_id", "book_id"):
@@ -134,7 +133,7 @@ def test_queue_time_does_not_spend_model_or_run_budget(book, monkeypatch):
         state = Review(book, book.load().version)
         graph = create_agent(
             model,
-            tools=[state.tool("check"), state.tool("preview_text")],
+            tools=[state.tool("check")],
             middleware=[queue, model_timeout(MODEL)],
         )
         result = await graph.ainvoke({"messages": [("user", "检查")]})

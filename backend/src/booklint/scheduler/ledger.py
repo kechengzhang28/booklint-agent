@@ -81,27 +81,12 @@ def compact(team):
                         "summary",
                         "error",
                         "snapshot",
-                        "proposals",
                     )
                     if k in latest
                 },
             )
         )
-    pending = []
-    for key, p in team.get("proposals", {}).items():
-        count = len(p["batch"]["changes"]) - len(p.get("applied", []))
-        if count:
-            pending.append(
-                dict(
-                    proposal_id=key,
-                    book_id=p.get("book_id"),
-                    count=count,
-                    applied=p.get("applied", []),
-                    task_id=p["task_id"],
-                    run_id=p["run_id"],
-                )
-            )
-    return dict(tasks=tasks, pending=pending)
+    return dict(tasks=tasks)
 
 
 class Ledger:
@@ -149,7 +134,7 @@ class Ledger:
         team = cur.execute(
             "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s", self.key
         ).fetchone()["team"]
-        for name in ("tasks", "proposals", "ops", "waits"):
+        for name in ("tasks", "ops", "waits"):
             team.setdefault(name, {})
         team.setdefault("draft", [])
         team.setdefault("notice", 0)
@@ -258,7 +243,6 @@ class Ledger:
                 status="running",
                 messages=[],
                 seen=seen,
-                proposals=[],
             )
             team["tasks"].setdefault(task_id, []).append(item)
             return remember(team, op, task_id, item)

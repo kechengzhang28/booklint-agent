@@ -50,7 +50,6 @@ type Entry = {
 		goals?: Record<string, Goal>;
 		observed: number[];
 	};
-	proposals?: Record<string, number>;
 };
 export type Report = {
 	books: Entry[];

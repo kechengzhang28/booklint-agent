@@ -233,7 +233,7 @@ export function Conversation({ id }: { id: string }) {
 									<div key={child.run_id} className="agent-question">
 										<small>
 											第 {index + 1} 轮 · {child.model_id} ·{" "}
-											{labels[child.status]} · {child.proposals.length} 份提案
+											{labels[child.status]}
 										</small>
 										<div>{child.goal}</div>
 										{child.summary || child.error}
@@ -289,10 +289,7 @@ export function Conversation({ id }: { id: string }) {
 									<Delivery id={r.id} report={r.result.report} />
 								)}
 								{r.result.draft_discarded && (
-									<Alert
-										type="info"
-										title="本轮提案草稿已放弃，未发布书籍版本。"
-									/>
+									<Alert type="info" title="本轮草稿已放弃，未发布书籍版本。" />
 								)}
 								{r.result.version && (
 									<div>已保存版本 {r.result.version.slice(0, 12)}</div>

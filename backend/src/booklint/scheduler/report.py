@@ -1,7 +1,6 @@
 """Generate delivery records from persisted tool access and publication receipts."""
 
 import json
-from collections import defaultdict
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -29,11 +28,6 @@ def row_for(key, draft, outcome, team):
     ]
     latest = next((e for e in reversed(checks) if e["ok"]), None)
     summary = latest["evidence"].get("summary", {}) if latest else {}
-    counts = defaultdict(int)
-    for p in team.get("proposals", {}).values():
-        if p.get("book_id") == key:
-            counts["proposed"] += len(p["batch"]["changes"])
-            counts["applied"] += len(p.get("applied", []))
     return dict(
         book_id=key,
         title=frame.record.title,
@@ -41,7 +35,6 @@ def row_for(key, draft, outcome, team):
         version=frame.version,
         format=summary,
         coverage=coverage(key, frame, events, team),
-        proposals=dict(counts),
         findings=book_findings(key, team),
         check_status="checked" if latest else "failed" if checks else "unchecked",
         status="checked" if latest else "unchecked",
@@ -264,7 +257,7 @@ def markdown(report):
         lines.extend(report_details(row))
         lines.extend(
             [
-                "### 检查证据和提案记录",
+                "### 检查证据",
                 "~~~json",
                 json.dumps(row, ensure_ascii=False, indent=2),
                 "~~~",

@@ -16,7 +16,6 @@ type ChildRound = {
 	status: string;
 	summary?: string;
 	error?: string;
-	proposals: string[];
 	model_id?: string;
 };
 export type Run = {

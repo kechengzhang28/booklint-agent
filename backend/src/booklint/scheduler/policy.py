@@ -131,15 +131,15 @@ def context_policy(scheduler, run, state, selection, prompt):
             findings=report.pop("findings"),
         )
         context_note = [AIMessage(content=dump(material))]
-        # wait_agent already returned these diffs in the current tool messages.
+        # wait_agent already returned these reports in the current tool messages.
         for message in reversed(request.messages):
             if message.type != "tool":
                 break
             if message.name == "wait_agent":
                 for row in report["tasks"]:
                     if row["run_id"] in message.text:
-                        row.pop("diffs", None)
-        if report["tasks"] or report["pending"]:
+                        row.pop("summary", None)
+        if report["tasks"]:
             child_note = [
                 AIMessage(content=dump({"source": "child_reports", **report}))
             ]

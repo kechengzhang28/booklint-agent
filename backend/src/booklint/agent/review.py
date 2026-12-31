@@ -15,7 +15,7 @@ from ..storage import StorageError, VersionConflictError
 from ..tools.agent import AGENT_TOOLS, READ_NAMES, execute_tool
 from ..tools.comparison import DiffArgs
 from ..tools.read import ReadArgs
-from ..tools.revisions import Batch, BookContext, ResolvedPreview, Version
+from ..tools.revisions import BookContext, ResolvedPreview, Version
 from .context import Context
 from .models import ModelSpec, model_timeout
 from .prompts import DELEGATION, PERMISSIONS, SYSTEM
@@ -123,11 +123,9 @@ class Review:
     base: str
     mode: Literal["report", "repair"] = "report"
     events: list[Event] = field(default_factory=list)
-    proposals: dict[str, Batch] = field(default_factory=dict)
     team: "Team | None" = None
     context: Context = field(default_factory=Context)
     books: dict[str, BookContext] | None = None
-    owners: dict[str, str] = field(default_factory=dict)
 
     def current(self):
         current = self.book.load()
@@ -141,10 +139,7 @@ class Review:
             if not response["ok"]:
                 return {"ok": False, "error": {"code": response["error"]}}
             return {**response, "result": preview.result}
-        ticket = secrets.token_hex(6)
-        self.proposals[ticket] = preview.batch
-        self.owners[ticket] = key
-        return {"ok": True, "result": preview.result, "proposal_id": ticket}
+        raise PermissionError("Read-only review")
 
     def invoke(self, name, public, direct, params):
         books = self.books if self.books is not None else {self.book.book_id: self.book}
@@ -171,7 +166,7 @@ class Review:
             self.team is not None and name == "read" and params.pop("baseline", False)
         )
         if baseline:
-            from ..scheduler.proposals import FrozenBook
+            from ..scheduler.drafts import FrozenBook
 
             book = FrozenBook(book.space, book.tenant, key, self.team.drafts[key].base)
         try:
@@ -211,6 +206,8 @@ class Review:
         return response
 
     def tool(self, name: str) -> StructuredTool:
+        if name not in READ_NAMES and (not self.team or self.mode != "repair"):
+            raise PermissionError("Read-only review")
         spec = AGENT_TOOLS[name]
         direct = self.team is not None and name.startswith("preview_")
         public = name.replace("preview_", "edit_") if direct else name
@@ -238,11 +235,7 @@ class Review:
 
 def parent_tools(state: Review, mode: str, extra_tools):
     names = AGENT_TOOLS if mode == "repair" else READ_NAMES
-    return [state.tool(name) for name in names] + [
-        tool
-        for tool in extra_tools
-        if mode == "repair" or tool.name != "apply_proposal"
-    ]
+    return [state.tool(name) for name in names] + list(extra_tools)
 
 
 async def review_book(

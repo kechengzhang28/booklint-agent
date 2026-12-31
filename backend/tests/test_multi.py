@@ -235,7 +235,6 @@ def test_cross_book_child(job, monkeypatch):
         [
             tool("read", book_id=ids[0], spine_index=1),
             tool("read", book_id=ids[1], spine_index=1),
-            tool("preview_text", book_id=ids[1], **edit(b.current_version)),
             AIMessage(content="compare"),
         ]
     )
@@ -264,9 +263,7 @@ def test_cross_book_child(job, monkeypatch):
         if last.name == "check" and parent.count("check") == 1:
             return answer(tool("check", book_id=ids[1]))
         if last.name == "check":
-            return answer(
-                tool("apply_proposal", proposal_id=ready["proposals"][0], items="all")
-            )
+            return answer(tool("edit_text", book_id=ids[1], **edit(b.current_version)))
         return answer(AIMessage(content="ok"))
 
     monkeypatch.setattr(Script, "_generate", generate)

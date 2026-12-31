@@ -5,8 +5,7 @@ from threading import RLock
 
 from ..storage import StoredObject, VersionConflictError
 from ..storage.cas import ObjectStore
-from ..tools.anchors import AgentInputError, Resolver, SourceQuote, TextQuote
-from ..tools.revisions import Batch, BookContext, Edit, SourceEdit, preview_batch
+from ..tools.revisions import BookContext
 from ..workspace import LoadedBook
 from .inbox import pending
 from .ledger import failure
@@ -33,54 +32,6 @@ class DraftBook(BookContext):
         if version and version != self.draft.live.version:
             return super().load(version)
         return self.draft.live
-
-
-def proposal_diff(key, proposal):
-    return dict(
-        proposal_id=key,
-        book_id=proposal["book_id"],
-        base=proposal["batch"]["expected_version"],
-        items=[
-            dict(id=i, change=change)
-            for i, change in enumerate(proposal["batch"]["changes"], 1)
-            if i not in proposal.get("applied", [])
-        ],
-    )
-
-
-def select_changes(batch, ids, base, live):
-    resolver = Resolver(live.snapshot)
-    before = Resolver(base.snapshot)
-    changes = []
-    for index in ids:
-        change = batch.changes[index - 1]
-        if base.version != live.version:
-            if isinstance(change, (Edit, SourceEdit)):
-                if isinstance(change, Edit):
-                    chapter = change.spine_index - 1
-                    if (
-                        before.chapters[chapter]["path"]
-                        != resolver.chapters[chapter]["path"]
-                    ):
-                        raise AgentInputError(
-                            "chapter_changed", "章节路径变化", "请重新检查章节", index
-                        )
-                    quote = TextQuote.model_validate(
-                        change.model_dump(exclude={"start"})
-                    )
-                else:
-                    quote = SourceQuote.model_validate(
-                        change.model_dump(exclude={"column"})
-                    )
-                change = type(change).model_validate(resolver.resolve(quote, index))
-            elif base.snapshot.files.get(change.path) != live.snapshot.files.get(
-                change.path
-            ):
-                raise AgentInputError(
-                    "file_changed", "文件发生变化", "请重新检查文件", index
-                )
-        changes.append(change)
-    return Batch(expected_version=live.version, changes=changes)
 
 
 class LegacyDraftError(RuntimeError):
@@ -130,37 +81,7 @@ class Draft:
     def changed(self):
         return self.live.snapshot.files != self.base.snapshot.files
 
-    def apply(self, op, key, seen, items):
-        with self.lock:
-            data = self.ledger.read()
-            if op in data.get("ops", {}):
-                return data["ops"][op]
-            proposal = data.get("proposals", {}).get(key)
-            if not proposal or proposal["book_id"] != self.book.book_id:
-                return failure("unknown_proposal")
-            batch = Batch.model_validate(proposal["batch"])
-            remaining = set(range(1, len(batch.changes) + 1)) - set(
-                proposal.get("applied", [])
-            )
-            ids = sorted(remaining) if items == "all" else items
-            if not ids or len(set(ids)) != len(ids) or not set(ids) <= remaining:
-                return failure("invalid_selection")
-            try:
-                base = self.frozen(data, batch.expected_version)
-                selected = select_changes(batch, ids, base, self.live)
-                preview = preview_batch(self.live, selected)
-            except AgentInputError as exc:
-                return failure(
-                    exc.code,
-                    item=exc.index,
-                    details=exc.details,
-                    next_step=exc.next_step,
-                )
-            except (ValueError, KeyError, IndexError):
-                return failure("conflict", items=ids, current=self.live.version)
-            return self.write(op, seen, preview, key, ids)
-
-    def write(self, op, seen, preview, proposal=None, items=None):
+    def write(self, op, seen, preview):
         with self.lock:
             if self.ledger.run.mode != "repair":
                 return failure("report_only")
@@ -192,13 +113,10 @@ class Draft:
                     return failure("stale_decision")
                 if pending(parent["questions"]) or parent["access_request"]:
                     return failure("question_pending")
-                if proposal:
-                    data["proposals"][proposal].setdefault("applied", []).extend(items)
                 drafts[book_id] = dict(base=self.base.version, stored=asdict(stored))
                 data["draft"].append(
                     dict(
                         book_id=book_id,
-                        proposal_id=proposal,
                         seen=seen,
                         version=frame.version,
                         paths=list(revision.paths),
@@ -210,8 +128,6 @@ class Draft:
                     version=frame.version,
                     paths=list(revision.paths),
                 )
-                if proposal:
-                    reply.update(proposal_id=proposal, applied=items)
                 data["ops"][op] = reply
             self.revision += 1
             self.live = frame

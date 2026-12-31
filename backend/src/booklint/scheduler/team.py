@@ -8,8 +8,8 @@ from dataclasses import replace
 from langchain_core.messages import AIMessage, HumanMessage
 
 from ..storage import StorageError
+from .drafts import Draft
 from .ledger import ACTIVE, Ledger, compact, failure
-from .proposals import Draft, proposal_diff
 from .sessions import LostLeaseError
 from .worker import perform
 
@@ -110,19 +110,9 @@ class Team:
                 return False
             item.update(
                 status="completed",
-                summary=summary[:1600],
+                summary=summary,
                 events=[e.model_dump() for e in state.events],
             )
-            for ticket, batch in state.proposals.items():
-                data["proposals"][ticket] = dict(
-                    task_id=task,
-                    run_id=key,
-                    book_id=state.owners[ticket],
-                    seen=item["seen"],
-                    batch=batch.model_dump(),
-                    applied=[],
-                )
-                item["proposals"].append(ticket)
             data["notice"] += 1
             item["notice"] = data["notice"]
             return True
@@ -185,10 +175,6 @@ class Team:
                     ready.append(
                         dict(
                             task_id=task,
-                            diffs=[
-                                proposal_diff(k, data["proposals"][k])
-                                for k in item["proposals"]
-                            ],
                             **{
                                 k: item[k]
                                 for k in (
@@ -196,7 +182,6 @@ class Team:
                                     "status",
                                     "summary",
                                     "error",
-                                    "proposals",
                                     "snapshot",
                                 )
                                 if k in item
@@ -237,10 +222,6 @@ class Team:
         ]
         for row in view["tasks"]:
             latest = data["tasks"][row["task_id"]][-1]
-            if latest.get("notice", 0) <= seen and "summary" in row:
-                row["summary"] = row["summary"][:160]
-            if latest.get("notice", 0) > seen:
-                row["diffs"] = [
-                    proposal_diff(k, data["proposals"][k]) for k in latest["proposals"]
-                ]
+            if latest.get("notice", 0) <= seen:
+                row.pop("summary", None)
         return data.get("notice", 0), view

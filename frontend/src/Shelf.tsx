@@ -266,7 +266,7 @@ export function Shelf({ start }: { start: (ids: string[]) => void }) {
 				onOk={() => perform("delete", deleting)}
 			>
 				<p>
-					书库中的原书、修订版本和便签将被删除，无法恢复。历史对话仍会保留。共享存储中的未引用数据由离线清理回收。
+					书库中的原书和修订版本将被删除，无法恢复。历史对话仍会保留。共享存储中的未引用数据由离线清理回收。
 				</p>
 			</Modal>
 			{error && <p role="alert">{error}</p>}

@@ -13,16 +13,16 @@ from ..agent.local_trace import callbacks
 from ..agent.models import model_timeout
 from ..agent.prompts import CHILD_PROMPT
 from ..agent.review import MAX_GRAPH_STEPS, Review
-from ..tools.agent import AGENT_TOOLS
+from ..tools.agent import READ_NAMES
 from .checkpoint import RunSaver
+from .drafts import FrozenBook
 from .policy import model_slot, summarization
-from .proposals import FrozenBook
 from .usage import ModelCalls
 
 
 def worker_tools(state):
 
-    return [state.tool(name) for name in AGENT_TOOLS]
+    return [state.tool(name) for name in READ_NAMES]
 
 
 async def perform(team, task_id, item, history):

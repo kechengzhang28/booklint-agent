@@ -1,4 +1,4 @@
-"""Graph progress and child proposals. Parent drafts advance independently under the same lease."""
+"""Graph progress. Parent drafts advance independently under the same lease."""
 
 import asyncio
 from base64 import b64decode, b64encode
@@ -7,7 +7,6 @@ from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 
 from ..agent.context import Context
 from ..agent.review import Event, Review
-from ..tools.revisions import Batch
 from .sessions import Run, Sessions
 
 
@@ -21,11 +20,6 @@ class RunSaver(BaseCheckpointSaver):
         if self.latest:
             state.context = Context.model_validate(self.latest.get("context", {}))
             state.events = [Event.model_validate(e) for e in self.latest["events"]]
-            state.proposals = {
-                key: Batch.model_validate(b)
-                for key, b in self.latest.get("proposals", {}).items()
-            }
-            state.owners = self.latest.get("owners", {})
 
     def config(self, key):
         return {
@@ -56,19 +50,15 @@ class RunSaver(BaseCheckpointSaver):
             graph=[kind, b64encode(blob).decode("ascii")],
             metadata=metadata,
             events=[e.model_dump() for e in self.state.events],
-            owners=self.state.owners,
             bases={k: d.base.version for k, d in self.state.team.drafts.items()}
             if self.state.team
             else {},
-            proposals={
-                k: v.model_dump(mode="json") for k, v in self.state.proposals.items()
-            },
         )
         await asyncio.to_thread(self.store.save, self.run, snapshot)
         self.latest = snapshot
         return self.config(checkpoint["id"])
 
     async def aput_writes(self, config, writes, task_id, task_path=""):
-        # Incomplete steps can replay. Note writes use durable operation IDs.
+        # Incomplete steps can replay. Draft writes use durable operation IDs.
         # EPUB publication happens in the transaction that closes the run.
         pass

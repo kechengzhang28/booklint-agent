@@ -27,7 +27,7 @@ def test_cycle_progress_and_delegation():
         warning = guard.record(
             key,
             outcome(
-                key, json.dumps(dict(proposal_id=str(i), error={"code": "ambiguous"}))
+                key, json.dumps(dict(request_id=str(i), error={"code": "ambiguous"}))
             ),
             False,
         )
