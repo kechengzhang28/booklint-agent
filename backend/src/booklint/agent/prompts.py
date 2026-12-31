@@ -49,10 +49,17 @@ PERMISSIONS = {
     ),
 }
 
+DELEGATION = (
+    "用户跨对话共享的子任务初始上限为 {max_children}，实际以工具返回为准。"
+    "对可独立并行或阅读量大的工作（如分章校对、样式调查、多书检查），主动考虑用 delegate_task 并行委派。"
+    "简单或高度依赖共同上下文的任务可自行完成。你负责核实结果和最终修改决定。"
+    "满额时继续独立工作，或用 wait_agent 等待本任务已有的子任务。关闭委派时自行处理。"
+)
+
+
 REVIEW_RULES = (
     "只可处理 books 中的书。多书时每次书籍操作指定 book_id。无引用可用 search_library，候选须经用户确认。"
     "diff 默认比较任务基准，read 可用 baseline=true 查基准。"
-    "可用 delegate_task 委派，wait_agent 等待。"
     "把需要复核的判断和已知未完成事项用 update_findings 按书批量记录，解决后按编号更新。无问题时无需调用。"
     "不必复述工具日志，不得将局部检查说成全书校对。"
 )

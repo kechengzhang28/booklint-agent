@@ -25,6 +25,37 @@ def limit(store, value=None):
         return row["max_children"] if row else DEFAULT_LIMIT
 
 
+def capacity(cur, tenant):
+    # Serialize admissions and settings changes across all sessions of this tenant.
+    cur.execute(
+        "INSERT INTO agent_limits VALUES (%s,%s) ON CONFLICT DO NOTHING",
+        (tenant, DEFAULT_LIMIT),
+    )
+    maximum = cur.execute(
+        "SELECT max_children FROM agent_limits WHERE tenant_id=%s FOR UPDATE",
+        (tenant,),
+    ).fetchone()["max_children"]
+    active = cur.execute(
+        """SELECT count(*) AS active FROM agent_runs r
+        CROSS JOIN LATERAL jsonb_each(r.team->'tasks') t
+        WHERE r.tenant_id=%s AND r.status='running' AND r.expires>clock_timestamp()
+          AND r.team->>'child_lease'=r.lease::text
+          AND t.value->-1->>'status' IN ('queued','running')""",
+        (tenant,),
+    ).fetchone()["active"]
+    return maximum, active
+
+
+def rejection(maximum, active):
+    if not maximum:
+        return failure("delegation_disabled")
+    if active >= maximum:
+        return failure(
+            "subagent_limit_reached", max_children=maximum, active_children=active
+        )
+    return None
+
+
 def identifier():
     return uuid4().hex
 
@@ -104,29 +135,33 @@ class Ledger:
 
     @contextmanager
     def change(self, *, check_book=None):
-        with self.store.cursor() as cur:
-            parent = self.store.inbox.owned(cur, self.run)
-            if check_book:
-                parent["library_version"] = cur.execute(
-                    "SELECT current_version FROM books WHERE tenant_id=%s AND book_id=%s FOR SHARE",
-                    (self.store.tenant, check_book),
-                ).fetchone()["current_version"]
-            team = cur.execute(
-                "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s", self.key
-            ).fetchone()["team"]
-            for name in ("tasks", "proposals", "ops", "waits"):
-                team.setdefault(name, {})
-            team.setdefault("draft", [])
-            team.setdefault("notice", 0)
-            before = compact(team)
-            yield team, parent
-            self.store._owned(cur, self.run, "team=%s", Jsonb(team))
-            after = compact(team)
-            if before != after:
-                cur.execute(
-                    "SELECT agent_emit(%s,%s,%s,'subtask',%s)",
-                    (self.store.tenant, self.run.session_id, self.run.id, Jsonb(after)),
-                )
+        with self.store.cursor() as cur, self._change(cur, check_book) as data:
+            yield data
+
+    @contextmanager
+    def _change(self, cur, check_book=None):
+        parent = self.store.inbox.owned(cur, self.run)
+        if check_book:
+            parent["library_version"] = cur.execute(
+                "SELECT current_version FROM books WHERE tenant_id=%s AND book_id=%s FOR SHARE",
+                (self.store.tenant, check_book),
+            ).fetchone()["current_version"]
+        team = cur.execute(
+            "SELECT team FROM agent_runs WHERE tenant_id=%s AND id=%s", self.key
+        ).fetchone()["team"]
+        for name in ("tasks", "proposals", "ops", "waits"):
+            team.setdefault(name, {})
+        team.setdefault("draft", [])
+        team.setdefault("notice", 0)
+        before = compact(team)
+        yield team, parent
+        self.store._owned(cur, self.run, "team=%s", Jsonb(team))
+        after = compact(team)
+        if before != after:
+            cur.execute(
+                "SELECT agent_emit(%s,%s,%s,'subtask',%s)",
+                (self.store.tenant, self.run.session_id, self.run.id, Jsonb(after)),
+            )
 
     def checkpoint(self, key):
         with self.store.cursor() as cur:
@@ -146,6 +181,32 @@ class Ledger:
                 (*self.key, str(run.id), Jsonb(snapshot)),
             )
 
+    def recover(self):
+        # A paused or expired parent releases capacity. Reacquire only for live rounds.
+        with self.store.cursor() as cur, self._change(cur) as (team, _):
+            pending = {
+                k: rounds[-1]
+                for k, rounds in team["tasks"].items()
+                if rounds[-1]["status"] in ACTIVE
+            }
+            lease = str(self.run.lease)
+            if not pending or team.get("child_lease") == lease:
+                return pending
+            maximum, active = capacity(cur, self.store.tenant)
+            team["child_lease"] = lease
+            admitted = {}
+            for key, item in pending.items():
+                error = rejection(maximum, active)
+                if error:
+                    team["notice"] += 1
+                    item.update(
+                        status="failed", notice=team["notice"], error=error["error"]
+                    )
+                else:
+                    admitted[key] = item
+                    active += 1
+            return admitted
+
     def command(
         self,
         op,
@@ -158,17 +219,13 @@ class Ledger:
         context="",
         book_ids=None,
     ):
-        enabled = limit(self.store) > 0
-        with self.change() as (team, parent):
+        with self.store.cursor() as cur, self._change(cur) as (team, _):
             if op in team["ops"]:
                 return team["ops"][op]
             if action == "delegate":
                 if not book_ids or not set(book_ids) <= set(self.run.book_ids):
                     return failure("book_out_of_scope")
-                if not enabled:
-                    return failure("delegation_disabled")
                 task_id = identifier()
-                rounds = team["tasks"][task_id] = []
             else:
                 rounds = team["tasks"].get(task_id)
                 if not rounds:
@@ -182,25 +239,28 @@ class Ledger:
                     return remember(team, op, task_id, latest)
                 if latest["status"] == "cancelled":
                     return failure("task_cancelled")
-                if not enabled:
-                    return failure("delegation_disabled")
                 if latest["status"] in ACTIVE:
                     latest["messages"].append(goal)
                     return remember(team, op, task_id, latest)
                 scope = latest["scope"]
                 book_ids = latest["book_ids"]
+            error = rejection(*capacity(cur, self.store.tenant))
+            if error:
+                team["ops"][op] = error
+                return error
+            team["child_lease"] = str(self.run.lease)
             item = dict(
                 run_id=identifier(),
                 goal=goal,
                 book_ids=list(dict.fromkeys(book_ids)),
                 scope=scope,
                 context=context,
-                status="queued",
+                status="running",
                 messages=[],
                 seen=seen,
                 proposals=[],
             )
-            rounds.append(item)
+            team["tasks"].setdefault(task_id, []).append(item)
             return remember(team, op, task_id, item)
 
 

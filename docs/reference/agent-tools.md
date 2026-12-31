@@ -21,11 +21,13 @@
 
 直接复用书库工具实现：`inspect`、`list`、`read`、`search`、`check`、`diff`。参数说明见 [书库工具](/reference/tools)。
 
+`check` 按需调用。服务端在发布前校验最终修订版，失败时不自动返回模型继续修复。
+
 主 Agent 默认操作当前工作副本。`read(baseline=true)` 可读取任务基准，`diff` 默认比较任务基准和当前草稿。纠错使用普通编辑，不提供模型回滚工具。
 
 #### 编辑与提案工具（每个角色 5 个）
 
-下表是子 Agent 的预览名称。主 Agent 使用对应的 `edit_text`、`edit_source`、`edit_create`、`edit_move`、`edit_delete`。修复模式下成功即写入任务草稿，下一次编辑使用返回的 `version`。仅报告模式拒绝写入。最终回复无需预览编号。
+下表是子 Agent 的预览名称。主 Agent 使用对应的 `edit_text`、`edit_source`、`edit_create`、`edit_move`、`edit_delete`。修复模式下成功即写入任务草稿，下一次编辑使用返回的 `version`。仅检查模式隐藏这五个工具和 `apply_proposal`，保留书籍便签工具。最终回复无需预览编号。
 
 统一接收 `expected_version` 和同类操作数组 `changes`（每项无需指定 `op`）：
 
@@ -118,10 +120,12 @@
 | --- | --- | --- |
 | `search_library` | 主 Agent | 按 `query`、`author`、`language`、`offset` 搜索书目；设 `request_access=true` 可请求用户确认本页候选 |
 | `delegate_task` | 主 Agent | 异步委派只读检查，传 `book_ids`、`goal`、`scope` 及可选 `context` |
-| `send_message` | 主 Agent | 向子任务追加指令；空闲时携带历史重新排队 |
+| `send_message` | 主 Agent | 向子任务追加指令；空闲时携带历史重新申请名额 |
 | `wait_agent` | 主 Agent | 无独立工作时等待任一指定 `task_ids` 本轮结束；用户引导可提前唤醒 |
 | `cancel_task` | 主 Agent | 取消指定子任务（已取消会话不能重启） |
 | `apply_proposal` | 主 Agent | 传入 `proposal_id` 和 `items`（`"all"` 或从 1 开始的条目编号数组），原子应用到工作副本。子任务结果自动包含差异和编号 |
+
+新任务按提交时的权限与自主模式选择工具。切换模式不会改变当前任务、追加引导或已排队任务。主 Agent 收到初始并发上限供规划。创建或重新激活子任务时，服务端按最新配置核验。满额返回 `subagent_limit_reached` 和最新的 `max_children`、`active_children`，关闭委派返回 `delegation_disabled`。未获名额的请求不排队。可等待本任务的子任务或直接继续其他工作。
 
 ::: info 子 Agent 隔离边界
 子 Agent 在独立 LangGraph 中运行，操作冻结快照，**不**继承主对话历史，**不能**修改便签、向用户提问、搜索书库、递归委派、审阅提案或写入书库。

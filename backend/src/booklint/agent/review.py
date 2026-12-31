@@ -18,7 +18,7 @@ from ..tools.read import ReadArgs
 from ..tools.revisions import Batch, BookContext, ResolvedPreview, Version
 from .context import Context
 from .models import ModelSpec, model_timeout
-from .prompts import PERMISSIONS, SYSTEM
+from .prompts import DELEGATION, PERMISSIONS, SYSTEM
 
 if TYPE_CHECKING:
     from ..scheduler.team import Team
@@ -251,6 +251,7 @@ async def review_book(
     request: str,
     *,
     mode: Literal["report", "repair"] = "report",
+    max_children: int,
     instructions: str = "",
     state: Review,
     saver,
@@ -263,6 +264,7 @@ async def review_book(
     prompt = (
         f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。{PERMISSIONS[mode]}"
     )
+    prompt += "\n" + DELEGATION.format(max_children=max_children)
     graph = create_agent(
         model=model,
         tools=parent_tools(state, mode, extra_tools),

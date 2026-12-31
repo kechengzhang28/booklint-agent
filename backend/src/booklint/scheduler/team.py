@@ -8,7 +8,7 @@ from dataclasses import replace
 from langchain_core.messages import AIMessage, HumanMessage
 
 from ..storage import StorageError
-from .ledger import ACTIVE, Ledger, compact, failure, limit
+from .ledger import ACTIVE, Ledger, compact, failure
 from .proposals import Draft, proposal_diff
 from .sessions import LostLeaseError
 from .worker import perform
@@ -43,10 +43,9 @@ class Team:
         self.changed = asyncio.Event()
 
     async def start(self):
-        data = await asyncio.to_thread(self.ledger.read)
-        for task, rounds in data.get("tasks", {}).items():
-            if rounds[-1]["status"] in ACTIVE:
-                self.schedule(task, rounds[-1]["run_id"])
+        pending = await asyncio.to_thread(self.ledger.recover)
+        for task, item in pending.items():
+            self.schedule(task, item["run_id"])
 
     def schedule(self, task, key):
         if key not in self.jobs:
@@ -137,17 +136,7 @@ class Team:
                 item["notice"] = data["notice"]
 
     async def work(self, task, key):
-        slots = self.scheduler.children
         try:
-            while True:
-                cap = await asyncio.to_thread(limit, self.scheduler.store)
-                if not cap:
-                    await asyncio.to_thread(self.fail, task, key, "delegation_disabled")
-                    return
-                if len(slots) < cap:
-                    slots.add(key)
-                    break
-                await asyncio.sleep(0.15)
             item, history = await asyncio.to_thread(self.begin, task, key)
             await perform(self, task, item, history)
         except LostLeaseError:
@@ -156,7 +145,6 @@ class Team:
             with suppress(LostLeaseError):
                 await asyncio.to_thread(self.fail, task, key, type(exc).__name__)
         finally:
-            slots.discard(key)
             self.changed.set()
 
     async def command(self, op, action, seen, **params):

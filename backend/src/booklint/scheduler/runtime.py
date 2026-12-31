@@ -14,6 +14,7 @@ from ..tools.revisions import BookContext
 from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
 from .inbox import ReconsiderError, SuspendedError
+from .ledger import limit
 from .management import management
 from .policy import context_policy, summarization, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
@@ -43,7 +44,6 @@ class Scheduler:
         }
         self.wake = asyncio.Event()
         self.active = {}
-        self.children = set()
         self.stopping = False
 
     def publish(self, run, state, outcome):
@@ -121,6 +121,7 @@ class Scheduler:
             model,
             prompt,
             mode=run.mode,
+            max_children=await asyncio.to_thread(limit, self.store),
             instructions=self.settings.instructions,
             state=state,
             saver=saver,

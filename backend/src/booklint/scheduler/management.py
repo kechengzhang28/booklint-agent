@@ -21,7 +21,7 @@ def management(team, state):
         runtime: ToolRuntime,
         context: str = "",
     ):
-        """异步委派只读检查。传当前书籍 ID 列表、目标、范围与必要背景。子任务不继承对话。"""
+        """独立检查可并行委派。传书籍 ID 列表、目标、范围、必要背景和预期结果。子任务不继承对话，只返回证据或提案。满额直接拒绝。"""
         return await team.command(
             operation(runtime),
             "delegate",
@@ -34,7 +34,7 @@ def management(team, state):
 
     @tool
     async def send_message(task_id: str, message: Text, runtime: ToolRuntime):
-        """追加子任务指令，空闲时带历史重新排队。"""
+        """向运行中的子任务补充指令，空闲时带历史重新申请名额。"""
         return await team.command(
             operation(runtime),
             "message",
