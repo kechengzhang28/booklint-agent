@@ -219,6 +219,22 @@ def test_ambiguous_and_alternative(tmp_path):
             archive.writestr("a.xhtml", text)
         return file.read_bytes()
 
+    context = "abcdefgh bad ijklmnop"
+    fixed = context.replace("bad", "good")
+    epub("input.epub", "first " + context + " last")
+    assert (
+        evidence(path, epub("output.epub", "other " + fixed + " end"))[0]["status"]
+        == "restored"
+    )
+    assert (
+        evidence(path, epub("output.epub", "other " + fixed * 2))[0]["status"]
+        == "unknown"
+    )
+    epub("input.epub", "first " + context + " plus " + fixed)
+    assert (
+        evidence(path, epub("output.epub", "other " + fixed))[0]["status"] == "unknown"
+    )
+
     epub("input.epub", "a bad word")
     after = epub("output.epub", "a fine word")
     assert evidence(path, after)[0]["status"] == "accepted"

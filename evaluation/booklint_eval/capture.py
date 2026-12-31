@@ -78,22 +78,38 @@ def match_answer(item, before, after):
     start = source_text.find(item.original)
     if start < 0 or source_text.find(item.original, start + 1) >= 0:
         return "unknown"
-    end = start + len(item.original)
-    # Compare at the marked location, not against a correct phrase elsewhere.
-    left = source_text[max(0, start - 16) : start]
-    right = source_text[end : end + 16]
-    candidates = [item.original, *dict.fromkeys(item.expected or [])]
-    hits = []
-    for value in candidates:
-        fragment = left + value + right
-        pos = text.find(fragment)
-        if pos < 0 or text.find(fragment, pos + 1) >= 0:
-            continue
-        if start == len(left) and pos != 0:
-            continue
-        if end + len(right) == len(source_text) and pos + len(fragment) != len(text):
-            continue
-        hits.append(value)
+    candidates = list(dict.fromkeys([item.original, *(item.expected or [])]))
+    for width in (16, 8):
+        # Nearby corrections may invalidate the longer anchor. A shorter anchor
+        # must still distinguish this location in both versions.
+        end = start + len(item.original)
+        left = source_text[max(0, start - width) : start]
+        right = source_text[end : end + width]
+        if width == 8 and any(
+            left + value + right in source_text for value in candidates[1:]
+        ):
+            return "unknown"
+        hits = []
+        for value in candidates:
+            fragment = left + value + right
+            pos = text.find(fragment)
+            if pos < 0:
+                continue
+            if text.find(fragment, pos + 1) >= 0:
+                return "unknown"
+            if start == len(left) and pos != 0:
+                continue
+            if end + len(right) == len(source_text) and pos + len(fragment) != len(
+                text
+            ):
+                continue
+            hits.append(value)
+        if hits:
+            return classify(hits, item)
+    return "unknown"
+
+
+def classify(hits, item):
     if len(hits) != 1:
         return "unknown"
     if hits[0] == item.original:
