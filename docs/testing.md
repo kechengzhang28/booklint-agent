@@ -2,7 +2,7 @@
 
 本页汇总 `booklint-agent` 的所有本地测试、数据库集成测试、Docker 端到端测试和组合回归入口。
 
-## Phase 5 实验与基准
+## 实验与基准
 
 在仓库根目录操作。若没有 `config/settings.toml`，先复制 `config/settings.example.toml`。公开样书已随仓库提供。以下步骤只校验本地数据，不调用模型。
 

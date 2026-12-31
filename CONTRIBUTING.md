@@ -2,6 +2,17 @@
 
 先按 [README](README.md) 安装依赖。每次改动尽量聚焦一个问题，在拉取请求中说明预期行为、测试方式和结果。后端与评测框架各自声明 Python 依赖，共享根目录的 uv Workspace、`uv.lock` 和 `.venv`。修改 Python 依赖后在根目录运行 `uv lock`，使用 `uv sync --all-packages --locked` 安装两个包。仅运行后端时可用 `uv sync --project backend --locked`。Docker 构建只安装后端生产依赖，包含 OpenAI、DeepSeek、Anthropic、Google GenAI 和 Ollama 五个适配器。
 
+## 提交信息
+
+采用英文 Conventional Commits，格式为 `type(scope): summary`，作用域可省略。用祈使动词概括实际变化，省略内部路线图编号。复杂变更在标题后空一行，说明动机、兼容性影响或迁移要求。
+
+常用类型包括 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`build`、`ci` 和 `chore`。作用域可选用受影响的模块名，例如 `epub`、`agent` 或 `storage`。
+
+```text
+fix(epub): preserve fragment identifiers when moving chapters
+test(storage): cover concurrent publication across sessions
+```
+
 ## 提交前检查
 
 在仓库根目录运行以下命令。
