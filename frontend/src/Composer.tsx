@@ -236,42 +236,41 @@ export function Composer(p: Props) {
 						onChange={(v) => p.later(v === "queue")}
 					/>
 				)}
-				{(!p.active || p.queue) && (
-					<>
-						<Dropdown
-							trigger={["click"]}
-							placement="topLeft"
-							menu={{
-								items: modes.map(([key, label, note]) => ({
-									key,
-									label: (
-										<div>
-											{label}
-											<br />
-											<small>{note}</small>
-										</div>
-									),
-									icon: key === p.mode ? <Check size={14} /> : undefined,
-								})),
-								onClick: ({ key }) => p.change(key),
-							}}
-						>
-							<button type="button">
-								{modes.find((m) => m[0] === p.mode)?.[1]}
-								<ChevronDown size={13} />
-							</button>
-						</Dropdown>
-						<button
-							type="button"
-							aria-pressed={!p.repair}
-							title="仅检查时禁止保存书籍修改"
-							onClick={() => p.permit(!p.repair)}
-						>
-							<FileCheck2 size={15} />
-							{p.repair ? "允许修复" : "仅检查"}
-						</button>
-					</>
-				)}
+				{p.active && <small>下次任务生效</small>}
+
+				<Dropdown
+					trigger={["click"]}
+					placement="topLeft"
+					menu={{
+						items: modes.map(([key, label, note]) => ({
+							key,
+							label: (
+								<div>
+									{label}
+									<br />
+									<small>{note}</small>
+								</div>
+							),
+							icon: key === p.mode ? <Check size={14} /> : undefined,
+						})),
+						onClick: ({ key }) => p.change(key),
+					}}
+				>
+					<button type="button">
+						{modes.find((m) => m[0] === p.mode)?.[1]}
+						<ChevronDown size={13} />
+					</button>
+				</Dropdown>
+				<button
+					type="button"
+					aria-pressed={!p.repair}
+					title="仅检查时禁止保存书籍修改"
+					onClick={() => p.permit(!p.repair)}
+				>
+					<FileCheck2 size={15} />
+					{p.repair ? "允许修复" : "仅检查"}
+				</button>
+
 				<Button
 					type="primary"
 					aria-label="发送"

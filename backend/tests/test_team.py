@@ -585,3 +585,38 @@ def test_invalid_revision_does_not_publish(job, monkeypatch):
         ).version
         == state.base
     )
+
+
+def test_parent_tools_follow_each_submitted_run(job, monkeypatch):
+    scheduler, book = job
+    store = scheduler.store
+    session = store.create("permissions")
+    limit(store, 0)
+    observed = []
+
+    def bind(self, tools, **kwargs):
+        observed.append({tool.name for tool in tools})
+        return self
+
+    monkeypatch.setattr(Script, "bind_tools", bind)
+    monkeypatch.setattr(Script, "_generate", lambda *args, **kwargs: answer(done()))
+    for mode, autonomy, count in (
+        ("report", "standard", 17),
+        ("repair", "writing", 23),
+        ("repair", "automatic", 22),
+        ("report", "automatic", 16),
+    ):
+        store.submit(
+            session, [book.book_id], "review", mode, "script", autonomy=autonomy
+        )
+        asyncio.run(scheduler.execute(store.claim()))
+        names = observed[-1]
+        assert len(names) == count
+        assert "commit_edits" not in names
+        assert {"delegate_task", "send_message", "wait_agent", "cancel_task"} <= names
+        assert ("ask_user" in names) == (autonomy != "automatic")
+        assert ("apply_proposal" in names) == (mode == "repair")
+        assert "edit_notes" in names
+        assert sum(name.startswith("edit_") for name in names - {"edit_notes"}) == (
+            5 if mode == "repair" else 0
+        )

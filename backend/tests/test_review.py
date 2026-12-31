@@ -62,6 +62,14 @@ class Script(BaseChatModel):
                 tool_calls=[dict(name="edit_text", args=edit(self.version), id="edit")],
             )
         else:
+            if last.name == "edit_text" and last.status == "error":
+                # A scripted out-of-catalog call is rejected by LangChain before dispatch.
+                assert (
+                    "edit_text" in last.text and "任务模式：report" in messages[0].text
+                )
+                return ChatResult(
+                    generations=[ChatGeneration(message=AIMessage(content="typo"))]
+                )
             response = json.loads(last.content)
             assert response["ok"] or response["error"]["code"] == "report_only", (
                 response

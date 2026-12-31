@@ -12,7 +12,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, create_model
 
 from ..storage import StorageError, VersionConflictError
-from ..tools.agent import AGENT_TOOLS, execute_tool
+from ..tools.agent import AGENT_TOOLS, READ_NAMES, execute_tool
 from ..tools.comparison import DiffArgs
 from ..tools.read import ReadArgs
 from ..tools.revisions import Batch, BookContext, ResolvedPreview, Version
@@ -236,6 +236,15 @@ class Review:
         )
 
 
+def parent_tools(state: Review, mode: str, extra_tools):
+    names = AGENT_TOOLS if mode == "repair" else READ_NAMES
+    return [state.tool(name) for name in names] + [
+        tool
+        for tool in extra_tools
+        if mode == "repair" or tool.name != "apply_proposal"
+    ]
+
+
 async def review_book(
     spec: ModelSpec,
     model: BaseChatModel,
@@ -254,7 +263,7 @@ async def review_book(
     prompt = f"{SYSTEM}\n实例指令：{instructions}\n任务模式：{mode}。report 仅检查，禁止编辑与应用提案。"
     graph = create_agent(
         model=model,
-        tools=[state.tool(name) for name in AGENT_TOOLS] + list(extra_tools),
+        tools=parent_tools(state, mode, extra_tools),
         system_prompt=prompt,
         checkpointer=saver,
         middleware=[*middleware, model_timeout(spec)],
