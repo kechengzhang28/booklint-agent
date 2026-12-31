@@ -1,7 +1,6 @@
 """Durable user interactions against the real graph and isolated PostgreSQL."""
 
 import asyncio
-import json
 from uuid import uuid4
 
 import pytest
@@ -24,7 +23,7 @@ def tool(name, **args):
 
 
 def done():
-    return AIMessage(content=json.dumps(dict(summary="ok")))
+    return AIMessage(content="ok")
 
 
 def test_wait_restart(job, monkeypatch):

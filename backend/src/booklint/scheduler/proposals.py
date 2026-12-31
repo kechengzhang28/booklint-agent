@@ -15,6 +15,7 @@ from .ledger import failure
 @dataclass(frozen=True)
 class FrozenBook(BookContext):
     view: LoadedBook
+    revision: int = 0
 
     def load(self, version=None):
         if version and version != self.view.version:
@@ -105,6 +106,9 @@ class Draft:
         if record and record["base"] != current.version:
             raise VersionConflictError("工作副本基准已变化")
         self.live = self.restore(record["stored"]) if record else current
+        self.revision = sum(
+            item["book_id"] == book.book_id for item in data.get("draft", [])
+        )
         self.versions = {current.version, self.live.version}
         self.versions.update(
             r["version"]
@@ -215,6 +219,7 @@ class Draft:
                 if proposal:
                     reply.update(proposal_id=proposal, applied=items)
                 data["ops"][op] = reply
+            self.revision += 1
             self.live = frame
             self.versions.add(frame.version)
             return reply
@@ -231,7 +236,7 @@ class Draft:
             for p in base.snapshot.files.keys() | live.snapshot.files.keys()
             if base.snapshot.files.get(p) != live.snapshot.files.get(p)
         )
-        space.validate_publication(tenant, base, live.snapshot.pack())
+        counts = space.validate_publication(tenant, base, live.snapshot.pack())
         stored = live.stored
         outcome.paths = paths
         space.repository.record_working_version(
@@ -240,5 +245,5 @@ class Draft:
             base.version,
             stored,
             kind="working",
-            on_publish=complete,
+            on_publish=lambda cur, version: complete(cur, version, counts),
         )

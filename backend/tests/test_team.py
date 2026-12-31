@@ -577,6 +577,7 @@ def test_invalid_revision_does_not_publish(job, monkeypatch):
     )
     team.scheduler.publish(team.run, state, outcome)
     assert outcome.report["books"][0]["status"] == "failed"
+    assert outcome.report["books"][0]["check_status"] == "rejected"
     assert not outcome.version
     assert (
         team.scheduler.space.load_book(

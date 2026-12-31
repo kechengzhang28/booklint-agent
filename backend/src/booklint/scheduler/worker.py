@@ -32,7 +32,11 @@ async def perform(team, task_id, item, history):
     data = await asyncio.to_thread(team.ledger.read)
     books = {
         k: FrozenBook(
-            scheduler.space, scheduler.store.tenant, k, team.drafts[k].frozen(data, i)
+            scheduler.space,
+            scheduler.store.tenant,
+            k,
+            team.drafts[k].frozen(data, i),
+            item.get("revisions", {}).get(k, 0),
         )
         for k, i in item["snapshots"].items()
     }

@@ -192,6 +192,7 @@ def test_read_views():
 def test_search_content_and_source():
     first = call_tool("search", query="风声", limit=1)
     assert first["total"] == 2
+    assert first["scanned"] == {"complete": [1], "skipped": [2]}
     assert first["skipped"] == 1
     assert first["truncated"] is False
     assert first["next_offset"] == 1

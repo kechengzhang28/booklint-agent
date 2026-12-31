@@ -202,7 +202,7 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
         if messages[-1].type == "tool":
             results.append(json.loads(messages[-1].text))
         step = next(actions, None)
-        return answer(step or AIMessage(content=json.dumps(dict(summary="ignore"))))
+        return answer(step or AIMessage(content="ignore"))
 
     monkeypatch.setattr(Script, "_generate", generate)
     asyncio.run(scheduler.supervise(run))
@@ -245,7 +245,7 @@ def test_batch_resume_after_first_receipt(job, monkeypatch):
 
     def generate(self, messages, *a, **kw):
         step = next(actions, None)
-        return answer(step or AIMessage(content=json.dumps(dict(summary="done"))))
+        return answer(step or AIMessage(content="done"))
 
     monkeypatch.setattr(Script, "_generate", generate)
     publish = report.publish_one

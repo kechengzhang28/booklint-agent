@@ -48,7 +48,6 @@ def compact(team):
                         "scope",
                         "book_ids",
                         "summary",
-                        "coverage",
                         "error",
                         "snapshot",
                         "proposals",

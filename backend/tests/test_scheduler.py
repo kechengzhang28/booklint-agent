@@ -286,7 +286,7 @@ def test_task_context_graph(job, monkeypatch):
                 content="", tool_calls=[dict(name=name, args=params, id=str(i))]
             )
         else:
-            answer = AIMessage(content=json.dumps(dict(summary="完成")))
+            answer = AIMessage(content="完成")
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
     monkeypatch.setattr(Script, "_generate", respond)
@@ -312,7 +312,6 @@ def test_task_context_graph(job, monkeypatch):
 
 
 def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
-    import json
 
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
@@ -353,7 +352,7 @@ def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
                     content="", tool_calls=[dict(name="check", args={}, id="2")]
                 )
             else:
-                answer = AIMessage(content=json.dumps(dict(summary="ok")))
+                answer = AIMessage(content="ok")
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
     monkeypatch.setattr(Script, "_generate", generate)

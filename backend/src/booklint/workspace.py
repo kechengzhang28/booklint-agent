@@ -168,7 +168,7 @@ class BookWorkspace:
             if base.version == base.record.original_version
             else self.download_bytes(tenant_id, base)
         )
-        validate_revision(original, revised, parent=parent)
+        return validate_revision(original, revised, parent=parent)
 
     def export(
         self, tenant_id: str, book_id: str, version: str | None = None

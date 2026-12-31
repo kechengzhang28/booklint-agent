@@ -36,25 +36,7 @@ def compose(messages, supplement, settled, context_note):
     if context_note:
         task = next(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
         messages = messages[:task] + context_note + messages[task:]
-    # Keep the feedback turn boundary on later calls too, including checkpoint replay.
-    current = max(
-        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1
-    )
-    result = []
-    for i, message in enumerate(messages):
-        result.append(message)
-        if (
-            i > current
-            and isinstance(message, AIMessage)
-            and not message.tool_calls
-            and (i + 1 == len(messages) or isinstance(messages[i + 1], AIMessage))
-        ):
-            result.append(
-                HumanMessage(
-                    content="请核对本轮补充要求与覆盖反馈，继续任务并返回完整结果。"
-                )
-            )
-    return result
+    return messages
 
 
 @asynccontextmanager
@@ -151,7 +133,7 @@ def context_policy(scheduler, run, state, selection, prompt):
             source="task_data",
             titles={k: d.base.record.title[:256] for k, d in state.team.drafts.items()},
             plan=context.plan,
-            coverage_feedback=context.feedback,
+            findings=report.pop("findings"),
         )
         context_note = [AIMessage(content=dump(material))]
         # wait_agent already returned these diffs in the current tool messages.

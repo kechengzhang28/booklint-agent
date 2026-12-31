@@ -64,7 +64,7 @@ def _find_matches(
 
 
 def _search_content(
-    data: Snapshot, args: SearchArgs
+    data: Snapshot, args: SearchArgs, scanned: dict
 ) -> tuple[str, list[dict], int, bool]:
     book = inspect_book(data)
     chapters = book["chapters"]
@@ -84,6 +84,7 @@ def _search_content(
     for spine_index, chapter in targets:
         if chapter.get("warning"):
             skipped += 1
+            scanned["skipped"].append(spine_index)
             continue
         path = chapter["path"][:512]
         for paragraph_num, text in enumerate(chapter["paragraphs"], 1):
@@ -91,6 +92,7 @@ def _search_content(
                 text, args.query, args.context_chars
             ):
                 if len(hits) >= MAX_SEARCH_HITS:
+                    scanned["partial"] = spine_index
                     return book["version"], hits, skipped, True
                 hits.append(
                     {
@@ -103,11 +105,12 @@ def _search_content(
                         "context": context,
                     }
                 )
+        scanned["complete"].append(spine_index)
     return book["version"], hits, skipped, truncated
 
 
 def _search_source(
-    data: Snapshot, args: SearchArgs
+    data: Snapshot, args: SearchArgs, scanned: dict
 ) -> tuple[str, list[dict], int, bool]:
     version = data.version
     hits: list[dict] = []
@@ -133,6 +136,7 @@ def _search_source(
         for path in target_paths:
             if len(path) > 512 or z.getinfo(path).file_size > MAX_SOURCE_BYTES:
                 skipped += 1
+                scanned["skipped"].append(path[:512])
                 continue
             try:
                 lines = decode_source_lines(z.read(path))
@@ -140,12 +144,14 @@ def _search_source(
                 if args.path is not None:
                     raise
                 skipped += 1
+                scanned["skipped"].append(path[:512])
                 continue
             for line_num, text in enumerate(lines, 1):
                 for start, end, context in _find_matches(
                     text, args.query, args.context_chars
                 ):
                     if len(hits) >= MAX_SEARCH_HITS:
+                        scanned["partial"] = path
                         return version, hits, skipped, True
                     hits.append(
                         {
@@ -157,19 +163,22 @@ def _search_source(
                             "context": context,
                         }
                     )
+            scanned["complete"].append(path)
     return version, hits, skipped, False
 
 
 def search(data: Snapshot, args: SearchArgs):
     """在正文或源码中精确检索，不支持正则。核对命中上下文后再预览替换。"""
+    scanned = {"complete": [], "skipped": []}
     if args.scope == "source":
-        version, hits, skipped, truncated = _search_source(data, args)
+        version, hits, skipped, truncated = _search_source(data, args, scanned)
     else:
-        version, hits, skipped, truncated = _search_content(data, args)
+        version, hits, skipped, truncated = _search_content(data, args, scanned)
     end = args.offset + args.limit
     return {
         "version": version,
         "scope": args.scope,
+        "scanned": scanned,
         "query": args.query,
         "offset": args.offset,
         "total": len(hits),

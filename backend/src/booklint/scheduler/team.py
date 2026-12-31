@@ -75,6 +75,10 @@ class Team:
             ids = item["book_ids"]
             if "snapshots" not in item:
                 item["snapshots"] = {}
+                item["revisions"] = {
+                    k: sum(edit["book_id"] == k for edit in data.get("draft", []))
+                    for k in ids
+                }
                 for k in ids:
                     draft = data.get("drafts", {}).get(k)
                     version = self.drafts[k].base.version
@@ -99,14 +103,6 @@ class Team:
             return item, history
 
     def finish(self, task, key, state, summary):
-        from ..agent.review import Decision
-
-        try:
-            result = Decision.model_validate_json(summary)
-            summary = result.summary
-            declarations = [d.model_dump() for d in result.coverage]
-        except ValueError:
-            declarations = []
         with self.ledger.change() as (data, parent):
             item = data["tasks"][task][-1]
             if item["run_id"] != key or item["status"] != "running":
@@ -116,7 +112,6 @@ class Team:
             item.update(
                 status="completed",
                 summary=summary[:1600],
-                coverage=declarations,
                 events=[e.model_dump() for e in state.events],
             )
             for ticket, batch in state.proposals.items():
@@ -247,6 +242,11 @@ class Team:
     def report(self, seen):
         data = self.ledger.read()
         view = compact(data)
+        view["findings"] = [
+            dict(id=key, **record)
+            for key, record in data.get("findings", {}).items()
+            if record["status"] == "open"
+        ]
         for row in view["tasks"]:
             latest = data["tasks"][row["task_id"]][-1]
             if latest.get("notice", 0) <= seen and "summary" in row:

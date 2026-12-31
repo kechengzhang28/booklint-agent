@@ -9,11 +9,13 @@ from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, create_model
 
 from ..storage import StorageError, VersionConflictError
 from ..tools.agent import AGENT_TOOLS, execute_tool
-from ..tools.revisions import Batch, BookContext, ResolvedPreview
+from ..tools.comparison import DiffArgs
+from ..tools.read import ReadArgs
+from ..tools.revisions import Batch, BookContext, ResolvedPreview, Version
 from .context import Context
 from .models import ModelSpec, model_timeout
 from .prompts import SYSTEM
@@ -25,25 +27,30 @@ active_operation: ContextVar[str] = ContextVar("active_operation")
 MAX_GRAPH_STEPS = 512
 
 
-class Declaration(BaseModel):
-    book_id: str
-    goal: str = Field(min_length=1)
-    chapters: list[int] = Field(default_factory=list)
-    incomplete: str | None = None
-    child_runs: list[str] = Field(default_factory=list)
+class BookTarget(BaseModel):
+    book_id: str | None = Field(None, description="多书必填，单书可省略")
 
 
-class Doubt(BaseModel):
-    book_id: str
-    location: str = Field(min_length=1, max_length=512)
-    reason: str = Field(min_length=1, max_length=1200)
+class DraftRead(ReadArgs, BookTarget):
+    baseline: bool = Field(False, description="读取任务基准，默认读取最新工作副本。")
+
+
+class DraftDiff(DiffArgs, BookTarget):
+    base: Version | None = Field(None, description="默认任务基准。")
+
+
+# The EPUB kernel validates operation arguments after the scheduler binds the book.
+BOOK_ARGS = {
+    name: create_model(f"Book{spec.model.__name__}", __base__=(spec.model, BookTarget))
+    for name, spec in AGENT_TOOLS.items()
+}
+DRAFT_ARGS = {**BOOK_ARGS, "read": DraftRead, "diff": DraftDiff}
 
 
 class Decision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    summary: str = Field(min_length=1)
-    coverage: list[Declaration] = Field(default_factory=list)
-    doubts: list[Doubt] = Field(default_factory=list)
+    """Stable shape for existing session history and exports."""
+
+    summary: str = Field(min_length=1, pattern=r"\S")
 
 
 class Event(BaseModel):
@@ -93,6 +100,9 @@ def evidence(name, args, result):
     }
     if name == "read":
         data.update(
+            path=result.get("path", args.get("path")),
+            baseline=args.get("baseline", False),
+            revision=args.get("revision", 0),
             chapter=args.get("spine_index"),
             start=args.get("start", 1),
             column=args.get("column", 0),
@@ -102,7 +112,10 @@ def evidence(name, args, result):
         data.update(
             path=args.get("path"),
             chapter=args.get("spine_index"),
-            hits=len(result.get("items", [])),
+            hits=result.get("total"),
+            scanned=result.pop("scanned", None),
+            query=args.get("query"),
+            scope=args.get("scope", "content"),
         )
     return data
 
@@ -161,16 +174,27 @@ class Review:
                 return replay
         if self.team and name == "diff" and not params.get("base"):
             params["base"] = self.team.drafts[key].base.version
-        if self.team and name == "read" and params.pop("baseline", False):
+        baseline = (
+            self.team is not None and name == "read" and params.pop("baseline", False)
+        )
+        if baseline:
             from ..scheduler.proposals import FrozenBook
 
             book = FrozenBook(book.space, book.tenant, key, self.team.drafts[key].base)
         try:
+            revision = (
+                self.team.drafts[key].revision
+                if self.team and not baseline
+                else getattr(book, "revision", 0)
+            )
             current = book.load() if self.books is not None else self.current()
             result = execute_tool(book, name, params, current=current)
             if book.load().version != current.version:
                 raise VersionConflictError
         except (VersionConflictError, StorageError):
+            self.events.append(
+                Event(name=public, book_id=key, ok=False, error="stale_book")
+            )
             return {"ok": False, "error": {"code": "stale_book"}}
         if isinstance(result, ResolvedPreview):
             response = self.resolve(key, result, op)
@@ -182,7 +206,11 @@ class Review:
                 name=public,
                 book_id=key,
                 version=current.version,
-                evidence=evidence(name, params, response.get("result", {})),
+                evidence=evidence(
+                    name,
+                    params | {"baseline": baseline, "revision": revision},
+                    response.get("result", {}),
+                ),
                 ok=response["ok"],
                 error=response.get("error", {}).get("code"),
             )
@@ -197,18 +225,7 @@ class Review:
         def invoke(**params):
             return self.invoke(name, public, direct, params)
 
-        schema = spec.model.model_json_schema()
-        schema.setdefault("properties", {})["book_id"] = {
-            "type": "string",
-            "description": "多书必填，单书可省略",
-        }
-        if self.team and name == "read":
-            schema["properties"]["baseline"] = {
-                "type": "boolean",
-                "description": "只读查询本任务基准，默认读取最新工作副本。",
-            }
-        if self.team and name == "diff":
-            schema["properties"]["base"]["description"] = "默认任务基准。"
+        model = (DRAFT_ARGS if self.team else BOOK_ARGS)[name]
         description = (
             "比较任务基准与当前工作副本，按需指定版本与视图。"
             if self.team and name == "diff"
@@ -222,7 +239,7 @@ class Review:
             invoke,
             name=public,
             description=description,
-            args_schema=schema,
+            args_schema=model.model_json_schema(),
         )
 
 
@@ -260,7 +277,7 @@ async def review_book(
     messages = result["messages"]
     if not isinstance(messages[-1], AIMessage):
         raise ReviewError("缺少最终答复")
-    decision = Decision.model_validate_json(messages[-1].text)
+    decision = Decision(summary=messages[-1].text)
     outcome = Outcome(
         model_id=spec.id,
         base=state.base,

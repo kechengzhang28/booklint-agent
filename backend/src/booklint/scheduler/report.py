@@ -1,4 +1,4 @@
-"""Reconcile declarations with observed tool ranges. Never count a mere read as a decision."""
+"""Generate delivery records from persisted tool access and publication receipts."""
 
 import json
 from collections import defaultdict
@@ -9,154 +9,27 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..agent.review import ReviewError, checked
-from ..epub import inspect_book
 from ..storage import BookNotFoundError, StorageError, VersionConflictError
-from ..validation import CheckUnavailableError
+from ..validation import CheckUnavailableError, RevisionRejectedError
+from .access import book_events, coverage
 
 
-def ranges(events, chapters, goal=None):
-    scanned = set()
-    pages = defaultdict(list)
-    for event in events:
-        if not event["ok"]:
-            continue
-        data = event["evidence"]
-        chapter = data.get("chapter")
-        if (
-            event["name"] == "search"
-            and data.get("scope") == "content"
-            and not data.get("path")
-            and (goal is None or (data.get("query") and data["query"] in goal))
-            and not data.get("truncated")
-            and not data.get("skipped")
-        ):
-            scanned.update([chapter] if chapter else chapters)
-        if event["name"] == "read" and chapter:
-            first = (data["start"], data["column"])
-            cursor = data.get("next")
-            last = (
-                (cursor["start"], cursor["column"])
-                if cursor
-                else (data["total"] + 1, 0)
-            )
-            pages[chapter].append((first, last, data["total"]))
-    for chapter, segments in pages.items():
-        pos = (1, 0)
-        for start, end, total in sorted(segments):
-            if start <= pos:
-                pos = max(pos, end)
-                if pos >= (total + 1, 0):
-                    scanned.add(chapter)
-    return scanned
-
-
-def coverage(key, frame, outcome, team):
-    try:
-        chapters = set(range(1, len(inspect_book(frame.snapshot)["chapters"]) + 1))
-    except (ValueError, KeyError):
-        chapters = set()
-    events = [
-        e.model_dump()
-        for e in outcome.events
-        if e.book_id == key and e.version == frame.version
+def book_findings(key, team):
+    return [
+        dict(id=identifier, **item)
+        for identifier, item in team.get("findings", {}).items()
+        if item["book_id"] == key
     ]
-    children = {
-        r["run_id"]: r
-        for rounds in team.get("tasks", {}).values()
-        for r in rounds
-        if r["status"] == "completed"
-    }
-    goals = {}
-    for claim in outcome.decision.coverage:
-        if claim.book_id != key:
-            continue
-        matched = list(events)
-        for rid in claim.child_runs:
-            matched.extend(
-                e
-                for e in children.get(rid, {}).get("events", [])
-                if e.get("book_id") == key and e.get("version") == frame.version
-            )
-        goal = goals.setdefault(
-            claim.goal, dict(completed=set(), reasons=[], child_runs=[])
-        )
-        declared = set(claim.chapters)
-        for rid in claim.child_runs:
-            if rid in children:
-                goal["child_runs"].append(rid)
-                for item in children[rid].get("coverage", []):
-                    if item["book_id"] == key and item["goal"] == claim.goal:
-                        declared.update(item["chapters"])
-        goal["completed"].update(
-            declared & ranges(matched, chapters, claim.goal) & chapters
-        )
-        if claim.incomplete:
-            goal["reasons"].append(claim.incomplete)
-    for goal in goals.values():
-        failed = {
-            e["evidence"].get("chapter")
-            for e in events
-            if not e["ok"] and e["name"] in ("read", "search")
-        }
-        goal["failed"] = sorted((chapters & failed) - goal["completed"])
-        goal["missing"] = sorted(chapters - goal["completed"] - failed)
-        goal["completed"] = sorted(goal["completed"])
-    return dict(
-        snapshot=frame.version,
-        total=len(chapters) or None,
-        goals=goals,
-        observed=sorted(ranges(events, chapters)),
-        evidence=events,
-    )
-
-
-def feedback(state, text):
-    from pydantic import ValidationError
-
-    from ..agent.review import Decision, Outcome
-
-    try:
-        decision = Decision.model_validate_json(text)
-    except ValidationError as exc:
-        return [
-            {"invalid_final_json": e["loc"], "expected": e["type"]}
-            for e in exc.errors(include_input=False)[:6]
-        ]
-    requested = {key for key, draft in state.team.drafts.items() if draft.changed}
-    gaps = [
-        dict(book_id=k, missing_check=True)
-        for k in state.team.drafts
-        if k in requested
-        and not checked(state.events, k, state.team.drafts[k].versions)
-    ]
-    if not decision.coverage:
-        return gaps[:16]
-    data = state.team.ledger.read()
-    outcome = Outcome(
-        model_id="", base=state.base, decision=decision, events=state.events
-    )
-    for key, draft in state.team.drafts.items():
-        record = coverage(key, draft.live, outcome, data)
-        for goal, detail in record["goals"].items():
-            if (detail["missing"] or detail["failed"]) and not detail["reasons"]:
-                gaps.append(
-                    dict(
-                        book_id=key,
-                        goal=goal,
-                        missing=detail["missing"][:30],
-                        failed=detail["failed"][:30],
-                    )
-                )
-    return gaps[:16]
 
 
 def row_for(key, draft, outcome, team):
     frame = draft.live
+    events = book_events(key, outcome, team)
     checks = [
-        e for e in outcome.events if e.book_id == key and e.name == "check" and e.ok
+        e for e in events if e["name"] == "check" and e["version"] == frame.version
     ]
-    latest = next((e for e in reversed(checks) if e.version == frame.version), None)
-    summary = latest.evidence.get("summary", {}) if latest else {}
+    latest = next((e for e in reversed(checks) if e["ok"]), None)
+    summary = latest["evidence"].get("summary", {}) if latest else {}
     counts = defaultdict(int)
     for p in team.get("proposals", {}).values():
         if p.get("book_id") == key:
@@ -168,13 +41,10 @@ def row_for(key, draft, outcome, team):
         base=draft.base.version,
         version=frame.version,
         format=summary,
-        coverage=coverage(key, frame, outcome, team),
+        coverage=coverage(key, frame, events, team),
         proposals=dict(counts),
-        doubts=[
-            dict(location=d.location, reason=d.reason)
-            for d in outcome.decision.doubts
-            if d.book_id == key
-        ],
+        findings=book_findings(key, team),
+        check_status="checked" if latest else "failed" if checks else "unchecked",
         status="checked" if latest else "unchecked",
         paths=[],
         eligible=bool(summary)
@@ -187,7 +57,12 @@ def publish_one(scheduler, run, state, outcome, draft, row, complete):
     key = draft.book.book_id
     base = draft.base.version
 
-    def commit(cur, version):
+    def commit(cur, version, counts):
+        if counts is not None:
+            row.update(
+                format=dict(total=counts[1], warning=counts[1], fatal=0, error=0),
+                check_status="checked",
+            )
         row.update(
             status="published" if version else "unchanged",
             version=version or base,
@@ -207,11 +82,35 @@ def publish_one(scheduler, run, state, outcome, draft, row, complete):
             complete(cur)
 
 
+def task_data(team):
+    data = team.ledger.read()
+    for rounds in data.get("tasks", {}).values():
+        for child in rounds:
+            if "events" not in child:
+                checkpoint = team.ledger.checkpoint(child["run_id"])
+                child["events"] = (checkpoint or {}).get("events", [])
+    return data
+
+
+def mark_failure(row, exc):
+    row.update(
+        status="failed",
+        error=type(exc).__name__,
+        eligible=False,
+        version=row["base"],
+        paths=[],
+    )
+    if isinstance(exc, RevisionRejectedError):
+        row["check_status"] = "rejected"
+    elif isinstance(exc, CheckUnavailableError):
+        row["check_status"] = "failed"
+
+
 def publish(scheduler, run, state, outcome):
     from .usage import aggregate, read_calls
 
     team = state.team
-    data = team.ledger.read()
+    data = task_data(team)
     rows = dict(team.deliveries)
     keys = run.book_ids or []
     if "publication" not in (run.checkpoint or {}):
@@ -244,6 +143,7 @@ def publish(scheduler, run, state, outcome):
             rows[key] = dict(
                 book_id=key,
                 status="failed",
+                findings=book_findings(key, data),
                 error=team.failed.get(key, "unavailable"),
                 eligible=False,
             )
@@ -267,13 +167,7 @@ def publish(scheduler, run, state, outcome):
             OSError,
             KeyError,
         ) as exc:
-            row.update(
-                status="failed",
-                error=type(exc).__name__,
-                eligible=False,
-                version=row["base"],
-                paths=[],
-            )
+            mark_failure(row, exc)
             if len(keys) == 1:
                 if isinstance(exc, (CheckUnavailableError, OSError)):
                     raise
@@ -292,6 +186,46 @@ def save_receipt(cur, scheduler, run, state, rows, finish):
         return
     scheduler.store.inbox.guard(cur, run, state.context.seen)
     scheduler.store._owned(cur, run, "deliveries=%s", Jsonb(rows))
+
+
+def check_label(row):
+    if row.get("check_status") == "rejected":
+        return "修订版校验未通过"
+    counts = row.get("format")
+    if counts:
+        return f"严重 {counts.get('fatal', 0)} · 错误 {counts.get('error', 0)} · 警告 {counts.get('warning', 0)}"
+    return "执行失败" if row.get("check_status") == "failed" else "未检查当前版本"
+
+
+def report_details(row):
+    lines = []
+    for doubt in row.get("doubts", []):
+        lines.append(f"存疑 · {doubt['location']} · {doubt['reason']}")
+    for item in row.get("findings", []):
+        if item["status"] == "open":
+            label = "存疑" if item["type"] == "doubt" else "未完成"
+            lines.append(f"{label} · {item['location']} · {item['reason']}")
+    record = row.get("coverage", {})
+    if "partial" in record:
+        lines.append(
+            f"本轮完整读取 {len(record['observed'])} 章 · 部分读取 {len(record['partial'])} 章 · 搜索 {record['searches']} 次 · 源码读取 {len(record['files'])} 个文件"
+        )
+        lines.append(
+            f"修改 {len(record['modified'])} 章 · 修改后重读 {len(record['reread'])} 章 · 工具失败 {record['failures']} 次"
+        )
+        lines.append(f"EPUBCheck · {check_label(row)} · 快照 `{record['snapshot']}`")
+    elif record and not record.get("goals"):
+        lines.append("未声明章节检查范围。")
+    for goal, item in record.get("goals", {}).items():
+        lines.append(
+            f"### {goal} · 已核实 {len(item['completed'])} / {record['total'] or '未知'} 章"
+        )
+        if item.get("failed"):
+            lines.append("检查失败章节 " + "、".join(map(str, item["failed"])))
+        if item["missing"]:
+            lines.append("待核实章节 " + "、".join(map(str, item["missing"])))
+        lines.extend(item["reasons"])
+    return lines
 
 
 def markdown(report):
@@ -330,20 +264,7 @@ def markdown(report):
             lines.append("对应版本 `" + row["version"] + "`")
         if row.get("paths"):
             lines.append("涉及文件 " + "、".join(row["paths"]))
-        for doubt in row.get("doubts", []):
-            lines.append(f"存疑 · {doubt['location']} · {doubt['reason']}")
-        record = row.get("coverage", {})
-        if not record.get("goals"):
-            lines.append("未声明章节检查范围。")
-        for goal, item in record.get("goals", {}).items():
-            lines.append(
-                f"### {goal} · 已核实 {len(item['completed'])} / {record['total'] or '未知'} 章"
-            )
-            if item.get("failed"):
-                lines.append("检查失败章节 " + "、".join(map(str, item["failed"])))
-            if item["missing"]:
-                lines.append("待核实章节 " + "、".join(map(str, item["missing"])))
-            lines.extend(item["reasons"])
+        lines.extend(report_details(row))
         lines.extend(
             [
                 "### 检查证据和提案记录",

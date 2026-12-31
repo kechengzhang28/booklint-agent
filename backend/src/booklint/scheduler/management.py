@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from langchain.tools import ToolRuntime, tool
 from pydantic import Field, StrictInt
 
+from .findings import findings_tool
 from .ledger import failure
 from .task_tools import operation
 
@@ -67,4 +68,11 @@ def management(team, state):
             return failure("stale_book")
         return draft.apply(operation(runtime), proposal_id, state.context.seen, items)
 
-    return [delegate_task, send_message, wait_agent, cancel_task, apply_proposal]
+    return [
+        delegate_task,
+        send_message,
+        wait_agent,
+        cancel_task,
+        apply_proposal,
+        findings_tool(team, state),
+    ]

@@ -51,7 +51,7 @@ def test_local_ui(job, monkeypatch):
                     ],
                 )
             )
-        return answer(AIMessage(content=json.dumps(dict(summary="已修订"))))
+        return answer(AIMessage(content="## 已修订"))
 
     monkeypatch.setattr(Script, "_generate", respond)
 
@@ -112,7 +112,7 @@ def interaction(scheduler, first, port, monkeypatch):
     actions = iter(
         [
             tool("ask_user", question="是否保留书名？", options=["保留"]),
-            done(),
+            AIMessage(content="## 已修订"),
             tool("check", book_id=ids[0]),
             tool("check", book_id=ids[1]),
             tool("edit_text", book_id=ids[0], **edit(first.current_version)),
@@ -155,7 +155,7 @@ def interaction(scheduler, first, port, monkeypatch):
             )
             page.get_by_label("描述任务").fill("排队复核")
             page.get_by_role("button", name="发送", exact=True).click()
-            expect(page.locator(".agent-compose")).to_contain_text("排队复核")
+            expect(page.locator(".agent-compose")).to_contain_text("排队 · 排队复核")
             assert store.history(batch)[1]["status"] == "queued"
             expect(page.get_by_text("立即引导", exact=True)).to_have_count(0)
             page.get_by_role("button", name=re.compile(r"^撤\s*回$")).click()
@@ -176,6 +176,7 @@ def interaction(scheduler, first, port, monkeypatch):
             assert [item["book_id"] for item in manifest["omitted"]] == ids[1:]
         nav.get_by_text("等待用户", exact=True).click()
         expect(page.locator(".agent-turn")).to_have_count(1)
+        expect(page.locator(".agent-markdown h2")).to_have_text("已修订")
         expect(page.locator(".agent-turn")).to_contain_text("已读取 · 只处理正文")
         monkeypatch.setattr(
             Script,

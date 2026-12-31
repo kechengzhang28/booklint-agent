@@ -18,7 +18,6 @@ class Context(BaseModel):
     guard: Guard = Field(default_factory=Guard)
     plan: list[dict] = Field(default_factory=list)
     seen: int = 0
-    feedback: list[dict] = Field(default_factory=list)
     notice: int = 0
 
 

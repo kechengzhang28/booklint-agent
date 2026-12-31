@@ -15,7 +15,7 @@ from test_interaction import answer, tool
 from test_review import Script, edit
 from test_scheduler import job as job
 
-from booklint.scheduler.report import ranges
+from booklint.scheduler.access import read_ranges
 from booklint.scheduler.scope import catalog, confirm
 from booklint.scheduler.sessions import Sessions
 from booklint.sessions import get_scheduler, router
@@ -82,7 +82,7 @@ def test_search_then_authorize(job, monkeypatch):
         [
             tool("search_library", request_access=True),
             tool("check"),
-            AIMessage(content='{"summary":"ok"}'),
+            AIMessage(content="ok"),
         ]
     )
     monkeypatch.setattr(Script, "_generate", lambda *args, **kw: answer(next(steps)))
@@ -126,7 +126,17 @@ def test_batch_and_delivery(job, monkeypatch):
             tool("check", book_id=ids[1]),
             tool("search", query="不存在", book_id=ids[0]),
             tool("read", spine_index=1, limit=1, book_id=ids[1]),
+            tool(
+                "update_findings",
+                book_id=ids[0],
+                findings=[
+                    dict(type="doubt", location="第 1 章", reason="译名待核对"),
+                    dict(type="incomplete", location="插图", reason="文字难辨"),
+                ],
+            ),
+            tool("read", spine_index=1, book_id=ids[0]),
             tool("edit_text", book_id=ids[0], **edit(first.current_version)),
+            tool("read", spine_index=1, book_id=ids[0]),
             tool("search", query="不存在", book_id=ids[0]),
             tool("edit_text", book_id=ids[1], **edit(other.current_version)),
         ]
@@ -139,24 +149,7 @@ def test_batch_and_delivery(job, monkeypatch):
         item = next(actions, None)
         if item:
             return answer(item)
-        return answer(
-            AIMessage(
-                content=json.dumps(
-                    dict(
-                        summary="修订",
-                        doubts=[
-                            dict(
-                                book_id=ids[0], location="第 1 章", reason="译名待核对"
-                            )
-                        ],
-                        coverage=[
-                            dict(goal="查找不存在", book_id=ids[0], chapters=[1]),
-                            dict(goal="校对", book_id=ids[1], chapters=[1]),
-                        ],
-                    )
-                )
-            )
-        )
+        return answer(AIMessage(content="## 修订\n\n- **校对**"))
 
     monkeypatch.setattr(Script, "_generate", generate)
     asyncio.run(sched.execute(store.claim()))
@@ -168,14 +161,27 @@ def test_batch_and_delivery(job, monkeypatch):
     report = row["result"]["report"]
     a, b = report["books"]
     assert a["status"] == "published" and b["status"] == "failed", report
-    assert a["coverage"]["goals"]["查找不存在"]["completed"] == [1]
-    assert b["coverage"]["goals"]["校对"]["missing"] == [1]
+    assert row["result"]["decision"]["summary"].startswith("## 修订")
+    assert (
+        a["coverage"]["observed"]
+        == a["coverage"]["modified"]
+        == a["coverage"]["reread"]
+        == [1]
+    )
+    assert a["coverage"]["searches"] == 2
+    queries = [e for e in a["coverage"]["evidence"] if e["name"] == "search"]
+    assert len({e["version"] for e in queries}) == 2
+    assert all(
+        e["evidence"]["hits"] == 0 and e["evidence"]["scanned"]["complete"] == [1]
+        for e in queries
+    )
+    assert b["coverage"]["partial"] == [1]
     assert len(sched.space.list_versions(store.tenant, ids[1])) == 1
     with client_for(sched) as client:
         url = f"/api/sessions/runs/{key}"
         md = client.get(url + "/report.md")
         assert md.status_code == 200 and a["version"] in md.text
-        assert "译名待核对" in md.text and a["doubts"] and not b["doubts"]
+        assert "译名待核对" in md.text and a["findings"] and not b["findings"]
         assert (
             client.post(url + "/bundle", json={"book_ids": ["outside"]}).status_code
             == 409
@@ -193,6 +199,7 @@ def test_ranges():
     def read(start, end):
         return dict(
             name="read",
+            version="v1",
             ok=True,
             evidence=dict(
                 chapter=1,
@@ -203,14 +210,18 @@ def test_ranges():
             ),
         )
 
-    assert ranges([read(1, 2), read(3, None)], {1}) == set()
-    assert ranges([read(2, None), read(1, 3), read(1, 3)], {1}) == {1}
+    assert read_ranges([read(1, 2), read(3, None)]) == ([], [1])
+    assert read_ranges([read(2, None), read(1, 3), read(1, 3)]) == ([1], [])
+    assert read_ranges([read(1, 2), dict(read(2, None), version="v2")]) == ([], [1])
 
 
 def test_no_ticket_in_final_reply():
     from booklint.agent.review import Decision
 
-    assert not {"preview_id", "previews", "keep_draft"} & Decision.model_fields.keys()
+    assert (
+        not {"coverage", "doubts", "preview_id", "previews", "keep_draft"}
+        & Decision.model_fields.keys()
+    )
 
 
 def test_cross_book_child(job, monkeypatch):
@@ -225,16 +236,7 @@ def test_cross_book_child(job, monkeypatch):
             tool("read", book_id=ids[0], spine_index=1),
             tool("read", book_id=ids[1], spine_index=1),
             tool("preview_text", book_id=ids[1], **edit(b.current_version)),
-            AIMessage(
-                content=json.dumps(
-                    dict(
-                        summary="compare",
-                        coverage=[
-                            dict(book_id=k, goal="compare", chapters=[1]) for k in ids
-                        ],
-                    )
-                )
-            ),
+            AIMessage(content="compare"),
         ]
     )
     parent = []
@@ -265,79 +267,85 @@ def test_cross_book_child(job, monkeypatch):
             return answer(
                 tool("apply_proposal", proposal_id=ready["proposals"][0], items="all")
             )
-        return answer(
-            AIMessage(
-                content=json.dumps(
-                    dict(
-                        summary="ok",
-                        coverage=[
-                            dict(
-                                book_id=ids[0],
-                                goal="compare",
-                                child_runs=[ready["run_id"]],
-                            ),
-                            dict(
-                                book_id=ids[1],
-                                goal="compare",
-                                incomplete="snapshot changed",
-                            ),
-                        ],
-                    )
-                )
-            )
-        )
+        return answer(AIMessage(content="ok"))
 
     monkeypatch.setattr(Script, "_generate", generate)
     asyncio.run(sched.execute(store.claim()))
     arow, brow = store.history(session)[0]["result"]["report"]["books"]
-    assert arow["coverage"]["goals"]["compare"]["completed"] == [1]
+    assert arow["coverage"]["observed"] == brow["coverage"]["observed"] == [1]
     assert arow["status"] == "checked" and brow["status"] == "published"
     assert len(sched.space.list_versions(store.tenant, ids[0])) == 1
     assert len(sched.space.list_versions(store.tenant, ids[1])) == 2
 
 
-def test_search_is_goal_specific():
-    event = dict(
-        name="search", ok=True, evidence=dict(scope="content", query="不存在", hits=0)
-    )
-    assert ranges([event], {1, 2}, "查找不存在") == {1, 2}
-    assert not ranges([event], {1, 2}, "校对")
-
-
-def test_feedback_round_ends_in_request():
-    from langchain_core.messages import HumanMessage
-
-    from booklint.scheduler.policy import compose
-
-    original = [HumanMessage(content="check"), AIMessage(content="{}")]
-    result = compose(original, [], True, [])
-    assert isinstance(result[-1], HumanMessage)
-    assert len(original) == 2
-
-    later = compose(
-        [
-            *original,
-            AIMessage(content="", tool_calls=[dict(name="check", args={}, id="1")]),
-        ],
-        [],
-        True,
-        [],
-    )
-    assert isinstance(later[-2], HumanMessage)
-
-
-def test_missing_check_feedback():
+def test_logical_access_after_multiple_edits(monkeypatch):
     from types import SimpleNamespace
 
-    from booklint.scheduler.report import feedback
+    from booklint.scheduler import access
 
-    state = SimpleNamespace(
-        owners={"ticket": "book"},
-        team=SimpleNamespace(
-            drafts={"book": SimpleNamespace(versions={"v"}, changed=True)}
-        ),
-        events=[],
+    monkeypatch.setattr(access, "inspect_book", lambda _: {"chapters": [{"path": "a"}]})
+    frame = SimpleNamespace(version="v3", snapshot=None)
+    team = {
+        "draft": [dict(book_id=key, paths=["a"]) for key in ("book", "other", "book")]
+    }
+
+    def event(revision, baseline=False):
+        return dict(
+            name="read",
+            version=f"v{revision}",
+            ok=True,
+            evidence=dict(
+                chapter=1,
+                path="a",
+                revision=revision,
+                baseline=baseline,
+                start=1,
+                column=0,
+                total=1,
+            ),
+        )
+
+    events = [event(1), event(2, True), dict(name="read", ok=False, error="failed")]
+    record = access.coverage("book", frame, events, team)
+    assert (
+        record["reread"] == [] and record["modified"] == [1] and record["failures"] == 1
     )
-    assert feedback(state, '{"summary":"ok"}') == [
-        {"book_id": "book", "missing_check": True}
-    ]
+    assert access.coverage("book", frame, [*events, event(2)], team)["reread"] == [1]
+    query = dict(
+        name="search", ok=True, evidence=dict(hits=0, scanned={"complete": [1]})
+    )
+    assert access.coverage("book", frame, [query], team)["observed"] == []
+
+
+def test_historical_markdown():
+    from booklint.scheduler.report import report_details
+
+    assert "存疑 · 一 · 旧报告" in report_details(
+        dict(doubts=[dict(location="一", reason="旧报告")], coverage={"goals": {}})
+    )
+
+
+def test_missing_check_blocks_publication_without_model_retry(job, monkeypatch):
+    sched, book = job
+    store = sched.store
+    session = store.create("no check")
+    store.submit(session, [book.book_id], "repair", "repair", "script")
+    steps = iter(
+        [
+            tool("edit_text", **edit(book.current_version)),
+            AIMessage(content="**修改草稿**"),
+        ]
+    )
+    monkeypatch.setattr(
+        Script, "_generate", lambda *args, **kwargs: answer(next(steps))
+    )
+    asyncio.run(sched.execute(store.claim()))
+    result = store.history(session)[0]["result"]
+    row = result["report"]["books"][0]
+    assert result["decision"]["summary"] == "**修改草稿**"
+    assert row["status"] == "failed" and row["check_status"] == "unchecked"
+    assert row["coverage"]["modified"] == [1]
+    assert (
+        sched.space.load_book(store.tenant, book.book_id).version
+        == book.current_version
+    )

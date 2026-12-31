@@ -1,10 +1,9 @@
-"""Stream only the public summary field, never raw model JSON or reasoning."""
+"""Stream public Markdown text from the parent model only."""
 
 import asyncio
-from json import JSONDecodeError
+from uuid import uuid4
 
 from langchain_core.messages import AIMessageChunk
-from langchain_core.utils.json import parse_partial_json
 
 MIN_CHARS = 24
 
@@ -17,9 +16,22 @@ async def stream_graph(graph, inputs, config, saver):
         "callbacks": [*config["callbacks"], ModelCalls(saver.state.team)],
     }
     result = None
-    text = ""
-    previous = ""
+    offset = 0
+    buffer = ""
     message_id = None
+
+    async def flush():
+        nonlocal offset, buffer
+        if buffer:
+            await asyncio.to_thread(
+                saver.store.inbox.emit,
+                saver.run,
+                "text_delta",
+                dict(id=message_id, offset=offset, delta=buffer),
+            )
+            offset += len(buffer)
+            buffer = ""
+
     async for kind, event in graph.astream(
         inputs, config=config, durability="sync", stream_mode=["values", "messages"]
     ):
@@ -33,31 +45,19 @@ async def stream_graph(graph, inputs, config, saver):
             or "compression" in metadata.get("tags", [])
         ):
             continue
-        if message_id != chunk.id:
-            message_id = chunk.id
-            text = ""
-            previous = ""
-        text += chunk.text
-        if not text.lstrip().startswith("{"):
+        if chunk.tool_call_chunks or chunk.tool_calls:
+            buffer = ""
             continue
-        try:
-            data = parse_partial_json(text)
-        except JSONDecodeError:
+        if not chunk.text:
             continue
-        summary = data.get("summary") if isinstance(data, dict) else None
-        if (
-            not isinstance(summary, str)
-            or len(summary) - len(previous) < MIN_CHARS
-            or not summary.startswith(previous)
-        ):
-            continue
-        await asyncio.to_thread(
-            saver.store.inbox.emit,
-            saver.run,
-            "text_delta",
-            dict(id=message_id, offset=len(previous), delta=summary[len(previous) :]),
-        )
-        previous = summary
+        if message_id is None or (chunk.id and message_id != chunk.id):
+            message_id = chunk.id or uuid4().hex
+            offset = 0
+            buffer = ""
+        buffer += chunk.text
+        if offset == 0 or len(buffer) >= MIN_CHARS:
+            await flush()
+    await flush()
     if result is None:
         checkpoint = await saver.aget_tuple(config)
         result = checkpoint.checkpoint["channel_values"]
@@ -71,13 +71,4 @@ async def stream_graph(graph, inputs, config, saver):
 
         await asyncio.to_thread(saver.store.inbox.reconsider, saver.run)
         raise SuspendedError
-    if not saver.state.context.feedback:
-        from .report import feedback
-
-        gaps = await asyncio.to_thread(
-            feedback, saver.state, result["messages"][-1].text
-        )
-        if gaps:
-            saver.state.context.feedback = gaps
-            return await stream_graph(graph, {"messages": []}, config, saver)
     return result

@@ -66,7 +66,7 @@ class Script(BaseChatModel):
             assert response["ok"] or response["error"]["code"] == "report_only", (
                 response
             )
-            answer = AIMessage(content=json.dumps(dict(summary="typo")))
+            answer = AIMessage(content="typo")
         return ChatResult(generations=[ChatGeneration(message=answer)])
 
 
@@ -164,3 +164,15 @@ def test_check_cannot_authorize_another_book_or_version():
     assert not checked(events, "b", {"v1"})
     assert not checked(events, "a", {"v2"})
     assert checked(events, "a", {"v1", "v2"})
+
+
+def test_role_specific_book_schemas():
+    from booklint.agent.review import BOOK_ARGS, DRAFT_ARGS
+    from booklint.tools.read import ReadArgs
+
+    assert "book_id" not in ReadArgs.model_fields
+    for model in BOOK_ARGS.values():
+        assert not model.model_fields["book_id"].is_required()
+        assert "baseline" not in model.model_fields
+    assert DRAFT_ARGS["read"].model_fields["baseline"].default is False
+    assert "任务基准" in DRAFT_ARGS["diff"].model_fields["base"].description
