@@ -125,7 +125,6 @@ def context_policy(scheduler, run, state, selection, prompt):
         context.guard.check()
         # Inject host facts separately from untrusted tool text.
         facts = dict(
-            book_id=run.book_id if len(run.book_ids) == 1 else None,
             books={
                 k: {"version": d.live.version} for k, d in state.team.drafts.items()
             },

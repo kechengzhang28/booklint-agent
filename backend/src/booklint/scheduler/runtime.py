@@ -15,7 +15,6 @@ from ..workspace import BookWorkspace
 from .checkpoint import RunSaver
 from .inbox import ReconsiderError, SuspendedError
 from .management import management
-from .notes import Notes
 from .policy import context_policy, summarization, task_audit
 from .sessions import LEASE_SECONDS, LostLeaseError, Run, Sessions
 from .task_tools import question_tool, task_tools
@@ -63,7 +62,9 @@ class Scheduler:
                 subagent=run.subagent_model_id,
             )
         )
-        book = BookContext(self.space, self.store.tenant, run.book_id)
+        book = BookContext(
+            self.space, self.store.tenant, next(iter(run.book_ids), None)
+        )
         team = await asyncio.to_thread(Team, self, run, selection, book, None)
         books = {k: d.book for k, d in team.drafts.items()}
         state = Review(
@@ -103,7 +104,7 @@ class Scheduler:
             )
 
         model = await asyncio.to_thread(self.model_factory, spec)
-        tools = task_tools(Notes(self.store, run), state.context)
+        tools = task_tools(self.store, run, state.context)
         from .scope import library_tool
 
         tools.append(library_tool(self.store, run))

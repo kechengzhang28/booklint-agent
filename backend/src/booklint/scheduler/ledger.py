@@ -164,9 +164,7 @@ class Ledger:
             if op in team["ops"]:
                 return team["ops"][op]
             if action == "delegate":
-                if not book_ids or not set(book_ids) <= set(
-                    self.run.book_ids or [self.run.book_id]
-                ):
+                if not book_ids or not set(book_ids) <= set(self.run.book_ids):
                     return failure("book_out_of_scope")
                 if not enabled:
                     return failure("delegation_disabled")
@@ -191,7 +189,7 @@ class Ledger:
                     latest["messages"].append(goal)
                     return remember(team, op, task_id, latest)
                 scope = latest["scope"]
-                book_ids = latest.get("book_ids", [self.run.book_id])
+                book_ids = latest["book_ids"]
             item = dict(
                 run_id=identifier(),
                 goal=goal,

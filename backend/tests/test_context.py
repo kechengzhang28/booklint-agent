@@ -47,7 +47,7 @@ def turn(name, text, key):
 
 def test_skill_scope_and_reloading():
     context = Context()
-    skill = next(t for t in task_tools(None, context) if t.name == "load_skill")
+    skill = next(t for t in task_tools(None, None, context) if t.name == "load_skill")
     assert not skill.invoke({"name": "../../config/settings.toml"})["ok"]
     data = skill.invoke({"name": "navigation"})
     assert "目录" in data["body"]
@@ -60,7 +60,7 @@ def test_skill_scope_and_reloading():
 def test_unabridged_tool_result():
     messages = [HumanMessage(content="校对"), *turn("read", "正文" * 3000, "a")]
     assert working_messages(messages, "校对")[-1].text == "正文" * 3000
-    assert "read_evidence" not in {t.name for t in task_tools(None, Context())}
+    assert "read_evidence" not in {t.name for t in task_tools(None, None, Context())}
 
 
 @pytest.mark.parametrize("retained", [True, False])

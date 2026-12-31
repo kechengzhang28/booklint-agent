@@ -156,8 +156,13 @@ def test_upgrade_v1_manifest(tmp_path):
             (None,)
         ]
         assert conn.execute("SELECT count(*) FROM booklint_migrations").fetchone() == (
-            9,
+            10,
         )
+        fields = {
+            c.name for c in conn.execute("SELECT * FROM agent_runs LIMIT 0").description
+        }
+        assert {"sent_books", "book_ids", "grants"} <= fields
+        assert "book_id" not in fields
         conn.rollback()
     repo = PostgresBookRepository(dsn)
     repo.init_schema()
@@ -309,3 +314,33 @@ def test_library_lifespan_without_agent_settings(tmp_path, monkeypatch):
         assert pool.get_stats()["connections_num"] == 1
         assert not (tmp_path / ".booklint-db").exists()
     assert pool.closed
+
+
+@pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
+)
+def test_upgrade_v9_preserves_sent_and_granted_books():
+    from booklint.migrate import migrate_schema
+
+    with psycopg.connect(os.environ["TEST_DATABASE_URL"]) as conn:
+        conn.execute("CREATE SCHEMA test_upgrade_v9")
+        conn.execute("SET LOCAL search_path=test_upgrade_v9")
+        conn.execute("CREATE TABLE booklint_migrations(version int PRIMARY KEY)")
+        conn.execute("INSERT INTO booklint_migrations SELECT generate_series(1,9)")
+        conn.execute("""CREATE TABLE agent_runs (
+            book_id text, sent_books text[] NOT NULL,
+            book_ids text[] NOT NULL, grants jsonb NOT NULL
+        )""")
+        conn.execute("""INSERT INTO agent_runs VALUES
+            ('a','{a}','{a,b}','[{"book_ids":["b"]}]'),
+            (NULL,'{}','{}','[]')""")
+        before = conn.execute(
+            "SELECT sent_books,book_ids,grants FROM agent_runs ORDER BY sent_books"
+        ).fetchall()
+        migrate_schema(conn)
+        migrate_schema(conn)
+        assert (
+            conn.execute("SELECT * FROM agent_runs ORDER BY sent_books").fetchall()
+            == before
+        )
+        conn.rollback()

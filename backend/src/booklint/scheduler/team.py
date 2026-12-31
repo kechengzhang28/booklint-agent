@@ -26,7 +26,7 @@ class Team:
         self.draft = None
         self.deliveries = run.deliveries or {}
         self.bases = (run.checkpoint or {}).get("bases", {})
-        for key in run.book_ids if run.book_ids is not None else [run.book_id]:
+        for key in run.book_ids:
             if key in self.deliveries:
                 continue
             target = replace(book, book_id=key)
@@ -72,7 +72,7 @@ class Team:
             if item["run_id"] != key or item["status"] not in ACTIVE:
                 raise LostLeaseError
             item["status"] = "running"
-            ids = item.get("book_ids", [self.run.book_id])
+            ids = item["book_ids"]
             if "snapshots" not in item:
                 item["snapshots"] = {}
                 for k in ids:

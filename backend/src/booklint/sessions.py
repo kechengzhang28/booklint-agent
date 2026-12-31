@@ -68,7 +68,6 @@ class NewSession(BaseModel):
 
 class Submit(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    book_id: str | None = Field(default=None, min_length=1, max_length=128)
     book_ids: list[str] | None = None
     prompt: str = Field(min_length=1, max_length=16000)
     mode: Literal["report", "repair"] = "report"
@@ -174,8 +173,6 @@ def delete(key: UUID, runtime: Runtime):
 @router.post("/{key}/runs", status_code=202)
 async def submit(key: UUID, body: Submit, runtime: Runtime):
     try:
-        if body.book_ids is not None and body.book_id is not None:
-            raise HTTPException(422, "请只使用 book_ids 或 book_id")
         selection = runtime.settings.resolve(
             main=body.model_id,
             compression=body.compression_model_id,
@@ -184,7 +181,7 @@ async def submit(key: UUID, body: Submit, runtime: Runtime):
         run = await asyncio.to_thread(
             runtime.store.submit,
             key,
-            body.book_id,
+            body.book_ids,
             body.prompt,
             body.mode,
             selection.main.id,
@@ -192,7 +189,6 @@ async def submit(key: UUID, body: Submit, runtime: Runtime):
             body.autonomy,
             body.request_id,
             selection.subagent.id,
-            body.book_ids,
             body.preferences,
         )
     except ConfigurationError as exc:

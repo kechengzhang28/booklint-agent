@@ -32,7 +32,7 @@ def test_library_actions(job):
     store = scheduler.store
     key = store.create("review")
     ids = [book.book_id, other.book_id]
-    task = store.submit(key, book.book_id, "proof", "report", "script")
+    task = store.submit(key, [book.book_id], "proof", "report", "script")
     with client(scheduler) as http:
 
         def action(name, keys):
@@ -109,7 +109,7 @@ def test_interrupted_usage(job):
     scheduler, book = job
     store = scheduler.store
     session = store.create("interrupted")
-    task = store.submit(session, book.book_id, "check", "report", "script")
+    task = store.submit(session, [book.book_id], "check", "report", "script")
     team = SimpleNamespace(
         scheduler=scheduler,
         run=store.claim(),
@@ -198,7 +198,7 @@ def test_delete_preserves_other_book_and_session_boundaries(job):
     }
     packed = b.snapshot.pack()
     session = store.create("delete")
-    store.submit(session, book.book_id, "校对", "repair", "script")
+    store.submit(session, [book.book_id], "校对", "repair", "script")
     asyncio.run(scheduler.execute(store.claim()))
     with store.cursor() as cur:
         cur.execute(

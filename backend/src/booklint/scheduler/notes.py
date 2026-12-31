@@ -40,10 +40,12 @@ def apply_changes(text: str, changes: list[Change]) -> str:
 
 
 class Notes:
-    def __init__(self, store: Sessions, run: Run):
+    def __init__(self, store: Sessions, run: Run, book_id: str):
         self.store = store
         self.run = run
-        self.key = (store.tenant, run.book_id)
+        if book_id not in run.book_ids:
+            raise LookupError
+        self.key = (store.tenant, book_id)
 
     def read(self):
         with self.store.cursor() as cur:

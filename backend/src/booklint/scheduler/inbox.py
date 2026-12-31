@@ -23,7 +23,7 @@ def pending(questions):
 
 def locked(cur, tenant, key):
     row = cur.execute(
-        """SELECT id,session_id,COALESCE(checkpoint ? 'publication',false) AS publishing,book_id,book_ids,access_request,grants,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
+        """SELECT id,session_id,COALESCE(checkpoint ? 'publication',false) AS publishing,book_ids,access_request,grants,mode,status,started,reopen,prompt,questions,instructions,autonomy,ordinal
         FROM agent_runs WHERE tenant_id=%s AND id=%s FOR UPDATE""",
         (tenant, key),
     ).fetchone()

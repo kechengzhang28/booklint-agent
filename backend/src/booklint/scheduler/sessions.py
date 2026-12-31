@@ -20,7 +20,7 @@ class LostLeaseError(RuntimeError):
 class Run:
     id: UUID
     session_id: UUID
-    book_id: str | None
+    book_ids: list[str]
     prompt: str
     mode: str
     model_id: str
@@ -30,7 +30,6 @@ class Run:
     autonomy: str = "standard"
     reopen: bool = False
     subagent_model_id: str | None = None
-    book_ids: list[str] | None = None
     deliveries: dict | None = None
     preferences: str = ""
 
@@ -82,7 +81,7 @@ class Sessions:
                 """SELECT id,started,COALESCE(checkpoint ? 'publication',false) AS publishing,book_ids,sent_books,access_request,grants,subagent_model_id,COALESCE(team->'tasks','{}'::jsonb) AS subtasks,COALESCE(team->'decisions','{}'::jsonb) AS decisions,autonomy,questions,instructions,
                 CASE WHEN status='completed' THEN jsonb_array_length(instructions)
                 ELSE COALESCE((checkpoint->'context'->>'seen')::int,0) END AS seen,
-                book_id,prompt,mode,model_id,compression_model_id,
+                prompt,mode,model_id,compression_model_id,
                 COALESCE(checkpoint->'context'->'plan', result->'plan', '[]'::jsonb) AS plan,
                 status,result,error,created_at FROM agent_runs WHERE tenant_id=%s AND session_id=%s ORDER BY ordinal""",
                 (self.tenant, key),
@@ -104,7 +103,7 @@ class Sessions:
     def submit(
         self,
         key,
-        book_id,
+        book_ids: list[str] | None,
         prompt,
         mode,
         model_id,
@@ -112,7 +111,6 @@ class Sessions:
         autonomy="standard",
         request_id=None,
         subagent_model_id=None,
-        book_ids=None,
         preferences="",
     ):
         run_id = uuid4()
@@ -125,13 +123,8 @@ class Sessions:
             if not session:
                 raise LookupError
             ids = list(
-                dict.fromkeys(
-                    book_ids
-                    if book_ids is not None
-                    else ([book_id] if book_id else session["selected"])
-                )
+                dict.fromkeys(session["selected"] if book_ids is None else book_ids)
             )
-            book_id = ids[0] if ids else None
             if request_id:
                 existing = cur.execute(
                     "SELECT id,sent_books,prompt,mode,autonomy,preferences FROM agent_runs WHERE tenant_id=%s AND session_id=%s AND request_id=%s",
@@ -151,13 +144,12 @@ class Sessions:
 
             select_books(cur, self.tenant, key, ids)
             cur.execute(
-                """INSERT INTO agent_runs(tenant_id,id,session_id,book_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id,sent_books,book_ids,preferences)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                """INSERT INTO agent_runs(tenant_id,id,session_id,prompt,mode,model_id,compression_model_id,autonomy,request_id,subagent_model_id,sent_books,book_ids,preferences)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (
                     self.tenant,
                     run_id,
                     key,
-                    book_id,
                     prompt,
                     mode,
                     model_id,
@@ -234,7 +226,7 @@ class Sessions:
                 UPDATE agent_runs SET status='running',started=true,lease=%s,attempts=attempts+1,
                 expires=now()+make_interval(secs=>%s)
                 WHERE tenant_id=%s AND id=(SELECT id FROM next)
-                RETURNING id,session_id,book_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id,book_ids,deliveries,preferences""",
+                RETURNING id,session_id,prompt,mode,model_id,lease,checkpoint,compression_model_id,autonomy,reopen,subagent_model_id,book_ids,deliveries,preferences""",
                 (self.tenant, uuid4(), LEASE_SECONDS, self.tenant),
             ).fetchone()
             return Run(**row) if row else None

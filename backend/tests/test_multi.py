@@ -49,7 +49,12 @@ def test_references(job):
         url = f"/api/sessions/{session}"
         assert client.put(url + "/references", json={"book_ids": ids}).is_success
         assert client.post(url + "/runs", json={"prompt": "both"}).is_success
-        assert client.put(url + "/references", json={"book_ids": []}).is_success
+        assert client.post(
+            url + "/runs", json={"prompt": "single", "book_ids": [ids[0], ids[0]]}
+        ).is_success
+        assert client.post(
+            url + "/runs", json={"prompt": "clear", "book_ids": []}
+        ).is_success
         assert client.post(url + "/runs", json={"prompt": "none"}).is_success
         assert (
             client.post(
@@ -59,7 +64,13 @@ def test_references(job):
         )
     snapshot = store.snapshot(session)
     assert snapshot["selected"] == []
-    assert [row["sent_books"] for row in snapshot["runs"]] == [ids, []]
+    assert [row["sent_books"] for row in snapshot["runs"]] == [ids, ids[:1], [], []]
+    assert all(
+        "book_id" not in row
+        and row["mode"] == "report"
+        and row["autonomy"] == "standard"
+        for row in snapshot["runs"]
+    )
 
 
 def test_search_then_authorize(job, monkeypatch):
@@ -88,6 +99,7 @@ def test_search_then_authorize(job, monkeypatch):
     asyncio.run(sched.execute(store.claim()))
     row = store.history(session)[0]
     assert row["sent_books"] == [] and row["book_ids"] == [book.book_id]
+    assert row["grants"][0]["book_ids"] == [book.book_id]
     assert row["result"]["report"]["books"][0]["status"] == "checked"
 
 
@@ -105,7 +117,7 @@ def test_batch_and_delivery(job, monkeypatch):
 
     monkeypatch.setattr(sched.space, "validate_publication", fail_second)
     session = store.create("batch")
-    key = store.submit(session, None, "repair", "repair", "script", book_ids=ids)
+    key = store.submit(session, ids, "repair", "repair", "script")
     actions = iter(
         [
             tool("check"),
@@ -207,7 +219,7 @@ def test_cross_book_child(job, monkeypatch):
     ids = [a.book_id, b.book_id]
     store = sched.store
     session = store.create("children")
-    store.submit(session, None, "compare", "repair", "script", book_ids=ids)
+    store.submit(session, ids, "compare", "repair", "script")
     steps = iter(
         [
             tool("read", book_id=ids[0], spine_index=1),

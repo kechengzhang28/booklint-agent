@@ -32,7 +32,7 @@ def test_wait_restart(job, monkeypatch):
     store = sched.store
     session = store.create("waiting")
     key = store.submit(
-        session, book.book_id, "检查全书", "report", "script", autonomy="writing"
+        session, [book.book_id], "检查全书", "report", "script", autonomy="writing"
     )
     seen = []
 
@@ -72,7 +72,7 @@ def test_late_instruction_blocks_publication(job, monkeypatch):
     sched, book = job
     store = sched.store
     session = store.create("race")
-    key = store.submit(session, book.book_id, "改错字", "repair", "script")
+    key = store.submit(session, [book.book_id], "改错字", "repair", "script")
     run = store.claim()
     original = sched.publish
 
@@ -103,13 +103,13 @@ def test_queue_delivery(job):
     sched, book = job
     store = sched.store
     session = store.create("queue")
-    key = store.submit(session, book.book_id, "first", "report", "script")
+    key = store.submit(session, [book.book_id], "first", "report", "script")
     run = store.claim()
     request_id = uuid4()
 
     def submit():
         return store.submit(
-            session, book.book_id, "next", "report", "script", request_id=request_id
+            session, [book.book_id], "next", "report", "script", request_id=request_id
         )
 
     queued = submit()
@@ -133,7 +133,7 @@ def test_replay(job):
     store = sched.store
     session = store.create("events")
     store.submit(
-        session, book.book_id, "first", "repair", "script", autonomy="automatic"
+        session, [book.book_id], "first", "repair", "script", autonomy="automatic"
     )
     cursor = store.snapshot(session)["cursor"]
     run = store.claim()
@@ -171,7 +171,7 @@ def test_nonblocking_question(job, monkeypatch):
     sched, book = job
     store = sched.store
     session = store.create("deferred")
-    key = store.submit(session, book.book_id, "check", "report", "script")
+    key = store.submit(session, [book.book_id], "check", "report", "script")
     calls = iter(
         [
             tool("ask_user", question="全书如何处理？", wait=False),
@@ -206,11 +206,14 @@ def test_http_interaction(job):
     url = f"/api/sessions/{session}"
     with TestClient(app) as client:
         data = dict(
-            book_id=book.book_id,
+            book_ids=[book.book_id],
             request_id=str(uuid4()),
             prompt="检查",
             autonomy="automatic",
         )
+        old = dict(data, book_id=book.book_id)
+        del old["book_ids"]
+        assert client.post(url + "/runs", json=old).status_code == 422
         key = client.post(url + "/runs", json=data).json()["id"]
         assert client.post(url + "/runs", json=data).json()["id"] == key
         assert store.claim().autonomy == "automatic"

@@ -21,7 +21,7 @@ def fixture_team(job, mode="repair"):
     sched, book = job
     store = sched.store
     session = store.create("test")
-    store.submit(session, book.book_id, "repair", mode, "script")
+    store.submit(session, [book.book_id], "repair", mode, "script")
     run = store.claim()
     context = BookContext(sched.space, store.tenant, book.book_id)
     return Team(sched, run, sched.settings.resolve(), context, context.load())
@@ -40,7 +40,7 @@ def test_delegate_review_commit(job, monkeypatch):
     session = store.create("review")
     store.submit(
         session,
-        book.book_id,
+        [book.book_id],
         "private parent request",
         "repair",
         "script",
@@ -118,7 +118,7 @@ def test_delegate_review_commit(job, monkeypatch):
 def test_limits_cancel_followup(job, monkeypatch):
     team = fixture_team(job)
     store = team.scheduler.store
-    params = dict(book_ids=[team.run.book_id], goal="first", scope="1")
+    params = dict(book_ids=[team.run.book_ids[0]], goal="first", scope="1")
 
     def generate(self, messages, *args, **kwargs):
         if "followup" in messages[-1].text:
@@ -185,7 +185,7 @@ def test_atomic_review(job, mode):
                     changes=[dict(edit(version)["changes"][0], start=1)],
                 ),
                 applied=[],
-                book_id=team.run.book_id,
+                book_id=team.run.book_ids[0],
                 seen=0,
             )
 
@@ -203,7 +203,7 @@ def test_atomic_review(job, mode):
     assert (
         len(
             team.scheduler.space.list_versions(
-                team.ledger.store.tenant, team.run.book_id
+                team.ledger.store.tenant, team.run.book_ids[0]
             )
         )
         == 1
@@ -230,7 +230,7 @@ def test_wait_resume_shared_limit(job, monkeypatch):
     monkeypatch.setattr(Script, "_agenerate", generate)
 
     async def test():
-        args = dict(goal="test", scope="chapter", book_ids=[first.run.book_id])
+        args = dict(goal="test", scope="chapter", book_ids=[first.run.book_ids[0]])
         a = await first.command("op", "delegate", 0, **args)
         await asyncio.wait_for(entered.wait(), 5)
         b = await second.command("op", "delegate", 0, **args)
@@ -246,7 +246,7 @@ def test_wait_resume_shared_limit(job, monkeypatch):
         await first.close()
         store.control(second.run.id, "resume")
         lease = store.claim()
-        context = BookContext(second.scheduler.space, store.tenant, lease.book_id)
+        context = BookContext(second.scheduler.space, store.tenant, lease.book_ids[0])
         recovered = Team(
             second.scheduler, lease, second.selection, context, context.load()
         )
@@ -275,7 +275,7 @@ def test_draft_recovery_and_new_instruction(job):
                 run_id="r",
                 batch=dict(expected_version=base.version, changes=[change]),
                 applied=[],
-                book_id=team.run.book_id,
+                book_id=team.run.book_ids[0],
                 seen=0,
             )
     first = draft.apply("op", "one", 0, "all")
@@ -285,7 +285,7 @@ def test_draft_recovery_and_new_instruction(job):
     store = team.scheduler.store
     store.inbox.send(team.run.id, uuid4(), "也检查标点")
     assert not recovered.apply("new", "two", 0, "all")["ok"]
-    team.drafts[team.run.book_id] = recovered
+    team.drafts[team.run.book_ids[0]] = recovered
     state = Review(recovered.book, base.version, "repair", team=team)
     from booklint.agent.review import Event
 
@@ -303,7 +303,9 @@ def test_draft_recovery_and_new_instruction(job):
     )
     team.scheduler.publish(team.run, state, outcome)
     assert outcome.version == first["version"]
-    assert len(team.scheduler.space.list_versions(store.tenant, team.run.book_id)) == 2
+    assert (
+        len(team.scheduler.space.list_versions(store.tenant, team.run.book_ids[0])) == 2
+    )
 
 
 def test_review_conflict_rolls_back(job):
@@ -315,7 +317,7 @@ def test_review_conflict_rolls_back(job):
         data["proposals"]["p"] = dict(
             task_id="t",
             run_id="r",
-            book_id=team.run.book_id,
+            book_id=team.run.book_ids[0],
             applied=[],
             batch=dict(expected_version=version, changes=[change, change]),
         )
@@ -339,7 +341,7 @@ def test_version_change_during_validation(job, monkeypatch):
         data["proposals"]["p"] = dict(
             task_id="t",
             run_id="r",
-            book_id=team.run.book_id,
+            book_id=team.run.book_ids[0],
             applied=[],
             batch=batch.model_dump(),
         )
@@ -380,7 +382,7 @@ def test_worker_checkpoint_takeover(job, monkeypatch):
             "op",
             "delegate",
             0,
-            book_ids=[team.run.book_id],
+            book_ids=[team.run.book_ids[0]],
             goal="inspect",
             scope="book",
         )
@@ -390,7 +392,7 @@ def test_worker_checkpoint_takeover(job, monkeypatch):
         await team.close()
         store.control(team.run.id, "resume")
         lease = store.claim()
-        context = BookContext(team.scheduler.space, store.tenant, lease.book_id)
+        context = BookContext(team.scheduler.space, store.tenant, lease.book_ids[0])
         restored = Team(team.scheduler, lease, team.selection, context, context.load())
         await restored.start()
         ready = await restored.wait("again", [result["task_id"]], 0)
@@ -452,7 +454,8 @@ def test_direct_edit_baseline_correction_cancel(job):
         ).fetchone()
         assert not row["checkpoint"] and "drafts" not in row["team"]
     assert (
-        team.scheduler.space.load_book(store.tenant, team.run.book_id).version == base
+        team.scheduler.space.load_book(store.tenant, team.run.book_ids[0]).version
+        == base
     )
 
 
@@ -467,7 +470,7 @@ def test_partial_proposal_after_edit_and_ambiguous_anchor(job):
         data["proposals"]["p"] = dict(
             task_id="t",
             run_id="r",
-            book_id=team.run.book_id,
+            book_id=team.run.book_ids[0],
             batch=dict(expected_version=draft.base.version, changes=[first, second]),
         )
     args["changes"][0].update(original="他", replacement="小明")
@@ -518,7 +521,7 @@ def test_forward_fix_can_leave_no_net_changes(job):
     assert (
         len(
             team.scheduler.space.list_versions(
-                team.ledger.store.tenant, team.run.book_id
+                team.ledger.store.tenant, team.run.book_ids[0]
             )
         )
         == 1
@@ -531,7 +534,7 @@ def test_old_journal_cannot_silently_disappear(job):
     team = fixture_team(job)
     with team.ledger.change() as (data, _):
         data["draft"].append(
-            {"book_id": team.run.book_id, "batch": edit(team.draft.base.version)}
+            {"book_id": team.run.book_ids[0], "batch": edit(team.draft.base.version)}
         )
     with pytest.raises(LegacyDraftError):
         Draft(team.ledger, team.draft.book, team.draft.base)
@@ -577,7 +580,7 @@ def test_invalid_revision_does_not_publish(job, monkeypatch):
     assert not outcome.version
     assert (
         team.scheduler.space.load_book(
-            team.ledger.store.tenant, team.run.book_id
+            team.ledger.store.tenant, team.run.book_ids[0]
         ).version
         == state.base
     )

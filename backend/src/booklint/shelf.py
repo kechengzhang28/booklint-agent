@@ -119,10 +119,6 @@ def delete(body: Selection, space: Space, tenant: Tenant):
             (ids, tenant, ids),
         )
         cur.execute(
-            "UPDATE agent_runs SET book_id=NULL WHERE tenant_id=%s AND book_id=ANY(%s)",
-            (tenant, ids),
-        )
-        cur.execute(
             "DELETE FROM books WHERE tenant_id=%s AND book_id=ANY(%s)", (tenant, ids)
         )
     return {"deleted": ids}

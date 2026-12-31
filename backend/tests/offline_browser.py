@@ -131,7 +131,7 @@ def interaction(scheduler, first, port, monkeypatch):
         return answer(done())
 
     monkeypatch.setattr(Script, "_generate", respond)
-    store.submit(session, first.book_id, "请先确认", "report", "script")
+    store.submit(session, [first.book_id], "请先确认", "report", "script")
     with sync_playwright() as engine:
         browser = engine.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page()
@@ -146,7 +146,7 @@ def interaction(scheduler, first, port, monkeypatch):
         page.get_by_role("button", name=re.compile(r"^保\s*留$")).click()
         page.get_by_role("button", name=re.compile(r"^答\s*复$")).click()
         page.locator(".agent-turn").get_by_text("已完成", exact=True).first.wait_for()
-        store.submit(batch, None, "校对两本书", "repair", "script", book_ids=ids)
+        store.submit(batch, ids, "校对两本书", "repair", "script")
         nav.get_by_text("部分交付", exact=True).click()
         try:
             page.get_by_text("发布中", exact=True).wait_for()

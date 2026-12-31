@@ -86,6 +86,13 @@ def migrate_schema(conn: psycopg.Connection):
         )
         conn.execute("INSERT INTO booklint_migrations VALUES (9)")
 
+    # Version 7 already copied historical single-book references into both arrays.
+    if not conn.execute(
+        "SELECT 1 FROM booklint_migrations WHERE version=10"
+    ).fetchone():
+        conn.execute("ALTER TABLE agent_runs DROP COLUMN book_id")
+        conn.execute("INSERT INTO booklint_migrations VALUES (10)")
+
 
 def migrate():
     # Compose provisions the local login. External databases supply an existing role.

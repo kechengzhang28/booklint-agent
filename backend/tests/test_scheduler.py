@@ -48,8 +48,8 @@ def test_queue(job):
     sched, book = job
     store = sched.store
     session = store.create("test")
-    first = store.submit(session, book.book_id, "check", "report", "script")
-    second = store.submit(session, book.book_id, "again", "report", "script")
+    first = store.submit(session, [book.book_id], "check", "report", "script")
+    second = store.submit(session, [book.book_id], "again", "report", "script")
     run = store.claim()
     assert run.id == first
     assert store.claim() is None
@@ -77,7 +77,7 @@ def test_recover_before_commit(job, monkeypatch):
     sched, book = job
     store = sched.store
     session = store.create("repair")
-    store.submit(session, book.book_id, "repair", "repair", "script")
+    store.submit(session, [book.book_id], "repair", "repair", "script")
     first = store.claim()
 
     def crash(*args):
@@ -139,7 +139,7 @@ max_concurrency_per_tenant=1
         url = "/api/sessions/" + session
         response = client.post(
             url + "/runs",
-            json={"book_id": book.book_id, "prompt": "repair", "mode": "repair"},
+            json={"book_ids": [book.book_id], "prompt": "repair", "mode": "repair"},
         )
         assert response.status_code == 202
         deadline = monotonic() + 20
@@ -158,7 +158,7 @@ def test_resume_between_tools_and_model(job, monkeypatch):
     sched, book = job
     store = sched.store
     session = store.create("interrupted")
-    key = store.submit(session, book.book_id, "repair", "repair", "script")
+    key = store.submit(session, [book.book_id], "repair", "repair", "script")
     original = Script._generate
     observed = []
 
@@ -189,7 +189,7 @@ def test_expired_lease_limit(job):
     sched, book = job
     store = sched.store
     session = store.create("crash")
-    store.submit(session, book.book_id, "check", "report", "script")
+    store.submit(session, [book.book_id], "check", "report", "script")
     first = store.claim()
     with store.cursor() as cur:
         cur.execute(
@@ -208,8 +208,8 @@ def test_note_races_and_replay(job):
     store = sched.store
     sessions = [store.create("notes") for _ in range(2)]
     for key in sessions:
-        store.submit(key, book.book_id, "notes", "report", "script")
-    first, second = [Notes(store, store.claim()) for _ in sessions]
+        store.submit(key, [book.book_id], "notes", "report", "script")
+    first, second = [Notes(store, store.claim(), book.book_id) for _ in sessions]
     assert first.read() == {"content": "", "revision": 0}
     assert first.update("create", expected_revision=0, content="正文") == {
         "revision": 1
@@ -257,7 +257,7 @@ def test_task_context_graph(job, monkeypatch):
     sched, book = job
     store = sched.store
     session = store.create("任务")
-    store.submit(session, book.book_id, "只读，不要改正文", "report", "script")
+    store.submit(session, [book.book_id], "只读，不要改正文", "report", "script")
     run = store.claim()
     plan = [{"description": "查证地名", "status": "in_progress"}]
     args = {"book_id": book.book_id}
@@ -295,7 +295,7 @@ def test_task_context_graph(job, monkeypatch):
     assert observed[2]["body"] and observed[4]["revision"] == 2
     assert observed[5]["content"] == "白沙港" * 600 + "!"
     assert observed[6]["error"] == "book_out_of_scope"
-    assert Notes(store, run).read()["content"].endswith("!")
+    assert Notes(store, run, book.book_id).read()["content"].endswith("!")
     row = store.history(session)[0]
     assert row["plan"] == plan
     assert [event["name"] for event in row["result"]["events"]] == [
@@ -305,8 +305,11 @@ def test_task_context_graph(job, monkeypatch):
     other = sched.space.import_book(
         store.tenant, make_book(Case("other", "新书", [["第二本。"]], "", 0, []))
     )
-    store.submit(session, other.book_id, "another book", "report", "script")
-    assert Notes(store, store.claim()).read() == {"content": "", "revision": 0}
+    store.submit(session, [other.book_id], "another book", "report", "script")
+    assert Notes(store, store.claim(), other.book_id).read() == {
+        "content": "",
+        "revision": 0,
+    }
 
 
 def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
@@ -361,14 +364,14 @@ def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
     store = scheduler.store
     session = store.create("长任务")
     for _ in range(3):
-        key = store.submit(session, book.book_id, "校对" * 6000, "report", "script")
+        key = store.submit(session, [book.book_id], "校对" * 6000, "report", "script")
         with store.cursor() as cur:
             cur.execute(
                 """UPDATE agent_runs SET status='completed',result='{"decision":{"summary":"完成"}}' WHERE id=%s""",
                 (key,),
             )
     key = store.submit(
-        session, book.book_id, "不要改人名", "report", "script", "compact"
+        session, [book.book_id], "不要改人名", "report", "script", "compact"
     )
     asyncio.run(scheduler.supervise(store.claim()))
     row = store.history(session)[-1]
@@ -400,7 +403,7 @@ def test_scheduled_review(job, mode, accept):
     scheduler.model_factory = lambda spec: Script(
         version=record.current_version, accept=accept
     )
-    store.submit(session, record.book_id, "校对", mode, "script")
+    store.submit(session, [record.book_id], "校对", mode, "script")
     asyncio.run(scheduler.supervise(store.claim()))
     row = store.history(session)[0]
     assert row["status"] == "completed", row

@@ -22,7 +22,7 @@ from .usage import ModelCalls
 
 
 def worker_tools(state):
-    shared = [t for t in task_tools(None, state.context) if t.name == "load_skill"]
+    shared = [t for t in task_tools(None, None, state.context) if t.name == "load_skill"]
     return [state.tool(name) for name in AGENT_TOOLS] + shared
 
 

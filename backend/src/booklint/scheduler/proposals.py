@@ -97,7 +97,8 @@ class Draft:
             data = ledger.read()
         record = data.get("drafts", {}).get(book.book_id)
         if not record and any(
-            "batch" in r and r.get("book_id", ledger.run.book_id) == book.book_id
+            "batch" in r
+            and r.get("book_id", next(iter(ledger.run.book_ids), None)) == book.book_id
             for r in data.get("draft", [])
         ):
             raise LegacyDraftError("旧版未发布草稿需要在原版本完成或取消")

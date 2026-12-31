@@ -40,7 +40,7 @@ def exercise(root):
     session = store.create("live review")
     store.submit(
         session,
-        record.book_id,
+        [record.book_id],
         "检查这本书的目录跳转，修复失效链接。不得改动其他内容。",
         "repair",
         settings.default_model,

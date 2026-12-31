@@ -100,10 +100,9 @@ def confirm(store, key, token, ids):
         if status == "waiting" and not pending(row["questions"]):
             status = "queued"
         cur.execute(
-            """UPDATE agent_runs SET access_request=NULL,book_ids=%s,book_id=%s,grants=%s,status=%s WHERE tenant_id=%s AND id=%s""",
+            """UPDATE agent_runs SET access_request=NULL,book_ids=%s,grants=%s,status=%s WHERE tenant_id=%s AND id=%s""",
             (
                 allowed,
-                allowed[0] if allowed else None,
                 Jsonb(grants),
                 status,
                 store.tenant,

@@ -21,13 +21,13 @@ def test_checkpoint_size(job, monkeypatch, turns, edits):
     store = scheduler.store
     session = store.create("measure")
     for _ in range(turns):
-        key = store.submit(session, book.book_id, "校对" * 2000, "report", "script")
+        key = store.submit(session, [book.book_id], "校对" * 2000, "report", "script")
         with store.cursor() as cur:
             cur.execute(
                 """UPDATE agent_runs SET status='completed',result='{"decision":{"summary":"完成"}}' WHERE id=%s""",
                 (key,),
             )
-    key = store.submit(session, book.book_id, "检查", "repair", "script")
+    key = store.submit(session, [book.book_id], "检查", "repair", "script")
     run = store.claim()
     sizes = []
     save = store.save

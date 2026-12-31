@@ -1,7 +1,6 @@
 """Task tools scoped to the authorized books."""
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -28,11 +27,11 @@ def operation(runtime):
     return json.dumps([runtime.state["messages"][-1].id, runtime.tool_call_id])
 
 
-def task_tools(notes: Notes, context: Context):
+def task_tools(store, run, context: Context):
     def bound(book_id, fn):
-        if book_id not in (notes.run.book_ids or [notes.run.book_id]):
+        if book_id not in run.book_ids:
             return {"ok": False, "error": "book_out_of_scope"}
-        scoped = Notes(notes.store, replace(notes.run, book_id=book_id))
+        scoped = Notes(store, run, book_id)
         result = fn(scoped)
         return dict(
             source="book_notes", book_id=book_id, ok="error" not in result, **result

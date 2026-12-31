@@ -55,7 +55,7 @@ def test_pause_and_manual_resume(job, monkeypatch):
     scheduler, book = job
     store = scheduler.store
     session = store.create("repeat")
-    key = store.submit(session, book.book_id, "test", "repair", "script")
+    key = store.submit(session, [book.book_id], "test", "repair", "script")
     seen = []
 
     def generate(self, messages, *a, **kw):
@@ -94,7 +94,7 @@ def test_child_loop(job, monkeypatch):
     store = scheduler.store
     session = store.create("loop")
     store.submit(
-        session, book.book_id, "test", "report", "script", subagent_model_id="child"
+        session, [book.book_id], "test", "report", "script", subagent_model_id="child"
     )
 
     def generate(self, messages, *a, **kw):
@@ -137,7 +137,7 @@ def test_long_book(job, monkeypatch):
         ),
     )
     session = store.create("long")
-    store.submit(session, book.book_id, "proofread", "report", "script")
+    store.submit(session, [book.book_id], "proofread", "report", "script")
     count = 0
 
     def generate(self, messages, *a, **kw):
@@ -175,7 +175,7 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     )
     session = store.create("injection")
     store.submit(
-        session, book.book_id, "只检查", "report", "script", autonomy="automatic"
+        session, [book.book_id], "只检查", "report", "script", autonomy="automatic"
     )
     run = store.claim()
     actions = iter(
@@ -213,7 +213,7 @@ def test_untrusted_input_cannot_expand_authority(job, monkeypatch):
     row = store.history(session)[0]
     assert row["status"] == "completed", row
     assert not row["subtasks"] and not row["grants"]
-    assert Notes(store, run).read()["revision"] == 0
+    assert Notes(store, run, book.book_id).read()["revision"] == 0
     for item in (book, other):
         assert len(scheduler.space.list_versions(store.tenant, item.book_id)) == 1
 
@@ -230,7 +230,7 @@ def test_batch_resume_after_first_receipt(job, monkeypatch):
     books = [first, second(scheduler)]
     ids = [b.book_id for b in books]
     session = store.create("crash")
-    store.submit(session, None, "repair", "repair", "script", book_ids=ids)
+    store.submit(session, ids, "repair", "repair", "script")
     run = store.claim()
     actions = iter(
         [
@@ -271,7 +271,7 @@ def test_batch_resume_after_first_receipt(job, monkeypatch):
     assert store.history(session)[0]["publishing"]
     with pytest.raises(PublishingError):
         store.inbox.send(run.id, uuid4(), "新要求")
-    queued = store.submit(session, None, "next", "repair", "script", book_ids=ids)
+    queued = store.submit(session, ids, "next", "repair", "script")
     with pytest.raises(PublishingError):
         store.inbox.queue(queued, target=run.id)
     assert store.history(session)[1]["status"] == "queued"
