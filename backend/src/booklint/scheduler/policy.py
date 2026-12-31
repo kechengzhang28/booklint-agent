@@ -20,7 +20,7 @@ from ..agent.context import (
     working_messages,
 )
 from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
-from ..agent.review import Event, active_operation, checked
+from ..agent.review import Event, active_operation
 
 
 def compose(messages, supplement, settled, context_note):
@@ -110,11 +110,6 @@ def context_policy(scheduler, run, state, selection, prompt):
             },
             unavailable=state.team.failed,
             already_processed=list(state.team.deliveries),
-            checked_books=[
-                k
-                for k, d in state.team.drafts.items()
-                if checked(state.events, k, d.versions)
-            ],
         )
         system = (
             request.system_message.text

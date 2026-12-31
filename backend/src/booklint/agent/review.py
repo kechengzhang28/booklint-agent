@@ -62,13 +62,6 @@ class Event(BaseModel):
     evidence: dict = Field(default_factory=dict)
 
 
-def checked(events, book_id, versions):
-    return any(
-        e.ok and e.name == "check" and e.book_id == book_id and e.version in versions
-        for e in events
-    )
-
-
 class Outcome(BaseModel):
     model_id: str
     base: str

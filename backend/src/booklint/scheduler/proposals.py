@@ -109,12 +109,6 @@ class Draft:
         self.revision = sum(
             item["book_id"] == book.book_id for item in data.get("draft", [])
         )
-        self.versions = {current.version, self.live.version}
-        self.versions.update(
-            r["version"]
-            for r in data.get("draft", [])
-            if r.get("book_id") == book.book_id
-        )
 
     def restore(self, reference):
         if reference["version"] == self.base.version:
@@ -221,7 +215,6 @@ class Draft:
                 data["ops"][op] = reply
             self.revision += 1
             self.live = frame
-            self.versions.add(frame.version)
             return reply
 
     def publish(self, state, outcome, complete):

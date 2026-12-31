@@ -157,15 +157,6 @@ def test_model_call_timeout_cancels_stalled_request(book):
     assert book.load().version == base
 
 
-def test_check_cannot_authorize_another_book_or_version():
-    from booklint.agent.review import Event, checked
-
-    events = [Event(name="check", ok=True, book_id="a", version="v1")]
-    assert not checked(events, "b", {"v1"})
-    assert not checked(events, "a", {"v2"})
-    assert checked(events, "a", {"v1", "v2"})
-
-
 def test_role_specific_book_schemas():
     from booklint.agent.review import BOOK_ARGS, DRAFT_ARGS
     from booklint.tools.read import ReadArgs

@@ -325,7 +325,20 @@ def test_historical_markdown():
     )
 
 
-def test_missing_check_blocks_publication_without_model_retry(job, monkeypatch):
+@pytest.mark.parametrize(
+    "failure", [None, "RevisionRejectedError", "CheckUnavailableError"]
+)
+def test_publication_without_agent_check(job, monkeypatch, failure):
+    from booklint import validation
+
+    validate = job[0].space.validate_publication
+    if failure:
+
+        def reject(*args):
+            raise getattr(validation, failure)("invalid")
+
+        monkeypatch.setattr(job[0].space, "validate_publication", reject)
+
     sched, book = job
     store = sched.store
     session = store.create("no check")
@@ -339,13 +352,25 @@ def test_missing_check_blocks_publication_without_model_retry(job, monkeypatch):
     monkeypatch.setattr(
         Script, "_generate", lambda *args, **kwargs: answer(next(steps))
     )
+    if failure == "CheckUnavailableError":
+        run = store.claim()
+        asyncio.run(sched.supervise(run))
+        assert (
+            sched.space.load_book(store.tenant, book.book_id).version
+            == book.current_version
+        )
+        monkeypatch.setattr(sched.space, "validate_publication", validate)
+        store.control(run.id, "resume")
     asyncio.run(sched.execute(store.claim()))
     result = store.history(session)[0]["result"]
     row = result["report"]["books"][0]
     assert result["decision"]["summary"] == "**修改草稿**"
-    assert row["status"] == "failed" and row["check_status"] == "unchecked"
     assert row["coverage"]["modified"] == [1]
-    assert (
-        sched.space.load_book(store.tenant, book.book_id).version
-        == book.current_version
-    )
+    current = sched.space.load_book(store.tenant, book.book_id).version
+    if failure == "RevisionRejectedError":
+        assert row["status"] == "failed" and row["error"] == failure
+        assert row["check_status"] == "rejected"
+        assert current == book.current_version
+    else:
+        assert row["status"] == "published" and row["check_status"] == "checked"
+        assert current == row["version"] != book.current_version

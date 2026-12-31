@@ -8,7 +8,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ..agent.review import ReviewError, checked
 from ..storage import BookNotFoundError, StorageError, VersionConflictError
 from ..validation import CheckUnavailableError, RevisionRejectedError
 from .access import book_events, coverage
@@ -72,8 +71,6 @@ def publish_one(scheduler, run, state, outcome, draft, row, complete):
         complete(cur)
 
     if draft.changed:
-        if not checked(state.events, key, draft.versions):
-            raise ReviewError("missing_check")
         draft.publish(state, outcome, commit)
     else:
         if draft.book.space.load_book(draft.book.tenant, key).version != base:
