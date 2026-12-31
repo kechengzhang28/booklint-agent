@@ -67,7 +67,7 @@ wheels = [
 
 [[package]]
 name = "booklint-agent"
-version = "0.1.0.dev0"
+version = "0.1.0"
 source = { editable = "backend" }
 dependencies = [
     { name = "disk-objectstore" },
