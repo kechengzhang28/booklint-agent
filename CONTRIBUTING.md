@@ -2,6 +2,13 @@
 
 先按 [README](README.md) 安装依赖。每次改动尽量聚焦一个问题，在拉取请求中说明预期行为、测试方式和结果。后端与评测框架各自声明 Python 依赖，共享根目录的 uv Workspace、`uv.lock` 和 `.venv`。修改 Python 依赖后在根目录运行 `uv lock`，使用 `uv sync --all-packages --locked` 安装两个包。仅运行后端时可用 `uv sync --project backend --locked`。Docker 构建只安装后端生产依赖，包含 OpenAI、DeepSeek、Anthropic、Google GenAI 和 Ollama 五个适配器。
 
+## 从 Issue 到发布
+
+1. 发现问题或提出改进时，先搜索已有 [Issues](https://github.com/kechengzhang28/booklint-agent/issues)。已有记录就补充复现证据，否则按模板新建，一项 Issue 跟踪一个可独立验收的问题。
+2. 在 Issue 中确认影响版本、复现步骤和验收条件。公开材料使用自制样书或最小示例，移除密钥、私人书名、正文、路径和原始日志。涉及安全漏洞时请私下联系维护者。
+3. 从 `dev` 创建短期分支，建议使用 `fix/123-short-title` 或 `feat/123-short-title`。提交聚焦该问题，补充回归测试，向 `dev` 发起 PR，正文写 `Refs #123` 和验证结果。
+4. 发布时从 `dev` 向 `main` 发起 PR，更新版本号、锁文件与更新日志。列出本次解决的 Issue，在发布 PR 中使用 `Closes #123`。确认 CI 和 Docker 启动通过后合并，在已验证的 `main` 提交上创建 `vX.Y.Z` 标签和 GitHub Release。核对关联 Issue 的关闭状态。
+
 ## 提交信息
 
 采用英文 Conventional Commits，格式为 `type(scope): summary`，作用域可省略。用祈使动词概括实际变化，省略内部路线图编号。复杂变更在标题后空一行，说明动机、兼容性影响或迁移要求。

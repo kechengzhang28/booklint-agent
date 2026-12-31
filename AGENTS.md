@@ -36,6 +36,10 @@ Run before declaring a task done (see `CONTRIBUTING.md`):
 7. `uv run --project backend python backend/smoke.py`
 8. Run the offline evaluation checks in `CONTRIBUTING.md` separately. Root pytest defaults to `backend/tests` only.
 
+## Issue workflow
+
+Follow CONTRIBUTING.md for post-release work. Search existing issues before starting a fix or enhancement. Record each independent finding with reproduction steps and acceptance criteria. Keep private evidence local. If publication is not authorized, prepare a local draft under issues/ and do not invent an issue number. Link the issue in the PR and include verification results.
+
 ## Commit messages
 
 Use English Conventional Commits as described in CONTRIBUTING.md. Summarize the change with an imperative verb and an optional scope. Omit internal roadmap numbers. Explain motivation and compatibility implications in the body when relevant.
