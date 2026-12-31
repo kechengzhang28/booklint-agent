@@ -5,7 +5,21 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: temporary_ci
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 5s --health-retries 10
     steps:
+      - name: Prepare isolated non-superuser for RLS tests
+        env:
+          PGPASSWORD: temporary_ci
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE tester LOGIN PASSWORD 'temporary_test'; GRANT CREATE ON SCHEMA public TO tester; GRANT CREATE ON DATABASE postgres TO tester;"
+
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -21,10 +35,24 @@ jobs:
           pnpm --dir frontend check
           pnpm --dir frontend test
           pnpm --dir frontend build
+      - name: Check evaluation package and public suites offline
+        run: |
+          uv sync --project evaluation --locked
+          uv run --project evaluation --locked ruff check evaluation
+          uv run --project evaluation --locked ruff format --check evaluation
+          uv run --project evaluation --locked pytest evaluation/tests -q
+          cp config/settings.example.toml config/settings.toml
+          uv run --project evaluation --locked booklint-eval validate smoke
+          uv run --project evaluation --locked booklint-eval validate full
+          rm config/settings.toml
       - working-directory: backend
         run: |
           uv sync --locked
           uv run ruff check
           uv run ruff format --check
-          uv run pytest -q
+          TEST_DATABASE_URL=postgresql://tester:temporary_test@localhost/postgres uv run pytest -q
           uv run python smoke.py
+      - name: Run lighthouse toolchain against isolated Compose services
+        run: uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
+      - name: Restore database and complete book volume into a fresh Compose project
+        run: uv run --project backend --locked pytest -q backend/tests/storage_e2e.py

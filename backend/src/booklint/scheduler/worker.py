@@ -1,0 +1,126 @@
+"""A child runs a separate LangGraph with a frozen book and no write capabilities."""
+
+import asyncio
+from dataclasses import replace
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import wrap_model_call
+from langchain_core.messages import AIMessage, HumanMessage
+
+from ..agent.context import dump, working_messages
+from ..agent.guard import NoProgressError, protection
+from ..agent.local_trace import callbacks
+from ..agent.models import model_timeout
+from ..agent.prompts import CHILD_PROMPT
+from ..agent.review import MAX_GRAPH_STEPS, Review
+from ..tools.agent import READ_NAMES
+from .checkpoint import RunSaver
+from .drafts import FrozenBook
+from .policy import model_slot, summarization
+from .usage import ModelCalls
+
+
+def worker_tools(state):
+
+    return [state.tool(name) for name in READ_NAMES]
+
+
+async def perform(team, task_id, item, history):
+    scheduler = team.scheduler
+    spec = team.selection.subagent
+    key = item["run_id"]
+    data = await asyncio.to_thread(team.ledger.read)
+    books = {
+        k: FrozenBook(
+            scheduler.space,
+            scheduler.store.tenant,
+            k,
+            team.drafts[k].frozen(data, i),
+            item.get("revisions", {}).get(k, 0),
+        )
+        for k, i in item["snapshots"].items()
+    }
+    book = next(iter(books.values()))
+    frame = book.view
+    state = Review(book, frame.version, books=books)
+    checkpoint = await asyncio.to_thread(team.ledger.checkpoint, key)
+    child = replace(team.run, id=key, checkpoint=checkpoint)
+    saver = RunSaver(team.ledger, child, state)
+    model = await asyncio.to_thread(scheduler.model_factory, spec)
+    compression = team.selection.compression
+
+    summary = summarization(
+        scheduler, model, spec, compression, team.latest, task_id, key
+    )
+
+    @wrap_model_call
+    async def child_context(request, handler):
+        state.context.guard.check()
+        data = await asyncio.to_thread(team.latest, task_id, key)
+        supplement = (
+            [
+                AIMessage(
+                    content=dump(
+                        {"source": "parent_followup", "messages": data["messages"]}
+                    )
+                )
+            ]
+            if data["messages"]
+            else []
+        )
+        messages = working_messages(request.messages, prompt)
+        if supplement:
+            pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+            messages = messages[:pos] + supplement + messages[pos:]
+
+        async with model_slot(scheduler, spec, team.latest, task_id, key):
+            response = await handler(request.override(messages=messages))
+            state.context.seen = len(data["messages"])
+            return response
+
+    graph = create_agent(
+        model,
+        tools=worker_tools(state),
+        system_prompt=CHILD_PROMPT + "\n实例指令：" + scheduler.settings.instructions,
+        middleware=[summary, child_context, protection(state), model_timeout(spec)],
+        checkpointer=saver,
+    )
+    config = {
+        "callbacks": [*callbacks(), ModelCalls(team, key)],
+        "recursion_limit": MAX_GRAPH_STEPS,
+        "configurable": {"thread_id": key},
+    }
+    prompt = dump(
+        dict(
+            goal=item["goal"],
+            scope=item["scope"],
+            context=item["context"],
+            books=item["snapshots"],
+            book_id=book.book_id,
+            version=frame.version,
+        )
+    )
+    inputs = (
+        None if checkpoint else {"messages": [*history, HumanMessage(content=prompt)]}
+    )
+    while True:
+        try:
+            result = await graph.ainvoke(inputs, config=config, durability="sync")
+        except NoProgressError:
+            await asyncio.to_thread(
+                team.fail,
+                task_id,
+                key,
+                "NoProgressError",
+                dict(
+                    summary="重复调用没有进展，本轮范围未完成：" + item["scope"][:300],
+                ),
+            )
+            return
+        messages = result["messages"]
+        response = messages[-1]
+        if not isinstance(response, AIMessage) or not response.text.strip():
+            raise ValueError("子任务未生成报告")
+        if await asyncio.to_thread(team.finish, task_id, key, state, response.text):
+            return
+        inputs = {"messages": [HumanMessage(content="请处理本轮新增要求后再交付。")]}

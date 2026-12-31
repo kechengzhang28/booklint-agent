@@ -1,8 +1,24 @@
 [project]
 name = "booklint-agent"
-version = "0.1.0.dev0"
+version = "0.1.0"
+license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115", "uvicorn>=0.34"]
+dependencies = [
+    "disk-objectstore>=1.5.0,<2",
+    "fastapi>=0.115",
+    "langchain>=1,<2",
+    "langchain-anthropic>=1.9.3",
+    "langchain-deepseek>=1.2.1",
+    "langchain-google-genai>=4.6.1",
+    "langchain-ollama>=1.2.0",
+    "langchain-openai>=1.8.11",
+    "langgraph>=1,<2",
+    "lxml>=6.2.1",
+    "psycopg-pool>=3.3,<4",
+    "psycopg[binary]>=3.3.11",
+    "tinycss2>=1.4,<2",
+    "uvicorn>=0.34",
+]
 
 [project.scripts]
 booklint = "booklint.app:main"
@@ -20,4 +36,19 @@ dev = [
     "pytest",
     "ruff",
     "httpx2>=2.18.2",
+    "lxml-stubs>=0.5.1",
 ]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "C90"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

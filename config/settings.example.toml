@@ -1,0 +1,24 @@
+default_model = "local"
+[[models]]
+id = "local"
+provider = "ollama"
+model = "qwen3:8b"
+# Single model invocation, including streaming and adapter retries.
+request_timeout_seconds = 300
+base_url = "http://localhost:11434"
+max_concurrency_per_tenant = 2
+
+[[models]]
+id = "compatible"
+provider = "openai-compatible"
+model = "replace-with-model-name"
+base_url = "http://localhost:8001/v1"
+api_key_env = "BOOKLINT_MODEL_KEY"
+max_concurrency_per_tenant = 3
+
+[[models]]
+id = "deepseek"
+provider = "deepseek"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+max_concurrency_per_tenant = 2

@@ -7,5 +7,15 @@ node_modules/
 dist/
 backend/src/booklint/static/
 .env*
+!.env.example
 *.epub
 *.log
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+
+/config/settings.toml
+/config/BOOKLINT.md
+
+cases/real/
+experiments/
+evaluation/.venv/

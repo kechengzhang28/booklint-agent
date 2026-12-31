@@ -1,0 +1,53 @@
+.product.night,
+.night .agent-compose,
+.night .top,
+.night .writebox,
+.night textarea {
+	background: #151515;
+	color: #ededed;
+	border-color: #383838;
+}
+.night .brand svg {
+	fill: currentColor;
+}
+.product.night aside,
+.product.night .agent-turn .requestText,
+.product.night .chosen,
+.product.night .bookitem.picked,
+.product.night .bookitem:hover,
+.night .actions button:hover,
+.product.night aside button:hover,
+.night aside :where(a:hover) {
+	background: #242424;
+	color: #eee;
+	border-color: #444;
+	box-shadow: none;
+}
+.night aside .ant-input-affix-wrapper,
+.night .agent-question,
+.product.night :is(.bookrows, .shelves) .bookitem {
+	background: #1b1b1b;
+	color: #eee;
+	border-color: #383838;
+	box-shadow: none;
+}
+.night small,
+.night .actions,
+.night .hint,
+.product.night aside a,
+.product.night .workspace a,
+.night summary {
+	color: #bcbcbc;
+}
+.product.night .bookitem .cover {
+	color: #242424;
+}
+.product.night .profile span {
+	background: #494949;
+}
+.product.night .chips button:not(.ant-btn),
+.product.night button:not(.ant-btn):hover,
+.product.night button[aria-pressed="true"] {
+	background: #363636;
+	color: white;
+}
