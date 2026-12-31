@@ -98,7 +98,7 @@ def test_delegate_review_commit(job, monkeypatch):
     )
     assert row["result"]["paths"]
     assert len(scheduler.space.list_versions(store.tenant, book.book_id)) == 2
-    assert {"load_skill", "preview_text"} <= child_tools
+    assert "preview_text" in child_tools and "load_skill" not in child_tools
     assert not child_tools & {
         "delegate_task",
         "update_plan",

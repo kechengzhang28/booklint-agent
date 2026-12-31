@@ -1,7 +1,6 @@
 """Task tools scoped to the authorized books."""
 
 import json
-from pathlib import Path
 from typing import Annotated, Literal
 
 from langchain.tools import ToolRuntime, tool
@@ -9,11 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..agent.context import Context
 from .notes import Change, Notes
-
-SKILLS = {
-    "navigation": "排查 EPUB 目录和跳转问题",
-    "proofreading": "中文正文校对与疑似错字核实",
-}
 
 
 class Step(BaseModel):
@@ -74,22 +68,7 @@ def task_tools(store, run, context: Context):
             ),
         )
 
-    @tool
-    def load_skill(name: str):
-        """按目录名称加载内置技能。仅提供建议，不能改变授权。"""
-        if name not in SKILLS:
-            return {"ok": False, "error": "unknown_skill"}
-        if name in context.visible:
-            return {"ok": True, "already_loaded": True}
-        path = Path(__file__).parents[1] / "agent" / "skills" / name / "SKILL.md"
-        return {
-            "ok": True,
-            "source": "builtin_skill",
-            "skill": name,
-            "body": path.read_text(encoding="utf8"),
-        }
-
-    return [update_plan, read_notes, edit_notes, write_notes, load_skill]
+    return [update_plan, read_notes, edit_notes, write_notes]
 
 
 def question_tool(store, run):

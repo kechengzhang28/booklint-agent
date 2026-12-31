@@ -1,11 +1,8 @@
-import json
-
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from booklint.agent.context import (
     Context,
-    visible_skills,
     working_messages,
 )
 from booklint.scheduler.notes import Change, ConflictError, apply_changes
@@ -45,16 +42,13 @@ def turn(name, text, key):
     ]
 
 
-def test_skill_scope_and_reloading():
-    context = Context()
-    skill = next(t for t in task_tools(None, None, context) if t.name == "load_skill")
-    assert not skill.invoke({"name": "../../config/settings.toml"})["ok"]
-    data = skill.invoke({"name": "navigation"})
-    assert "目录" in data["body"]
-    context.visible = set(visible_skills(turn("load_skill", json.dumps(data), "a")))
-    assert skill.invoke({"name": "navigation"})["already_loaded"]
-    context.visible.clear()
-    assert skill.invoke({"name": "navigation"}) == data
+def test_static_guidance():
+    from booklint.agent.prompts import CHILD_PROMPT, GUIDANCE
+
+    for prompt in (CHILD_PROMPT, GUIDANCE):
+        assert "中文校对" in prompt and "目录与跳转" in prompt
+        assert "load_skill" not in prompt
+    assert "load_skill" not in {t.name for t in task_tools(None, None, Context())}
 
 
 def test_unabridged_tool_result():

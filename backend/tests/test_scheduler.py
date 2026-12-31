@@ -263,7 +263,6 @@ def test_task_context_graph(job, monkeypatch):
     args = {"book_id": book.book_id}
     calls = [
         ("update_plan", {"steps": plan}),
-        ("load_skill", {"name": "proofreading"}),
         ("write_notes", {**args, "expected_revision": 0, "content": "白沙港" * 600}),
         ("edit_notes", {**args, "changes": [{"original": None, "replacement": "!"}]}),
         ("read_notes", args),
@@ -280,7 +279,7 @@ def test_task_context_graph(job, monkeypatch):
             assert any("查证地名" in m.text for m in messages if m.type == "ai")
         else:
             observed.append(None)
-            assert "中文校对" not in messages[0].text
+            assert "中文校对" in messages[0].text
         if i < len(calls):
             name, params = calls[i]
             answer = AIMessage(
@@ -292,9 +291,9 @@ def test_task_context_graph(job, monkeypatch):
 
     monkeypatch.setattr(Script, "_generate", respond)
     asyncio.run(sched.execute(run))
-    assert observed[2]["body"] and observed[4]["revision"] == 2
-    assert observed[5]["content"] == "白沙港" * 600 + "!"
-    assert observed[6]["error"] == "book_out_of_scope"
+    assert observed[3]["revision"] == 2
+    assert observed[4]["content"] == "白沙港" * 600 + "!"
+    assert observed[5]["error"] == "book_out_of_scope"
     assert Notes(store, run, book.book_id).read()["content"].endswith("!")
     row = store.history(session)[0]
     assert row["plan"] == plan

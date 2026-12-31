@@ -17,12 +17,10 @@ from langchain_core.runnables import RunnableLambda
 from ..agent.context import (
     SUMMARY_PROMPT,
     dump,
-    visible_skills,
     working_messages,
 )
 from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
 from ..agent.review import Event, active_operation, checked
-from .task_tools import SKILLS
 
 
 def compose(messages, supplement, settled, context_note):
@@ -142,7 +140,6 @@ def context_policy(scheduler, run, state, selection, prompt):
             + MODES[run.autonomy]
             + REVIEW_RULES
             + GUIDANCE
-            + dump(SKILLS)
             + "\n运行记录："
             + dump(facts)
         )
@@ -182,7 +179,7 @@ def context_policy(scheduler, run, state, selection, prompt):
                     )
                 ]
             messages = working_messages(request.messages, prompt)
-            context.visible = set(visible_skills(messages))
+
             async with model_slot(
                 scheduler, selection.main, inbox.before_model, run
             ) as latest:

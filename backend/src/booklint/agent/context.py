@@ -2,7 +2,7 @@
 
 import json
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from .guard import Guard
@@ -20,7 +20,6 @@ class Context(BaseModel):
     seen: int = 0
     feedback: list[dict] = Field(default_factory=list)
     notice: int = 0
-    visible: set[str] = Field(default_factory=set, exclude=True)
 
 
 def dump(value):
@@ -41,18 +40,3 @@ def working_messages(messages, prompt):
     if not any(isinstance(m, HumanMessage) and m.text == prompt for m in tail):
         tail = [HumanMessage(content=prompt), *tail]
     return [summary, *tail]
-
-
-def visible_skills(messages):
-    for message in messages:
-        if isinstance(message, ToolMessage) and message.name == "load_skill":
-            try:
-                data = json.loads(message.text)
-                if (
-                    isinstance(data, dict)
-                    and data.get("source") == "builtin_skill"
-                    and "body" in data
-                ):
-                    yield data["skill"]
-            except ValueError:
-                continue

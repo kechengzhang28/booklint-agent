@@ -7,7 +7,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ..agent.context import dump, visible_skills, working_messages
+from ..agent.context import dump, working_messages
 from ..agent.guard import NoProgressError, protection
 from ..agent.local_trace import callbacks
 from ..agent.models import model_timeout
@@ -17,13 +17,12 @@ from ..tools.agent import AGENT_TOOLS
 from .checkpoint import RunSaver
 from .policy import model_slot, summarization
 from .proposals import FrozenBook
-from .task_tools import SKILLS, task_tools
 from .usage import ModelCalls
 
 
 def worker_tools(state):
-    shared = [t for t in task_tools(None, None, state.context) if t.name == "load_skill"]
-    return [state.tool(name) for name in AGENT_TOOLS] + shared
+
+    return [state.tool(name) for name in AGENT_TOOLS]
 
 
 async def perform(team, task_id, item, history):
@@ -69,7 +68,7 @@ async def perform(team, task_id, item, history):
         if supplement:
             pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
             messages = messages[:pos] + supplement + messages[pos:]
-        state.context.visible = set(visible_skills(messages))
+
         async with model_slot(scheduler, spec, team.latest, task_id, key):
             response = await handler(request.override(messages=messages))
             state.context.seen = len(data["messages"])
@@ -78,10 +77,7 @@ async def perform(team, task_id, item, history):
     graph = create_agent(
         model,
         tools=worker_tools(state),
-        system_prompt=CHILD_PROMPT
-        + dump(SKILLS)
-        + "\n实例指令："
-        + scheduler.settings.instructions,
+        system_prompt=CHILD_PROMPT + "\n实例指令：" + scheduler.settings.instructions,
         middleware=[summary, child_context, protection(state), model_timeout(spec)],
         checkpointer=saver,
     )
