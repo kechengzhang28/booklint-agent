@@ -222,7 +222,12 @@ def test_task_context_graph(job, monkeypatch):
         if i:
             observed.append(json.loads(messages[-1].text))
             assert "查证地名" not in messages[0].text
-            assert any("查证地名" in m.text for m in messages if m.type == "ai")
+            assert any(
+                call["args"].get("steps") == plan
+                for m in messages
+                if m.type == "ai"
+                for call in m.tool_calls
+            )
         else:
             observed.append(None)
             assert "中文校对" in messages[0].text
@@ -245,6 +250,7 @@ def test_task_context_graph(job, monkeypatch):
 
 
 def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
+    import json
 
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
@@ -280,7 +286,15 @@ def test_compressed_checkpoint_resume(job, monkeypatch, tmp_path):
                 raise RuntimeError("disconnect")
             elif calls.count("main") == 3:
                 assert "核对外文" not in messages[0].text
-                assert any("核对外文" in m.text for m in messages if m.type == "ai")
+                snapshot = next(
+                    json.loads(m.text)
+                    for m in messages
+                    if m.type == "ai" and m.text.startswith('{"source":"task_data"')
+                )
+                assert snapshot["plan"] == plan
+                assert (
+                    snapshot["books"][book.book_id]["version"] == book.current_version
+                )
                 answer = AIMessage(
                     content="", tool_calls=[dict(name="check", args={}, id="2")]
                 )

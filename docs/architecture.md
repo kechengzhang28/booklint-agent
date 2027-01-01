@@ -141,6 +141,7 @@ booklint-agent/
 - **后台调度与交付**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），使用 LangChain 原生摘要压缩历史，并持久化检查点和 SSE 事件（`agent_events`）；异常退出在租约到期后接管，连续三次过期或执行报错则暂停。
 - **主子 Agent 协作**。子任务只读委派时的快照，返回检查范围、位置、证据和疑点。主 Agent 在当前工作副本核实并独立决定修改。
 - **任务报告**。主 Agent 直接流式输出 Markdown。`scheduler/findings.py` 保存需要判断的问题，`scheduler/access.py` 逐书汇总本次任务的跨版本访问，`scheduler/report.py` 结合校验和发布结果生成报告。Agent 自行判断是否补查。
+- **模型上下文**：主 Agent 在任务启动、压缩或恢复时生成书籍版本、计划、未解决发现和子任务状态的快照。正常调用复用该快照，后续变化从工具调用及结果获取。异步子任务报告和补充要求追加到历史末尾，与模型答复一起写入检查点。已由 `wait_agent` 返回的报告不重复注入。服务端仍按实时权限和工作副本版本校验写入。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用写入 `agent_model_calls`，独立于检查点和最终报告，中断任务也能保留已知 Token。
 - **持久化书库与批量操作**：`BookWorkspace` 组合 `FileStore`、`ObjectStore`、`PostgresBookRepository` 和 `apply_batch`；`shelf.py` 负责封面读取、批量 ZIP 导出及在锁保护下校验活动任务占用后的事务性删除。
 - **独立校验**：实验框架通过 `/api/epub/validate` 对上传内容执行 EPUBCheck，不写入书库。

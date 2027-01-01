@@ -5,7 +5,7 @@ from booklint.agent.context import (
     Context,
     working_messages,
 )
-from booklint.scheduler.policy import summary_input
+from booklint.scheduler.policy import delivered_reports, summary_input
 from booklint.scheduler.task_tools import task_tools
 
 
@@ -56,3 +56,21 @@ def test_oversized_turn_keeps_explicit_evidence_boundaries():
     assert "开头" in text and "末尾" in text and "已省略" in text
     assert len(text) < 8192
     assert "已省略" not in summary_input(messages, 32768)
+
+
+def test_delivery_uses_ready_run_ids_only():
+    history = [
+        HumanMessage(content="async", id="child-a"),
+        ToolMessage(
+            name="wait_agent",
+            tool_call_id="w",
+            content='{"ready":[{"run_id":"child-b","summary":"child-c"}]}',
+        ),
+        ToolMessage(
+            name="wait_agent",
+            tool_call_id="e",
+            status="error",
+            content="invalid arguments",
+        ),
+    ]
+    assert delivered_reports(history) == {"child-a", "child-b"}

@@ -212,16 +212,21 @@ class Team:
             return False
         return data.get("notice", 0) == state.context.notice
 
-    def report(self, seen):
+    def report(self, seen=None):
+        """Return a full snapshot or only task completions since the last model call."""
         data = self.ledger.read()
+        notice = data.get("notice", 0)
+        if seen is not None:
+            tasks = {
+                key: rounds
+                for key, rounds in data.get("tasks", {}).items()
+                if rounds[-1].get("notice", 0) > seen
+            }
+            return notice, compact({"tasks": tasks})
         view = compact(data)
         view["findings"] = [
             dict(id=key, **record)
             for key, record in data.get("findings", {}).items()
             if record["status"] == "open"
         ]
-        for row in view["tasks"]:
-            latest = data["tasks"][row["task_id"]][-1]
-            if latest.get("notice", 0) <= seen:
-                row.pop("summary", None)
-        return data.get("notice", 0), view
+        return notice, view

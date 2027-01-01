@@ -16,7 +16,7 @@ from ..agent.review import MAX_GRAPH_STEPS, Review
 from ..tools.agent import READ_NAMES
 from .checkpoint import RunSaver
 from .drafts import FrozenBook
-from .policy import model_slot, summarization
+from .policy import invoke_with_updates, model_slot, summarization
 from .usage import ModelCalls
 
 
@@ -56,27 +56,23 @@ async def perform(team, task_id, item, history):
     @wrap_model_call
     async def child_context(request, handler):
         state.context.guard.check()
-        data = await asyncio.to_thread(team.latest, task_id, key)
-        supplement = (
-            [
-                AIMessage(
-                    content=dump(
-                        {"source": "parent_followup", "messages": data["messages"]}
-                    )
-                )
-            ]
-            if data["messages"]
-            else []
-        )
         messages = working_messages(request.messages, prompt)
-        if supplement:
-            pos = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
-            messages = messages[:pos] + supplement + messages[pos:]
-
-        async with model_slot(scheduler, spec, team.latest, task_id, key):
-            response = await handler(request.override(messages=messages))
-            state.context.seen = len(data["messages"])
-            return response
+        async with model_slot(scheduler, spec, team.latest, task_id, key) as data:
+            followups = [
+                HumanMessage(
+                    id=f"followup-{index}",
+                    content=dump(dict(source="parent_followup", message=text)),
+                )
+                for index, text in enumerate(data["messages"])
+            ]
+            return await invoke_with_updates(
+                request.override(messages=messages),
+                handler,
+                state.context,
+                prompt,
+                followups,
+                [],
+            )
 
     graph = create_agent(
         model,

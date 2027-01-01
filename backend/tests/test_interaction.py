@@ -65,6 +65,8 @@ def test_wait_restart(job, monkeypatch):
     assert final["status"] == "completed" and len(final["questions"]) == 1
     assert any("保留繁体" in m.text and m.type == "human" for m in seen[1])
     assert len(seen) == 3
+    assert [m.text for m in seen[2][: len(seen[1])]] == [m.text for m in seen[1]]
+    assert sum("保留繁体" in m.text for m in seen[2]) == 1
 
 
 def test_late_instruction_blocks_publication(job, monkeypatch):
