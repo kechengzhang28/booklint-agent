@@ -27,6 +27,62 @@ def fixture_team(job, mode="repair"):
     return Team(sched, run, sched.settings.resolve(), context, context.load())
 
 
+def test_parent_prefix_survives_edits_reports_and_steering(job, monkeypatch):
+    scheduler, book = job
+    store = scheduler.store
+    session = store.create("prefix")
+    key = store.submit(session, [book.book_id], "检查全书", "repair", "script")
+    command = Team.command
+
+    async def complete_before_next_call(team, *args, **kwargs):
+        result = await command(team, *args, **kwargs)
+        await team.jobs[result["run_id"]]
+        return result
+
+    monkeypatch.setattr(Team, "command", complete_before_next_call)
+    calls = [
+        tool("update_plan", steps=[dict(description="校对", status="pending")]),
+        tool(
+            "update_findings",
+            book_id=book.book_id,
+            findings=[dict(type="doubt", location="第一章", reason="错字")],
+        ),
+        tool("edit_text", **edit(book.current_version)),
+        tool("delegate_task", book_ids=[book.book_id], scope="第一章", goal="复核"),
+        tool("check"),
+        tool("inspect"),
+        done(),
+    ]
+    requests = []
+
+    def generate(self, messages, *args, **kwargs):
+        if "只读 EPUB 子任务" in messages[0].text:
+            return answer(AIMessage(content="子任务复核结果"))
+        i = len(requests)
+        current = [
+            (m.type, m.content, getattr(m, "tool_calls", None)) for m in messages
+        ]
+        if requests:
+            previous = requests[-1]
+            assert current[: len(previous)] == previous
+            assert len(current) > len(previous)
+        requests.append(current)
+        assert book.current_version not in messages[0].text
+        if i == 3:
+            result = json.loads(messages[-1].text)
+            assert result["ok"] and result["version"] != book.current_version
+        if i == 4:
+            store.inbox.send(key, uuid4(), "请保留异体字")
+        assert sum(m.text.count("子任务复核结果") for m in messages) == int(i >= 4)
+        assert sum(m.text.count("请保留异体字") for m in messages) == int(i >= 5)
+        return answer(calls[i])
+
+    monkeypatch.setattr(Script, "_generate", generate)
+    asyncio.run(scheduler.execute(store.claim()))
+    assert len(requests) == len(calls)
+    assert store.history(session)[0]["status"] == "completed"
+
+
 def test_delegate_review_commit(job, monkeypatch):
     sched, book = job
     child = MODEL.model_copy(update={"id": "child"})
@@ -132,7 +188,7 @@ def test_limits_cancel_followup(job, monkeypatch):
         assert ready["ready"][0]["summary"] == "first result", ready
         notice, reports = team.report(0)
         assert reports["tasks"][0]["summary"] == "first result"
-        assert "summary" not in team.report(notice)[1]["tasks"][0]
+        assert team.report(notice)[1]["tasks"] == []
         second = await team.command("d", "message", 0, task_id=task, goal="followup")
         assert second["run_id"] != first["run_id"]
         assert await team.wait("wait", [task], 0) == ready
@@ -293,6 +349,50 @@ def test_version_change_during_validation(job, monkeypatch):
     result = main_review(team).tool("preview_text").invoke(edit(version))
     assert result["error"]["code"] == "stale_decision"
     assert not draft.changed
+
+
+def test_child_followup_is_appended_once(job, monkeypatch):
+    team = fixture_team(job)
+    requests = []
+    started = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def generate(self, messages, *a, **kw):
+        requests.append([m.text for m in messages])
+        if len(requests) == 1:
+            started.set()
+            await proceed.wait()
+            return answer(tool("inspect"))
+        if len(requests) == 2:
+            return answer(tool("check"))
+        return answer(done())
+
+    monkeypatch.setattr(Script, "_agenerate", generate)
+
+    async def run():
+        try:
+            result = await team.command(
+                "op",
+                "delegate",
+                0,
+                book_ids=team.run.book_ids,
+                goal="inspect",
+                scope="book",
+            )
+            await started.wait()
+            task = result["task_id"]
+            await team.command("more", "message", 0, task_id=task, goal="检查脚注")
+            proceed.set()
+            ready = await team.wait("wait", [task], 0)
+            assert ready["ready"][0]["status"] == "completed"
+        finally:
+            await team.close()
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+    assert len(requests) == 3
+    assert "检查脚注" in requests[1][-1]
+    assert requests[2][: len(requests[1])] == requests[1]
+    assert sum("检查脚注" in m for m in requests[2]) == 1
 
 
 def test_worker_checkpoint_takeover(job, monkeypatch):

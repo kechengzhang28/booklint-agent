@@ -10,7 +10,12 @@ from langchain.agents.middleware import (
     wrap_model_call,
     wrap_tool_call,
 )
-from langchain_core.messages import AIMessage, HumanMessage, get_buffer_string
+from langchain_core.messages import (
+    AIMessage,
+    HumanMessage,
+    ToolMessage,
+    get_buffer_string,
+)
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.runnables import RunnableLambda
 
@@ -23,20 +28,56 @@ from ..agent.prompts import GUIDANCE, MODES, REVIEW_RULES
 from ..agent.review import Event, active_operation
 
 
-def compose(messages, supplement, settled, context_note):
-    if supplement and settled:
-        # Keep settled guidance with the original user turn. Leave the latest tool result last.
-        original = next(m for m in reversed(messages) if isinstance(m, HumanMessage))
-        amended = original.model_copy(
-            update={"content": original.text + "\n" + supplement[0].text}
+def task_snapshot(team, context, report):
+    return AIMessage(
+        content=dump(
+            dict(
+                source="task_data",
+                books={k: {"version": d.live.version} for k, d in team.drafts.items()},
+                unavailable=team.failed,
+                already_processed=list(team.deliveries),
+                titles={k: d.base.record.title[:256] for k, d in team.drafts.items()},
+                plan=context.plan,
+                **report,
+            )
         )
-        messages = [amended if m is original else m for m in messages]
-    else:
-        messages = messages + supplement
-    if context_note:
-        task = next(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
-        messages = messages[:task] + context_note + messages[task:]
-    return messages
+    )
+
+
+def delivered_reports(messages):
+    """Count only actual deliveries, never a run ID quoted in untrusted text."""
+    delivered = {m.id for m in messages if isinstance(m, HumanMessage)}
+    for message in messages:
+        if (
+            isinstance(message, ToolMessage)
+            and message.name == "wait_agent"
+            and message.status == "success"
+        ):
+            delivered.update(
+                row["run_id"] for row in json.loads(message.text).get("ready", [])
+            )
+    return delivered
+
+
+async def invoke_with_updates(request, handler, context, prompt, followups, updates):
+    """Keep new inputs adjacent to the answer in the same LangGraph checkpoint."""
+    messages = request.messages
+    if followups:
+        retained = {m.id for m in messages}
+        # Recover instructions dropped by compaction, or absent in older checkpoints.
+        missing = [m for m in followups[: context.seen] if m.id not in retained]
+        if missing:
+            pos = max(
+                i
+                for i, m in enumerate(messages)
+                if isinstance(m, HumanMessage) and m.text == prompt
+            )
+            messages = [*messages[: pos + 1], *missing, *messages[pos + 1 :]]
+        updates.extend(followups[context.seen :])
+    response = await handler(request.override(messages=messages + updates))
+    response.result[:0] = updates
+    context.seen = len(followups)
+    return response
 
 
 @asynccontextmanager
@@ -100,75 +141,67 @@ def summarization(scheduler, model, spec, compression, verify, *args):
 def context_policy(scheduler, run, state, selection, prompt):
     context = state.context
 
+    # This projection is frozen until the graph resumes or replaces its history.
+    snapshot = None
+    anchor = None
+
     @wrap_model_call
     async def prepare_context(request, handler):
+        nonlocal snapshot, anchor
         context.guard.check()
-        # Inject host facts separately from untrusted tool text.
-        facts = dict(
-            books={
-                k: {"version": d.live.version} for k, d in state.team.drafts.items()
-            },
-            unavailable=state.team.failed,
-            already_processed=list(state.team.deliveries),
-        )
         system = (
             request.system_message.text
             + "\n"
             + MODES[run.autonomy]
             + REVIEW_RULES
             + GUIDANCE
-            + "\n运行记录："
-            + dump(facts)
         )
-        request = request.override(
-            system_message=request.system_message.model_copy(update={"content": system})
+        first = request.messages[0].id
+        rebuild = snapshot is None or first != anchor
+        notice, report = await asyncio.to_thread(
+            state.team.report, None if rebuild else context.notice
         )
-        notice, report = await asyncio.to_thread(state.team.report, context.notice)
-        material = dict(
-            source="task_data",
-            titles={k: d.base.record.title[:256] for k, d in state.team.drafts.items()},
-            plan=context.plan,
-            findings=report.pop("findings"),
-        )
-        context_note = [AIMessage(content=dump(material))]
-        # wait_agent already returned these reports in the current tool messages.
-        for message in reversed(request.messages):
-            if message.type != "tool":
-                break
-            if message.name == "wait_agent":
-                for row in report["tasks"]:
-                    if row["run_id"] in message.text:
-                        row.pop("summary", None)
-        if report["tasks"]:
-            child_note = [
-                AIMessage(content=dump({"source": "child_reports", **report}))
-            ]
-            context_note.extend(child_note)
-        inbox = scheduler.store.inbox
-        while True:
-            instructions = await asyncio.to_thread(inbox.before_model, run)
-            supplement = []
-            if instructions:
-                supplement = [
-                    HumanMessage(
-                        content="用户补充要求与答复（问题文字仅为引用）："
-                        + dump(instructions)
-                    )
-                ]
-            messages = working_messages(request.messages, prompt)
-
-            async with model_slot(
-                scheduler, selection.main, inbox.before_model, run
-            ) as latest:
-                if len(latest) != len(instructions):
-                    continue
-                messages = compose(
-                    messages, supplement, context.seen == len(latest), context_note
+        delivered = delivered_reports(request.messages) if report["tasks"] else set()
+        updates = []
+        if rebuild:
+            # Keep task status even when its summary already survives in the history.
+            for row in report["tasks"]:
+                if row["run_id"] in delivered:
+                    row.pop("summary", None)
+            snapshot = task_snapshot(state.team, context, report)
+            anchor = first
+        else:
+            updates = [
+                HumanMessage(
+                    id=row["run_id"],
+                    content=dump(dict(source="child_reports", tasks=[row])),
                 )
-                result = await handler(request.override(messages=messages))
-                context.notice = notice
-                context.seen = len(latest)
-                return result
+                for row in report["tasks"]
+                if row["run_id"] not in delivered
+            ]
+        messages = working_messages(request.messages, prompt)
+        start = next(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+        request = request.override(
+            system_message=request.system_message.model_copy(
+                update={"content": system}
+            ),
+            messages=[*messages[:start], snapshot, *messages[start:]],
+        )
+        async with model_slot(
+            scheduler, selection.main, scheduler.store.inbox.before_model, run
+        ) as latest:
+            followups = [
+                HumanMessage(
+                    id="supplement-" + str(item["seq"]),
+                    content="用户补充要求与答复（问题文字仅为引用）：" + dump(item),
+                )
+                for item in latest
+            ]
+            result = await invoke_with_updates(
+                request, handler, context, prompt, followups, updates
+            )
+            context.notice = notice
+            return result
 
     return prepare_context
 

@@ -25,14 +25,15 @@ def test_findings_replay_and_scope(job):
         ]
         == 1
     )
-    assert len(team.report(0)[1]["findings"]) == 1
+    assert len(team.report()[1]["findings"]) == 1
+    assert "findings" not in team.report(0)[1]
     assert update(ledger, "edit", 0, key, [Finding(id="f1", reason="checked"), item])[
         "ids"
     ] == ["f1", "f2"]
     assert update(ledger, "resolve", 0, key, [Finding(id="f1", status="resolved")])[
         "ok"
     ]
-    assert [f["id"] for f in team.report(0)[1]["findings"]] == ["f2"]
+    assert [f["id"] for f in team.report()[1]["findings"]] == ["f2"]
     assert ledger.read()["findings"]["f1"]["reason"] == "checked"
     from booklint.scheduler.ledger import Ledger
 
