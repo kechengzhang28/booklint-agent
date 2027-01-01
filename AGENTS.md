@@ -38,7 +38,7 @@ Run before declaring a task done (see `CONTRIBUTING.md`):
 
 ## Issue workflow
 
-Follow CONTRIBUTING.md for post-release work. Search existing issues before starting a fix or enhancement. Record each independent finding with reproduction steps and acceptance criteria. Keep private evidence local. If publication is not authorized, prepare a local draft under issues/ and do not invent an issue number. Link the issue in the PR and include verification results.
+Follow CONTRIBUTING.md for post-release work. Search existing issues before starting a fix or enhancement. Record each independent finding with reproduction steps and acceptance criteria. Keep private evidence local. If publication is not authorized, prepare a local draft under issues/ and do not invent an issue number. Use GitHub Flow. Branch from up-to-date main and target main with a focused PR. Include verification results and use Closes #123 for a complete fix or Refs #123 for partial work. Wait for CI and squash merge when authorized. Remote topic branches are deleted automatically after merge. Merging a fix does not publish a release. Follow the separate release steps in CONTRIBUTING.md and preserve published tags.
 
 ## Commit messages
 
