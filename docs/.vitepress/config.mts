@@ -13,6 +13,7 @@ const config = withMermaid(
       elk: {
         mergeEdges: false,
         nodePlacementStrategy: "NETWORK_SIMPLEX",
+        keepEntryNodeOnTop: true,
       },
       flowchart: {
         htmlLabels: true,
@@ -62,9 +63,10 @@ const config = withMermaid(
           ],
         },
         {
-          text: "架构与测试",
+          text: "架构与原理",
           items: [
             { text: "后端与项目架构", link: "/architecture" },
+            { text: "Agent 调度与运行机制", link: "/design/agent-runtime" },
             { text: "测试与回归", link: "/testing" },
           ],
         },

@@ -115,8 +115,10 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 
 ### 关键参数与默认行为
 
+任务状态机、`autonomy` 三档行为与循环保护原理详见 [Agent 调度与运行机制](/design/agent-runtime)。
+
 - **`mode`**：`"report"`（API 默认，只检查不写入）或 `"repair"`（允许保存修复）。前端中，产品首页默认开启修复。
-- **`autonomy`**：`"writing"`、`"standard"`（默认）或 `"automatic"`。省略 `book_ids` 时继承会话默认引用。传 `[]` 时仅允许查书目。传数组时按首次出现的顺序去重。
+- **`autonomy`**：`"writing"`、`"standard"`（默认）或 `"automatic"`。省略 `book_ids` 时继承会话默认引用；传 `[]` 时仅允许查书目；传数组时按首次出现顺序去重。
 - **引用与授权**。任务的 `sent_books` 固定发送时的引用，`book_ids` 是当前授权列表，`grants` 保存后续授权记录。升级至数据库迁移 10 后，任务接口移除单值 `book_id`。旧客户端提交此字段会收到 `422`。单书工具仍按 `book_id` 定位。
 - **运行中引导与提问**：新指令在下次推理前读取，`instructions` 中 `seq` 不大于 `seen` 的消息表示已读。无独立工作时任务进入 `waiting`，所有未答问题收到答复后重新入队；`paused` 状态不会被答复自动唤醒。
 - **取消与连带影响**：取消已开始的任务会暂停后续排队任务，错误标记为 `predecessor_cancelled`；取消父任务同时取消仍在排队或执行的子任务。
@@ -130,7 +132,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 - 事件编号 `seq` 按会话递增，每条事件包含 `session_id`、`run_id`、`seq`、`kind` 和 `payload`。
 - 常见 `kind`：`status`、`message`、`read`、`questions`、`plan`、`tool_start`、`tool_result`、`text_delta`、`text`、`usage`、`subtask`、`references`、`reset`。
 - `text_delta` 推送主 Agent 的 Markdown 正文，`offset` 按 Unicode 码点计数，仅作草稿展示，最终以持久化结果为准。
-- 每个会话保留最近 `512` 条事件，心跳不入库；收到 `reset` 时关闭连接，重新请求 `GET /{key}/snapshot` 并按新游标重连，无需重复提交任务。
+- 每个会话保留最近 `512` 条事件，心跳不入库；收到 `reset` 时关闭连接，重新请求 `GET /{key}/snapshot` 并按新游标重连，无需重复提交任务（前端同步流程见 [前端状态同步模型](/design/agent-runtime#_7-前端状态同步模型-snapshot-sse)）。
 
 ### 子任务设置与用量接口
 
