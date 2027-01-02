@@ -8,14 +8,15 @@ const config = withMermaid(
     description: "本地 EPUB 检查与修复应用文档",
     base: "/booklint-agent/",
     mermaid: {
+      theme: "neutral",
       flowchart: {
         htmlLabels: true,
         useMaxWidth: true,
         wrappingWidth: 420,
         curve: "basis",
         nodeSpacing: 36,
-        rankSpacing: 44,
-        padding: 14,
+        rankSpacing: 46,
+        padding: 16,
       },
     },
     themeConfig: {
