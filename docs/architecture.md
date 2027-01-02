@@ -8,41 +8,34 @@
 
 ```mermaid
 flowchart TD
-  Client["浏览器前端 (React 19)"]:::mmd-client
-  Eval["独立评测 (booklint-eval)"]:::mmd-client
+  Client["浏览器前端 (React 19)<br/>HTTP / SSE"]:::mmd-client
+  Eval["独立评测 (booklint-eval)<br/>黑盒 HTTP"]:::mmd-client
 
   subgraph App["FastAPI 单进程"]
-    HTTP["HTTP 接入层"]
-    Sched["后台调度与多 Agent"]
-    Kernel["EPUB 内核与工具层"]
-    Workspace["工作区与校验守卫"]:::mmd-guard
+    HTTP["HTTP 接入层<br/>app.py · library.py · shelf.py · sessions.py"]
+    Agent["后台调度与多 Agent<br/>scheduler/* · agent/* · tools/agent.py"]
+    Engine["EPUB 内核、工作区与守卫<br/>epub/* · patch.py · workspace.py · validation.py"]:::mmd-guard
+
+    HTTP --> Agent
+    HTTP --> Engine
+    Agent -->|"工具 / 草稿 / 发布"| Engine
   end
 
   subgraph Infra["持久化与外部依赖"]
     LLM["模型池 (LLM)"]
-    CAS[("租户 CAS 对象库")]:::mmd-store
     PG[("PostgreSQL 17 + RLS")]:::mmd-store
+    CAS[("租户 CAS 对象库")]:::mmd-store
     EPUBCheck["EPUBCheck JVM"]:::mmd-guard
   end
 
-  Client -->|"HTTP / SSE"| HTTP
-  Eval -->|"黑盒 HTTP"| HTTP
+  Client --> HTTP
+  Eval -.-> HTTP
 
-  HTTP -->|"提交 / 订阅"| Sched
-  HTTP -->|"书库操作"| Workspace
-  HTTP -->|"独立校验"| EPUBCheck
-
-  Sched -->|"读 / edit_* 草稿"| Kernel
-  Sched -->|"逐书发布"| Workspace
-  Kernel --> Workspace
-
-  Sched -->|"按角色调用"| LLM
-  Sched -->|"草稿清单"| CAS
-  Sched --> PG
-
-  Workspace --> CAS
-  Workspace --> PG
-  Workspace -->|"按需校验"| EPUBCheck
+  Agent --> LLM
+  Agent --> PG
+  Engine --> PG
+  Engine --> CAS
+  Engine --> EPUBCheck
 ```
 
 ## 子系统职责与依赖边界

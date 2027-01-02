@@ -23,9 +23,9 @@ const config = withMermaid(
           top: 10,
           bottom: 14,
         },
-        nodeSpacing: 36,
-        rankSpacing: 46,
-        padding: 16,
+        nodeSpacing: 56,
+        rankSpacing: 52,
+        padding: 20,
       },
     },
     themeConfig: {
