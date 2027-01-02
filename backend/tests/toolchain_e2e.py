@@ -75,11 +75,17 @@ class WorkspaceWorker:
         proc = self._ensure_process()
         assert proc.stdin is not None and proc.stdout is not None
         timed_out = threading.Event()
+        lock = threading.Lock()
+        pending = True
 
         def on_timeout() -> None:
-            timed_out.set()
-            with suppress(OSError):
-                proc.terminate()
+            # Ensure a late callback cannot terminate the shared worker after this call returns.
+            with lock:
+                if not pending:
+                    return
+                timed_out.set()
+                with suppress(OSError):
+                    proc.terminate()
 
         watchdog = threading.Timer(self._timeout, on_timeout)
         watchdog.daemon = True
@@ -89,6 +95,8 @@ class WorkspaceWorker:
             proc.stdin.flush()
             line = proc.stdout.readline()
         finally:
+            with lock:
+                pending = False
             watchdog.cancel()
         if timed_out.is_set():
             self.close()
