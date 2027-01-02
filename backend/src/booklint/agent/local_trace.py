@@ -115,6 +115,15 @@ def _safe_token(value: object) -> str | None:
     return token
 
 
+def _provider_code_token(value: object, http_status: int | None) -> str | None:
+    token = _safe_token(value)
+    if token is None:
+        return None
+    if http_status is not None and token == str(http_status):
+        return None
+    return token
+
+
 def _http_status(value: object) -> int | None:
     if (
         isinstance(value, int)
@@ -135,13 +144,14 @@ def _finite_non_negative(value: object) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        number = float(value)
+        raw: int | float | str = value
     elif isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
+        raw = value.strip()
     else:
+        return None
+    try:
+        number = float(raw)
+    except (ValueError, OverflowError):
         return None
     return round(number, 3) if math.isfinite(number) and number >= 0 else None
 
@@ -154,7 +164,8 @@ def _parse_duration(value: object) -> float | None:
         nanos = _finite_non_negative(value.get("nanos", 0))
         if seconds is None or nanos is None:
             return None
-        return round(seconds + nanos / 1_000_000_000, 3)
+        total = seconds + nanos / 1_000_000_000
+        return round(total, 3) if math.isfinite(total) else None
     if isinstance(value, (int, float)):
         return _finite_non_negative(value)
     if not isinstance(value, str):
@@ -169,6 +180,16 @@ def _parse_duration(value: object) -> float | None:
     return round(total, 3) if math.isfinite(total) else None
 
 
+def _seconds_until(dt: datetime, now: float) -> float | None:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    try:
+        delta = max(0.0, dt.timestamp() - now)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return round(delta, 3) if math.isfinite(delta) else None
+
+
 def _parse_retry_after_header(value: str, now: float) -> float | None:
     seconds = _finite_non_negative(value)
     if seconds is not None:
@@ -177,9 +198,7 @@ def _parse_retry_after_header(value: str, now: float) -> float | None:
         dt = parsedate_to_datetime(value)
     except (TypeError, ValueError, OverflowError):
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return round(max(0.0, dt.timestamp() - now), 3)
+    return _seconds_until(dt, now)
 
 
 def _parse_reset_header(value: str, now: float) -> float | None:
@@ -190,9 +209,7 @@ def _parse_reset_header(value: str, now: float) -> float | None:
         dt = datetime.fromisoformat(value)
     except ValueError:
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return round(max(0.0, dt.timestamp() - now), 3)
+    return _seconds_until(dt, now)
 
 
 def _iter_exception_chain(error: BaseException) -> list[BaseException]:
@@ -228,7 +245,8 @@ def _response_payload(response: object) -> dict[str, object] | None:
         return None
     try:
         return _error_payload(reader())
-    except (AttributeError, RuntimeError, TypeError, ValueError):
+    except Exception:
+        # Third-party response.json() can raise codec LookupError, DecodingError, stream, or OS errors.
         return None
 
 
@@ -305,7 +323,7 @@ def _extract_payload(payload: dict[str, object], diag: ModelErrorDiagnostics) ->
             payload.get("status"),
             payload.get("type"),
         ):
-            token = _safe_token(candidate)
+            token = _provider_code_token(candidate, diag.http_status)
             if token:
                 diag.provider_code = token
                 break
@@ -315,12 +333,30 @@ def _extract_payload(payload: dict[str, object], diag: ModelErrorDiagnostics) ->
         _add_unique(diag.dimensions, error_type)
 
 
+def _extract_rate_limit_headers(
+    headers: dict[str, str], diag: ModelErrorDiagnostics, *, now: float
+) -> None:
+    if diag.http_status != 429:
+        return
+    reset_candidates: list[float] = []
+    for dimension, remaining_key, reset_key in RATE_LIMIT_HEADERS:
+        if headers.get(remaining_key) != "0":
+            continue
+        _add_unique(diag.dimensions, dimension)
+        if diag.retry_after_seconds is None and reset_key in headers:
+            reset_seconds = _parse_reset_header(headers[reset_key], now)
+            if reset_seconds is not None:
+                reset_candidates.append(reset_seconds)
+    if diag.retry_after_seconds is None and reset_candidates:
+        diag.retry_after_seconds = max(reset_candidates)
+
+
 def _extract_headers(
     headers: dict[str, str], diag: ModelErrorDiagnostics, *, now: float
 ) -> None:
     if diag.request_id is None:
-        diag.request_id = _safe_token(
-            headers.get("x-request-id") or headers.get("request-id")
+        diag.request_id = _safe_token(headers.get("x-request-id")) or _safe_token(
+            headers.get("request-id")
         )
     if diag.retry_after_seconds is None and "retry-after-ms" in headers:
         ms = _finite_non_negative(headers["retry-after-ms"])
@@ -330,16 +366,7 @@ def _extract_headers(
         diag.retry_after_seconds = _parse_retry_after_header(
             headers["retry-after"], now
         )
-    for dimension, remaining_key, reset_key in RATE_LIMIT_HEADERS:
-        if headers.get(remaining_key) != "0":
-            continue
-        _add_unique(diag.dimensions, dimension)
-        if (
-            diag.retry_after_seconds is None
-            and diag.http_status == 429
-            and reset_key in headers
-        ):
-            diag.retry_after_seconds = _parse_reset_header(headers[reset_key], now)
+    _extract_rate_limit_headers(headers, diag, now=now)
 
 
 def _extract_exception_fields(
@@ -367,7 +394,7 @@ def _extract_exception_fields(
             getattr(exc, "status", None),
             getattr(exc, "type", None),
         ):
-            token = _safe_token(candidate)
+            token = _provider_code_token(candidate, diag.http_status)
             if token:
                 diag.provider_code = token
                 break
@@ -391,17 +418,17 @@ def extract_model_error(
 ) -> dict[str, object]:
     """Extract allowlisted upstream diagnostics from a model error chain."""
     timestamp = time() if now is None else now
-    cause = error.__cause__
-    cause_type = (
-        type(cause).__name__
-        if cause is not None and type(cause).__name__ != type(error).__name__
-        else None
+    chain = _iter_exception_chain(error)
+    error_type = type(error).__name__
+    cause_type = next(
+        (type(exc).__name__ for exc in chain[1:] if type(exc).__name__ != error_type),
+        None,
     )
-    diag = ModelErrorDiagnostics(error_type=type(error).__name__, cause_type=cause_type)
-    for exc in _iter_exception_chain(error):
+    diag = ModelErrorDiagnostics(error_type=error_type, cause_type=cause_type)
+    for exc in chain:
         try:
             _extract_exception_fields(exc, diag, now=timestamp)
-        except (AttributeError, RuntimeError, TypeError, ValueError):
+        except Exception:
             # Diagnostic extraction must never mask the upstream model exception.
             continue
     return diag.to_record()
