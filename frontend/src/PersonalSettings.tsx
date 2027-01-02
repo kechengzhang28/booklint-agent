@@ -35,6 +35,7 @@ export function PreferencesButton() {
 			if (!response.ok) throw Error("请先配置模型池");
 			return (await response.json()) as {
 				models: string[];
+				chatgpt_models?: string[];
 				max_children: number;
 			};
 		},
@@ -214,12 +215,20 @@ export function PreferencesButton() {
 												{ label: i ? "跟随主模型" : "部署默认", value: "" },
 												...(pool.data?.models ?? []).map((value) => ({
 													value,
-													label: value,
+													label: pool.data?.chatgpt_models?.includes(value)
+														? `${value} · ChatGPT 订阅`
+														: value,
 												})),
 											]}
 										/>
 									</label>
 								))}
+								{Boolean(pool.data?.chatgpt_models?.length) && (
+									<p>
+										选择 ChatGPT 订阅模型将使用已登录账号的额度。可在 ChatGPT
+										设置中管理用量。
+									</p>
+								)}
 								<label htmlFor="child-limit">
 									子任务并发上限
 									<Select

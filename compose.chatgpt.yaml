@@ -1,0 +1,11 @@
+services:
+  app:
+    environment:
+      BOOKLINT_PLAN_DIR: /opt/booklint-plan
+      BOOKLINT_PLAN_DOCKER: "1"
+    volumes:
+      - plan:/opt/booklint-plan
+volumes:
+  plan:
+    name: booklint-chatgpt-plan
+    external: true

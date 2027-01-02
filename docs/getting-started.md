@@ -36,6 +36,41 @@ docker compose ps
 
 应用容器以非 root 用户（`10001:10001`）运行，书库卷挂载在 `/data`。PostgreSQL 17 服务名为 `db`，数据库名为 `booklint`，仅在容器网络内可达。
 
+### ChatGPT 订阅（个人本地 Docker，可选）
+
+此方式通过 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 使用个人订阅额度。仅在自己控制的单用户实例启用。能使用本实例模型池的人都能消耗该账号的额度。多人部署请使用独立的 API 凭据。
+
+在仓库根目录创建独立授权卷并登录。登录命令运行期间打开终端显示的本机地址，在浏览器中授权，等待终端确认成功。回调只映射到本机，等待时间为 10 分钟。
+
+```bash
+docker volume create booklint-chatgpt-plan
+docker compose -f compose.yaml -f compose.chatgpt.yaml build app
+docker compose -f compose.yaml -f compose.chatgpt.yaml run --rm --no-deps -p 127.0.0.1:14557:14557 app python -m booklint.agent.chatgpt_auth login
+docker compose -f compose.yaml -f compose.chatgpt.yaml run --rm --no-deps app python -m booklint.agent.chatgpt_auth models
+```
+
+确认模型列表中有对应 ID 后，将下列条目追加至 `config/settings.toml`。这不会更改默认模型。模型不可用时不会自动替换为其他模型。
+
+```toml
+[[models]]
+id = "sol-medium"
+provider = "chatgpt"
+model = "gpt-6.2-sol"
+reasoning_effort = "medium"
+context_window = 1000000
+max_concurrency_per_tenant = 2
+```
+
+启动时包含订阅配置文件。更新和重建服务时沿用同一命令。
+
+```bash
+docker compose -f compose.yaml -f compose.chatgpt.yaml up -d --build
+```
+
+在个人设置中选择模型。子任务与压缩默认跟随主模型，如需节省额度请分别指定其他模型。在 ChatGPT 设置中管理用量。将上面查询模型命令末尾的 `models` 改为 `status` 可检查本地授权记录，改为 `logout` 可撤销并清除授权。
+
+令牌保存在外部卷 `booklint-chatgpt-plan` 内的受限文件中，未额外加密。持有 Docker 管理权限的用户可读取该卷。请勿将其纳入公开备份。多个本地实验共用该卷，清理实验容器不会删除授权。请求前检查过期时间并串行刷新。授权撤销或过期时须重新登录。
+
 ### 第一次检查
 
 在「书籍管理」导入 `cases/synthetic/station/samples/input/input.epub`，选中它并发起对话。选择「仅检查」并发送「帮我检查目录链接」。需要修复时切换为「允许修复」，再要求修复失效链接。完成后查看修改、下载或恢复版本。

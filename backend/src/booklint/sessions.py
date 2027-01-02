@@ -145,6 +145,9 @@ def delegation(runtime: Runtime):
     return {
         "max_children": limit(runtime.store),
         "models": [item.id for item in runtime.settings.models],
+        "chatgpt_models": [
+            item.id for item in runtime.settings.models if item.provider == "chatgpt"
+        ],
     }
 
 

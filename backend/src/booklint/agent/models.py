@@ -27,8 +27,20 @@ class ModelSpec(BaseModel):
     )
     id: str = Field(min_length=1)
     provider: Literal[
-        "openai", "openai-compatible", "anthropic", "google-genai", "deepseek", "ollama"
+        "chatgpt",
+        "openai",
+        "openai-compatible",
+        "anthropic",
+        "google-genai",
+        "deepseek",
+        "ollama",
     ]
+    reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] | None = Field(
+        default_factory=lambda data: (
+            "medium" if data.get("provider") == "chatgpt" else None
+        ),
+        exclude_if=lambda v: v is None,
+    )
     model: str = Field(min_length=1)
     api_key_env: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     base_url: HttpUrl | None = None
@@ -41,6 +53,12 @@ class ModelSpec(BaseModel):
 
     @model_validator(mode="after")
     def check_endpoint(self) -> Self:
+        if self.provider == "chatgpt":
+            if self.base_url or self.api_key_env:
+                raise ValueError("ChatGPT uses local OAuth only")
+            return self
+        if self.reasoning_effort is not None:
+            raise ValueError("reasoning_effort requires the ChatGPT provider")
         if self.base_url and (
             self.provider not in {"ollama", "openai-compatible"}
             or self.base_url.username
@@ -128,6 +146,10 @@ def load_settings(directory: Path) -> Settings:
 
 
 def create_model(spec: ModelSpec) -> BaseChatModel:
+    if spec.provider == "chatgpt":
+        from .chatgpt import create
+
+        return create(spec)
     key = os.environ.get(spec.api_key_env, "").strip() if spec.api_key_env else None
     if key == "":
         raise ConfigurationError(f"未配置环境变量 {spec.api_key_env}")

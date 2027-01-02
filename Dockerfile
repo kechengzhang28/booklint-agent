@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends default-jre-hea
 COPY --from=validator /opt/epubcheck-5.4.0 /opt/epubcheck
 ENV EPUBCHECK_JAR=/opt/epubcheck/epubcheck.jar
 WORKDIR /app
-RUN mkdir /data && chown 10001:10001 /data
+RUN mkdir /data /opt/booklint-plan && chown 10001:10001 /data /opt/booklint-plan && chmod 700 /opt/booklint-plan
 COPY --from=build /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
 COPY LICENSE /app/LICENSE
