@@ -2,6 +2,24 @@
 
 本页汇总 `booklint-agent` 的所有本地测试、数据库集成测试、Docker 端到端测试和组合回归入口。
 
+## CI 回归范围
+
+PR 按合并结果相对目标分支的差异选择检查，推送到 main 时比较推送前后的提交。改名同时考虑旧路径与新路径。多类改动取并集，具体规则见仓库的 `.github/ci_scope.py`。
+
+| 变更 | 自动检查 |
+| --- | --- |
+| 根目录 Markdown、Issue 与 PR 模板 | 仅识别改动范围 |
+| 文档站 | VitePress 构建 |
+| 前端 | Biome、Vitest、构建和首页冒烟 |
+| 普通后端测试 | 后端全套，含隔离 PostgreSQL |
+| Agent、调度 | 后端全套与离线评测 |
+| 评测代码、模型配置 | 离线评测 |
+| EPUB、工具、样书等核心改动 | 后端、离线评测及 3 项 Docker 回归，应用入口变动再检查前端 |
+| 存储、迁移、书库、工作区 | 核心检查加冷备恢复 |
+| 部署、依赖清单、CI、Docker 测试基础设施或未分类路径 | 全量检查 |
+
+日常 Docker 回归覆盖《灯塔来信》完整修复、混合容器损坏和断链拒绝导出。全量检查运行全部 12 项工具链场景、冷备恢复与外部数据库部署。每周一 UTC 04:17 自动执行，发布前在 GitHub Actions 的 CI 页面选择 main 并点击 Run workflow。所有 CI 检查均不调用在线模型。
+
 ## 实验与基准
 
 在仓库根目录操作。若没有 `config/settings.toml`，先复制 `config/settings.example.toml`。公开样书已随仓库提供。以下步骤只校验本地数据，不调用模型。
@@ -11,7 +29,6 @@ uv sync --project evaluation --locked
 uv run --project evaluation ruff check evaluation
 uv run --project evaluation ruff format --check evaluation
 uv run --project evaluation pytest evaluation/tests -q
-uv run --project evaluation booklint-eval validate smoke
 uv run --project evaluation booklint-eval validate full
 ```
 
@@ -29,15 +46,15 @@ uv run --project evaluation booklint-eval rerun 实验目录名 --failed
 
 ## 常规本地检查
 
-在仓库根目录执行：
+在仓库根目录按改动选择命令。首页冒烟依赖已构建的前端资源。
 
 ```sh
 pnpm --dir frontend check
 pnpm --dir frontend test
 pnpm --dir frontend build
 
-uv run --project backend ruff check
-uv run --project backend ruff format --check
+uv run --project backend ruff check backend
+uv run --project backend ruff format --check backend
 uv run --project backend pytest -q
 uv run --project backend python backend/smoke.py
 ```

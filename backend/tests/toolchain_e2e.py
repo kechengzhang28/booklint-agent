@@ -58,13 +58,13 @@ class WorkspaceWorker:
 
     def _ensure_process(self) -> subprocess.Popen[str]:
         if self._proc is None or self._proc.poll() is not None:
+            # Inherit stderr so diagnostics cannot fill an unread pipe.
             self._proc = subprocess.Popen(
                 self._command_factory(),
                 cwd=self._cwd,
                 env=self._env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf8",
                 bufsize=1,
@@ -104,10 +104,8 @@ class WorkspaceWorker:
                 f"workspace worker timed out after {self._timeout}s calling {name}"
             )
         if not line:
-            stderr = proc.stderr.read() if proc.stderr is not None else ""
-            code = proc.poll()
             self.close()
-            raise RuntimeError(f"workspace worker exited ({code}): {stderr.strip()}")
+            raise RuntimeError(f"workspace worker exited ({proc.returncode})")
         return json.loads(line)
 
     def close(self) -> None:
@@ -123,9 +121,8 @@ class WorkspaceWorker:
         except subprocess.TimeoutExpired:
             proc.terminate()
             proc.wait(timeout=WORKER_KILL_TIMEOUT_SECONDS)
-        for stream in (proc.stdout, proc.stderr):
-            if stream is not None:
-                stream.close()
+        if proc.stdout is not None:
+            proc.stdout.close()
 
 
 def prebuilt_image() -> str | None:
