@@ -13,7 +13,11 @@ const config = withMermaid(
         htmlLabels: true,
         useMaxWidth: true,
         wrappingWidth: 420,
-        curve: "basis",
+        curve: "rounded",
+        subGraphTitleMargin: {
+          top: 10,
+          bottom: 14,
+        },
         nodeSpacing: 36,
         rankSpacing: 46,
         padding: 16,

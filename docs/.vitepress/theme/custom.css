@@ -152,13 +152,15 @@
 .vp-doc .mermaid svg .flowchart-link,
 .mermaid-lightbox-stage svg .flowchart-link {
   stroke: var(--mmd-edge) !important;
-  stroke-width: 1.4px !important;
+  stroke-width: 1.35px !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .vp-doc .mermaid svg .marker,
 .mermaid-lightbox-stage svg .marker {
   fill: var(--mmd-edge) !important;
-  stroke: var(--mmd-edge) !important;
+  stroke: none !important;
 }
 
 .vp-doc .mermaid svg .edgeLabel,
