@@ -33,7 +33,7 @@ Choose checks by changed area using CONTRIBUTING.md. Combine checks for mixed ch
 - Evaluation and cases: run the separate offline evaluation checks. Root pytest only collects backend/tests.
 - EPUB, storage and deployment: exercise affected integration paths. CI runs the Docker suites described in docs/testing.md.
 
-Report checks run and any skips. Run the full CI workflow before release. Never start paid model experiments without explicit authorization.
+Report checks run and any skips. Run the full CI workflow before release. For AI capability comparisons, run the full benchmark preset (14 books) with a fixed baseline. Never start paid model experiments without explicit authorization.
 
 ## Issue workflow
 

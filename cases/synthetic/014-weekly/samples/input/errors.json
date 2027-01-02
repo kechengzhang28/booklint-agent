@@ -1,0 +1,119 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "web",
+      "description": "移除网页导航",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "<p>返回首页 | 上一篇 | 下一篇</p>\n<p>记者沿水印",
+      "expected": [
+        "<p>记者沿水印"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "web",
+      "description": "移除站外弹窗",
+      "path": "EPUB/chapter-13.xhtml",
+      "original": "<p>下载客户端，解锁剩余全文</p>\n<p>棚上有一只",
+      "expected": [
+        "<p>棚上有一只"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "夹在在信里交换",
+      "expected": [
+        "夹在信里交换"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "收音音设备",
+      "expected": [
+        "收音设备"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-13.xhtml",
+      "original": "满满挡挡",
+      "expected": [
+        "满满当当"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "得拿菜篮子垫一垫。。",
+      "expected": [
+        "得拿菜篮子垫一垫。"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "晾衣蝇",
+      "expected": [
+        "晾衣绳"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-8.xhtml",
+      "original": "戏院的旧旧海报",
+      "expected": [
+        "戏院的旧海报"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-9.xhtml",
+      "original": "心照不喧",
+      "expected": [
+        "心照不宣"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留刊内分类广告",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "每月租金八十元，水费另计"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留本报启事",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "本报下周增出儿童画页"
+    }
+  ]
+}

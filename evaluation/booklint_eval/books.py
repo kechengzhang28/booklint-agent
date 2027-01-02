@@ -68,6 +68,17 @@ class Answer(BaseModel):
     path: Text | None = None
     original: Text | None = None
     expected: list[str] | None = None
+    action: Literal["repair", "keep", "report"] | None = None
+
+    @model_validator(mode="after")
+    def protected_anchor(self):
+        if self.action in ("keep", "report") and (
+            not self.path or not self.original or self.expected is not None
+        ):
+            raise ValueError(
+                "Protected entries require path and original without replacements"
+            )
+        return self
 
 
 class Answers(BaseModel):
@@ -83,7 +94,7 @@ class Answers(BaseModel):
 
 def answers(path):
     file = path.with_name("errors.json")
-    if path.name != "input.epub" or not file.exists():
+    if not file.exists():
         return []
     return Answers.model_validate_json(file.read_bytes()).errors
 

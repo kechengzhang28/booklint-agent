@@ -10,9 +10,7 @@
 
 ```bash
 uv sync --project evaluation --locked
-uv run --project evaluation booklint-eval validate smoke
-uv run --project evaluation booklint-eval run smoke
-uv run --project evaluation booklint-eval status
+uv run --project evaluation booklint-eval validate benchmark
 uv run --project evaluation pytest evaluation/tests -q
 ```
 
@@ -23,20 +21,36 @@ uv run --project evaluation pytest evaluation/tests -q
 - 数据集由制作者自行准备。框架只读取现成文件，按编号或 metadata.yaml 条件选书，校验输入并固定哈希。
 - 真实原书放在 `cases/real/<编号>/original.epub`，真实书目及衍生物只保存在本地。同目录的 `metadata.yaml` 可省略，顶层可填 title、language、characters（非负整数）、split（dev 或 holdout）、tags（字符串列表）、notes。筛选默认使用 dev，tags 要全部匹配，min_characters 指定最低字数。未分组的书只能按编号选择。
 - `<编号>:<样本>` 读取书目录下的 `samples/<样本>/input.epub`。
-- 样本旁可放 `errors.json`，例如 `{"errors":[{"id":"E001","type":"typo","description":"重复字","path":"text/ch1.xhtml","original":"他他走了","expected":["他走了"]}]}`。每项必填样本内唯一的 id、type 和 description，取消 confirmed。path 是 EPUB 内路径，original 是输入中的错误片段，expected 列出可接受的修复。
+- 原书或样本旁可放 `errors.json`，例如 `{"errors":[{"id":"E001","type":"typo","description":"重复字","path":"text/ch1.xhtml","original":"他他走了","expected":["他走了"]}]}`。每项必填样本内唯一的 id、type 和 description，取消 confirmed。path 是 EPUB 内路径，original 是输入中的错误片段，expected 列出可接受的修复。
 - 仅在输入片段唯一且输出上下文可核对时记录 unchanged（原样）、restored（首选答案）或 accepted（其他答案）。证据不足时记录 unknown，留给人工复核。
-- 公开样书统一位于 `cases/synthetic/`，真实书籍位于 `cases/real/`。两类共用执行和采集逻辑。功能测试主要用公开样书验证操作流程，能力评测主要用真实书籍检查修复质量和消耗。`001-lighthouse:input` 使用《灯塔来信》问题版，工具链断言另见书目录中的 expected.json 和 edit.json。station:input 是带有断链和重复字的固定样本。
+- 公开样书统一位于 `cases/synthetic/`，真实书籍位于 `cases/real/`。两类共用执行和采集逻辑。用合成书筛选候选，再用独立样本和真实书复核。`001-lighthouse:input` 使用《灯塔来信》问题版，工具链断言另见书目录中的 expected.json 和 edit.json。`002-station:input` 是带有断链和重复字的固定样本。
+
+## AI 能力全量评测
+
+所有 Agent 行为改动使用同一份 [benchmark](configs/benchmark.yaml)。固定 14 本[合成书](../cases/synthetic/README.md)的问题版、同一条用户指令、标准模式与修复权限，每本独立运行一次。对照原书和答案只用于事后核对。002 和 003 留给功能与压力测试。真实书籍另做最终验证。
+
+用 `booklint-eval validate benchmark` 离线检查配置。确认模型与预算后，手动执行 `booklint-eval run benchmark`。基线与候选保持模型、输入哈希、并发及压缩设置一致。保存每本的结果、总 Token、耗时与缓存命中。重要结论复跑完整套件。未完成的轮次标记为不完整，缺失任务补齐前不做全量结论。
+
+每轮仅冻结所用输入对应的 errors.json。答案中的 action 是验收要求，旧标注省略时沿用原有逻辑。
+
+| action | 判读 |
+| --- | --- |
+| repair | restored、accepted 计作命中，unchanged 计作漏修，unknown 人工核对 |
+| keep | preserved 表示定位片段保留，changed 表示源码片段已消失，须结合实际差异确认误改 |
+| report | 同时检查原文保留和 report_review 中的报告。须列出两处位置、上下文与存疑原因。summary_match 只提示字面命中 |
+
+各类单列分母，先逐书比较相同植入，再汇总。人工复核 unknown 与额外差异，区分等效标记和文字修改。记录正确修复数、确认误改数、保护项保留数、报告达标数、未决数及有效运行次数。失败、导出失败和采集不完整单列，不能当作零误改。只对同一任务口径比较报告率。
 
 ## 实验配置
 
-公开预设为 `smoke` 和 `full`。本地 YAML 放在 `experiments/configs/`。以下配置从同一会话发送两轮消息。
+三个公共预设中，`benchmark` 评估整体校对能力，`smoke` 和 `full` 分别验证基本流程和完整功能。以下是功能实验示例，本地 YAML 放在 `experiments/configs/`。以下配置从同一会话发送两轮消息。
 
 ```yaml
 name: follow-up
 execution: {concurrency: 1, repeat: 1, timeout: 3600}
 tasks:
   - name: repair
-    books: ["station:input"]
+    books: ["002-station:input"]
     interaction: multi_turn
     messages: ["先检查，不修改。", "修复刚才发现的问题。"]
 ```

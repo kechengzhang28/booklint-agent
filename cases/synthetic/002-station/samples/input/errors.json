@@ -2,6 +2,7 @@
   "errors": [
     {
       "id": "E001",
+      "action": "repair",
       "type": "nav",
       "description": "修复第二章目录链接，使其指向实际章节。",
       "path": "EPUB/nav.xhtml",
@@ -12,6 +13,7 @@
     },
     {
       "id": "E002",
+      "action": "repair",
       "type": "duplicate",
       "description": "删除首句末尾重复的“起”字。",
       "path": "EPUB/chapter-1.xhtml",

@@ -1,0 +1,20 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留实际清点数",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "十个，还在。"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留有意反复",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "隔一会儿碰一下，隔一会儿又碰一下"
+    }
+  ]
+}

@@ -1,0 +1,333 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "name",
+      "description": "人物姓名",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "我给陶清禾写了封长信",
+      "expected": [
+        "我给陶青禾写了封长信"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "录音机，机机身",
+      "expected": [
+        "录音机，机身"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "花篮扎底坐",
+      "expected": [
+        "花篮扎底座"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "句末标点",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "早上好的声音。。",
+      "expected": [
+        "早上好的声音。"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "omission",
+      "description": "缺字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "把剪刀换到左",
+      "expected": [
+        "把剪刀换到左手"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "typo",
+      "description": "成语",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "严丝合逢地对上",
+      "expected": [
+        "严丝合缝地对上"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "闹钟不不响",
+      "expected": [
+        "闹钟不响"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-9.xhtml",
+      "original": "震耳欲笼",
+      "expected": [
+        "震耳欲聋"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "不奈烦起来",
+      "expected": [
+        "不耐烦起来"
+      ]
+    },
+    {
+      "id": "E010",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "两只白白桶",
+      "expected": [
+        "两只白桶"
+      ]
+    },
+    {
+      "id": "E011",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "转了好一会儿，，",
+      "expected": [
+        "转了好一会儿，"
+      ]
+    },
+    {
+      "id": "E012",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "一本朦着",
+      "expected": [
+        "一本蒙着"
+      ]
+    },
+    {
+      "id": "E013",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "星期三我我轮休",
+      "expected": [
+        "星期三我轮休"
+      ]
+    },
+    {
+      "id": "E014",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "惦起脚，在窗框",
+      "expected": [
+        "踮起脚，在窗框"
+      ]
+    },
+    {
+      "id": "E015",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "白球鞋，，鞋带",
+      "expected": [
+        "白球鞋，鞋带"
+      ]
+    },
+    {
+      "id": "E016",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-11.xhtml",
+      "original": "叫住一辆三轮轮车",
+      "expected": [
+        "叫住一辆三轮车"
+      ]
+    },
+    {
+      "id": "E017",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "一架白色的的飞机",
+      "expected": [
+        "一架白色的飞机"
+      ]
+    },
+    {
+      "id": "E018",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-9.xhtml",
+      "original": "开始打呼噜？？",
+      "expected": [
+        "开始打呼噜？"
+      ]
+    },
+    {
+      "id": "E019",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-13.xhtml",
+      "original": "饼干合的声音",
+      "expected": [
+        "饼干盒的声音"
+      ]
+    },
+    {
+      "id": "E020",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-8.xhtml",
+      "original": "葡葡萄藤，",
+      "expected": [
+        "葡萄藤，"
+      ]
+    },
+    {
+      "id": "E021",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "过了几天，我跟老愉",
+      "expected": [
+        "过了几天，我跟老俞"
+      ]
+    },
+    {
+      "id": "E022",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "两根平行的横横线",
+      "expected": [
+        "两根平行的横线"
+      ]
+    },
+    {
+      "id": "E023",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-10.xhtml",
+      "original": "响起一段手风琴。。",
+      "expected": [
+        "响起一段手风琴。"
+      ]
+    },
+    {
+      "id": "E024",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-10.xhtml",
+      "original": "热茶的的大娘",
+      "expected": [
+        "热茶的大娘"
+      ]
+    },
+    {
+      "id": "E025",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "折得四四芳芳",
+      "expected": [
+        "折得四四方方"
+      ]
+    },
+    {
+      "id": "E026",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-8.xhtml",
+      "original": "院子里多多出",
+      "expected": [
+        "院子里多出"
+      ]
+    },
+    {
+      "id": "E027",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "朝饭铺跑去。。",
+      "expected": [
+        "朝饭铺跑去。"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "name",
+      "description": "保留不同姓氏",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "父亲姓沈，她跟母亲姓"
+    },
+    {
+      "id": "C002",
+      "action": "report",
+      "type": "fact",
+      "description": "对照第二节布老虎与结尾照片背注，提示回忆差异，勿改写",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "陆平作怪，逗得妹妹抬头"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留结尾证词",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "没有听见掌声"
+    },
+    {
+      "id": "C004",
+      "action": "keep",
+      "type": "name",
+      "description": "保留两个船名",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "一条叫永安，一条叫安平"
+    }
+  ]
+}

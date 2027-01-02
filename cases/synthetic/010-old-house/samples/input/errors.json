@@ -1,0 +1,97 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "粗糙的蚊路",
+      "expected": [
+        "粗糙的纹路"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "挂蚊蚊帐",
+      "expected": [
+        "挂蚊帐"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "两条长登",
+      "expected": [
+        "两条长凳"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "typo",
+      "description": "成语",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "五颜六涩",
+      "expected": [
+        "五颜六色"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "拿去洗了。。",
+      "expected": [
+        "拿去洗了。"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "一本正径",
+      "expected": [
+        "一本正经"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "omission",
+      "description": "缺字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "石，我说",
+      "expected": [
+        "石灰，我说"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留口语",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "自个儿上街吃碗凉面"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "fact",
+      "description": "柜子与床方位不同",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "母亲很爽快地说，靠西"
+    }
+  ]
+}

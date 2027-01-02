@@ -1,0 +1,97 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "typo",
+      "description": "成语",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "面面相虚",
+      "expected": [
+        "面面相觑"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "name",
+      "description": "售票员姓名",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "余小曼上前一拧",
+      "expected": [
+        "余小满上前一拧"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "删除衍字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "转弯，窗窗外",
+      "expected": [
+        "转弯，窗外"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "句末标点",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "小圆圈。。",
+      "expected": [
+        "小圆圈。"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "自告愤勇",
+      "expected": [
+        "自告奋勇"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "钥匙，嘱嘱咐",
+      "expected": [
+        "钥匙，嘱咐"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "omission",
+      "description": "缺字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "电话号",
+      "expected": [
+        "电话号码"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留实际清点数",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "十个，还在。"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留有意反复",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "隔一会儿碰一下，隔一会儿又碰一下"
+    }
+  ]
+}

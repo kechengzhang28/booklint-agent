@@ -1,0 +1,20 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "report",
+      "type": "term",
+      "description": "比较第一、四章译法，列出位置和语境",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "互报期待"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "term",
+      "description": "保留两种表述",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "互惠预期"
+    }
+  ]
+}

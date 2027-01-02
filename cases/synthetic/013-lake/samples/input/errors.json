@@ -1,0 +1,116 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "舊圖一輻",
+      "expected": [
+        "舊圖一幅"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "間桂樹",
+      "expected": [
+        "問桂樹"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "夜半間雨",
+      "expected": [
+        "夜半聞雨"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "web",
+      "description": "删除网页提示",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "<p>上一頁　加入書架　下一頁</p>\n<p>午後雨作",
+      "expected": [
+        "<p>午後雨作"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "重字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "小兒持持竹竿",
+      "expected": [
+        "小兒持竹竿"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "張目而已。。",
+      "expected": [
+        "張目而已。"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "舊扇骨伐之",
+      "expected": [
+        "舊扇骨代之"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "紙鳶鳶尾",
+      "expected": [
+        "紙鳶尾"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留古义",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "水大長"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留对举",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "舟行則分，舟止則合"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "不按水位推算树高",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "半身入水"
+    }
+  ]
+}

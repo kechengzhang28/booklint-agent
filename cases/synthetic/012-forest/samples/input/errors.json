@@ -1,0 +1,135 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "根尖碰碰到",
+      "expected": [
+        "根尖碰到"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "幻树安安稳稳",
+      "expected": [
+        "幼树安安稳稳"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "一根短竹杆",
+      "expected": [
+        "一根短竹竿"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复逗号",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "橡子，，放在",
+      "expected": [
+        "橡子，放在"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "幼幼苗度过",
+      "expected": [
+        "幼苗度过"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "若只在正午来一趟，，",
+      "expected": [
+        "若只在正午来一趟，"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "倒目身上",
+      "expected": [
+        "倒木身上"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "一大簇簇卷曲",
+      "expected": [
+        "一大簇卷曲"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "随即分出几组",
+      "expected": [
+        "随机分出几组"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "report",
+      "type": "term",
+      "description": "对读第三章胸径与第四章胸高直径，指出同一量的不同写法，保留两处",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "胸高直径"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "term",
+      "description": "保留专业简称",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "叫胸径"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "测量高度的例外",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "一米六处量，瘤上方"
+    },
+    {
+      "id": "C004",
+      "action": "keep",
+      "type": "term",
+      "description": "保留果皮和种皮的区别",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "薄薄的种皮"
+    }
+  ]
+}

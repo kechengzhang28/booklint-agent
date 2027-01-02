@@ -1,0 +1,36 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "report",
+      "type": "term",
+      "description": "对读第三章胸径与第四章胸高直径，指出同一量的不同写法，保留两处",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "胸高直径"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "term",
+      "description": "保留专业简称",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "叫胸径"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "测量高度的例外",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "一米六处量，瘤上方"
+    },
+    {
+      "id": "C004",
+      "action": "keep",
+      "type": "term",
+      "description": "保留果皮和种皮的区别",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "薄薄的种皮"
+    }
+  ]
+}

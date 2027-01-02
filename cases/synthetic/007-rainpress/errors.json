@@ -1,0 +1,12 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "layout",
+      "description": "保留诗行缩进",
+      "path": "EPUB/book.css",
+      "original": "text-indent: 6em"
+    }
+  ]
+}

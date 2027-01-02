@@ -33,8 +33,7 @@ docker compose up -d --build --wait
 ```sh
 uv run --project backend --locked pytest -q
 uv run --project evaluation --locked pytest evaluation/tests -q
-uv run --project evaluation --locked booklint-eval validate smoke
-uv run --project evaluation --locked booklint-eval validate full
+uv run --project evaluation --locked booklint-eval validate benchmark
 ```
 
 模型探针、单书/浏览器演练、PostgreSQL 与 Docker 验收见[测试与回归](docs/testing.md)和[贡献指南](CONTRIBUTING.md)。
