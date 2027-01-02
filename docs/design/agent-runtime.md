@@ -83,7 +83,7 @@ flowchart TD
 
 主 Agent 可将独立、阅读量大的检查通过 `delegate_task` 异步委派给子 Agent，由 `scheduler/team.py` 与 `scheduler/worker.py` 监督执行：
 
-- **只读与快照隔离**：每个子任务运行在独立的 LangGraph 中，通过 `FrozenBook` 锁定委派时刻的快照版本，只注册 6 个只读 EPUB 工具（`inspect`、`list`、`read`、`search`、`check`、`diff`）。子 Agent 不继承主对话历史，不能编辑、向用户提问、搜索书目或递归委派。
+- **只读与快照隔离**：每个子任务运行在独立的 LangGraph 中，在子任务启动时通过 `FrozenBook` 捕获并锁定当前工作副本快照（`Team.begin`），只注册 6 个只读 EPUB 工具（`inspect`、`list`、`read`、`search`、`check`、`diff`）。子 Agent 不继承主对话历史，不能编辑、向用户提问、搜索书目或递归委派。
 - **共享并发上限**：同一租户跨对话共享 `max_children`（`0`–`8`，默认 `3`），由服务端在创建或重新激活子任务时按最新设置实时校验。调低或设为 `0` 不打断运行中的子任务；满额时直接返回 `subagent_limit_reached`（关闭委派返回 `delegation_disabled`），**不排队等待**，由主 Agent 决定等待已有子任务（`wait_agent`）或自行继续。
 - **模型池并发独立计量**：主 Agent、子 Agent 与压缩模型各自按配置模型池 ID 竞争 `max_concurrency_per_tenant` 信号量，并通过 `scheduler/usage.py` 将每次调用独立写入 `agent_model_calls`。
 
