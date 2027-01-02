@@ -7,41 +7,43 @@
 应用由单个 FastAPI 进程承载前端静态资源、HTTP API 与后台异步调度器，配合 PostgreSQL 17（RLS 租户隔离）、租户级 CAS 对象存储与 EPUBCheck 子进程运行。独立评测包 `evaluation/` 仅通过黑盒 HTTP API 驱动隔离 Compose 实例，生产镜像不安装评测依赖。
 
 ```mermaid
-flowchart TB
-  Client["浏览器前端 (React 19 / Vite)"]
-  Eval["独立评测框架 (evaluation/booklint_eval)"]
+flowchart TD
+  Client["浏览器前端 (React 19)"]
+  Eval["独立评测 (booklint-eval)"]
 
-  subgraph App["FastAPI 单进程 (backend/src/booklint)"]
-    HTTP["HTTP 接入层<br/>app.py · library.py · shelf.py · sessions.py"]
-    Sched["后台调度与多 Agent<br/>scheduler/* · agent/*"]
-    Kernel["EPUB 内核与工具层<br/>epub/* · tools/* · patch.py"]
-    Workspace["工作区与校验守卫<br/>workspace.py · validation.py"]
+  subgraph App["FastAPI 单进程"]
+    direction TB
+    HTTP["HTTP 接入层"]
+    Sched["后台调度与多 Agent"]
+    Kernel["EPUB 内核与工具层"]
+    Workspace["工作区与校验守卫"]
   end
 
   subgraph Infra["持久化与外部依赖"]
-    PG[("PostgreSQL 17 + RLS<br/>元数据 · 会话 · 检查点 · 事件 · 用量")]
-    CAS[("租户文件与 CAS 对象库<br/>/data/tenants/{tenant}")]
-    LLM["模型池<br/>OpenAI / ChatGPT / Anthropic /<br/>Google / DeepSeek / Ollama"]
-    EPUBCheck["EPUBCheck JVM 子进程"]
+    direction LR
+    PG[("PostgreSQL 17 + RLS")]
+    CAS[("租户 CAS 对象库")]
+    LLM["模型池 (LLM)"]
+    EPUBCheck["EPUBCheck JVM"]
   end
 
-  Client -->|"HTTP + SSE (/api/sessions/*, /api/books/*)"| HTTP
-  Eval -->|"黑盒 HTTP API (/api/books, /api/sessions, /api/epub/validate)"| HTTP
+  Client -->|"HTTP / SSE"| HTTP
+  Eval -->|"黑盒 HTTP"| HTTP
 
-  HTTP -->|"写入任务并唤醒 / 读取快照与事件"| Sched
-  HTTP -->|"导入 · 详情 · 比较 · 恢复 · 下载 · 批量操作"| Workspace
-  HTTP -->|"独立校验 (/api/epub/validate)"| EPUBCheck
+  HTTP -->|"提交任务 / 订阅事件"| Sched
+  HTTP -->|"书库与版本操作"| Workspace
+  HTTP -->|"独立校验"| EPUBCheck
 
-  Sched -->|"只读工具 + edit_* 私有草稿"| Kernel
-  Sched -->|"按角色调用与并发限流"| LLM
-  Sched -->|"逐书复检与原子发布"| Workspace
+  Sched -->|"只读工具 + edit_* 草稿"| Kernel
+  Sched -->|"按角色调用"| LLM
+  Sched -->|"逐书发布"| Workspace
 
   Kernel --> Workspace
   Workspace --> PG
   Workspace --> CAS
-  Workspace -->|"按需打包校验"| EPUBCheck
+  Workspace -->|"按需校验"| EPUBCheck
   Sched --> PG
-  Sched -->|"持久化任务草稿清单"| CAS
+  Sched -->|"草稿清单"| CAS
 ```
 
 ## 子系统职责与依赖边界
@@ -95,11 +97,14 @@ flowchart TB
 一次修复任务的修改必须依次穿过三层边界，模型永远没有直接提交正式版本的工具：
 
 ```mermaid
-flowchart LR
-  LLM["主 Agent (修复模式)"] -->|"edit_text / edit_source /<br/>edit_create / edit_move / edit_delete"| Preview["1. 内存预览层<br/>tools/agent.py + anchors.py<br/>解析原文锚点 · 校验结构与冲突"]
-  Preview -->|"ResolvedPreview"| Draft["2. 任务私有草稿层<br/>scheduler/drafts.py + ledger.py<br/>校验版本/seen/提问 · 写 CAS 清单与 ops 回执"]
-  Draft -->|"任务结束锁定 publishing"| Publish["3. 宿主发布层<br/>scheduler/report.py + validation.py<br/>逐书净变化检查 · EPUBCheck 门禁 · 乐观锁落盘"]
-  Publish -->|"每书至多 +1 版本"| BookDB[("正式书库版本<br/>books + book_versions")]
+flowchart TD
+  LLM["主 Agent（修复模式）<br/>调用 5 类 edit_* 工具（正文 / 源码 / 增删移）"]
+  Preview["1. 内存预览层（tools/agent.py）<br/>原文锚点解析 · 结构与冲突校验"]
+  Draft["2. 任务私有草稿层（scheduler/drafts.py）<br/>校验版本 / seen / 提问 · 写 CAS 清单与 ops 回执"]
+  Publish["3. 宿主发布层（scheduler/report.py + validation.py）<br/>锁定 publishing · EPUBCheck 门禁 · 乐观锁落盘"]
+  BookDB[("正式书库版本（books + book_versions）<br/>每本书至多新增 1 个版本")]
+
+  LLM --> Preview --> Draft --> Publish --> BookDB
 ```
 
 - **后台调度与恢复**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型池限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），用 LangChain 原生摘要压缩历史并持久化检查点与 SSE 事件（`agent_events`）；异常退出在租约到期后由调度器接管，连续三次过期或执行报错则暂停。
