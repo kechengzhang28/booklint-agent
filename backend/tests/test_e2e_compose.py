@@ -8,10 +8,12 @@ import pytest
 import toolchain_e2e
 
 
-def record_subprocess(monkeypatch):
+def record_subprocess(monkeypatch, *, workers=None):
     calls: list[list[str]] = []
 
     def fake_run(cmd, **_kwargs):
+        if workers and ("stop" in cmd or "down" in cmd):
+            assert workers[-1].poll() == 0, cmd
         calls.append(list(cmd))
         stdout = "127.0.0.1:18080\n" if "port" in cmd else ""
         return SimpleNamespace(stdout=stdout)
@@ -135,9 +137,9 @@ for count, line in enumerate(sys.stdin, 1):
     print(json.dumps({"result": [count, json.loads(line)]}), flush=True)
 """
     monkeypatch.delenv(toolchain_e2e.E2E_IMAGE_ENV, raising=False)
-    record_subprocess(monkeypatch)
-    popen = toolchain_e2e.subprocess.Popen
     processes = []
+    calls = record_subprocess(monkeypatch, workers=processes)
+    popen = toolchain_e2e.subprocess.Popen
 
     def start(cmd, **kwargs):
         assert cmd[-7:-1] == ["exec", "-T", "app", "python", "-u", "-c"]
@@ -155,10 +157,10 @@ for count, line in enumerate(sys.stdin, 1):
                 [key, "search", params],
             ]
         compose("stop", "app")
-        assert processes[0].poll() == 0
         assert compose.internal("c", "check", {})["result"][0] == 1
     assert len(processes) == 2
-    assert processes[-1].poll() == 0
+    assert calls[-2][-2:] == ["stop", "app"]
+    assert "down" in calls[-1]
 
 
 def test_worker_timeout(tmp_path):
