@@ -1,9 +1,9 @@
-# 端到端修复流程示例
+# 端到端修复流程示例（工具链演练）
 
-本页用仓库自带的虚构测试样书 `cases/synthetic/001-lighthouse/samples/input/input.epub`（《灯塔来信 · 问题版》），完整演示一次从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的校对流程。
+本页用仓库自带的虚构测试样书 `cases/synthetic/001-lighthouse/samples/input/input.epub`（《灯塔来信 · 问题版》），演示底层工具链从**诊断 → 定位 → 预览 → 提交 → 对比 → 导出**的完整机制。
 
-::: info 示例数据说明
-下文结合内部 Python 工具和产品 HTTP 接口。运行 `uv run --project backend pytest backend/tests/toolchain_e2e.py -k lighthouse` 可在隔离 Docker 环境复现完整流程。
+::: info 定位说明：工具链演练 vs 产品对话
+日常使用请在首页通过 Agent 对话发起检查与修复（见 [快速开始](/getting-started#第一次检查)），产品 HTTP 接口不暴露直接提交补丁的入口。本页结合产品 HTTP 接口与容器内 Python 工具调用（`workspace_call.py` / `commit_edits`），用于帮助开发者理解底层补丁流程；运行 `uv run --project backend pytest backend/tests/toolchain_e2e.py -k lighthouse` 可在隔离 Docker 环境复现完整流程。
 :::
 
 ## 第 1 步：导入书库

@@ -61,7 +61,7 @@ flowchart TD
 | **1. 租户隔离由服务端与 RLS 双重锁定** | `library.py`、`storage/postgres.py`、`migrate.py` | 越权读取/修改他租户书籍、会话或 CAS 对象 | 任何新增 SQL 表、连接池查询或 HTTP 路由；应用角色严禁 `SUPERUSER`/`BYPASSRLS` |
 | **2. 删书与提交任务遵守同一锁顺序** | `shelf.py`、`scheduler/sessions.py` | 并发删书与提交任务发生 PostgreSQL 死锁，或运行中任务丢失所引用书籍 | 必须先锁 `agent_sessions` 再锁 `books`；存在未结束任务引用时拒绝删书（`409`） |
 | **3. 写入权限三层隔离** | `tools/agent.py`、`agent/review.py`、`scheduler/drafts.py`、`scheduler/report.py` | 模型越权直接修改正式书库，或在仅检查模式下落盘修改 | 底层白名单只做内存预览（`preview_*`），主 Agent 修复模式转为草稿写入（`edit_*`），最终发布由宿主复检执行 |
-| **4. 子 Agent 绝对只读且隔离上下文** | `scheduler/worker.py`、`scheduler/drafts.py`（`FrozenBook`） | 子任务并发写爆草稿、递归委派失控或私自向用户提问 | 子 Agent 仅能读取委派时的冻结快照，仅注册 6 个只读工具，不继承主对话历史 |
+| **4. 子 Agent 绝对只读且隔离上下文** | `scheduler/worker.py`、`scheduler/drafts.py`（`FrozenBook`） | 子任务并发写爆草稿、递归委派失控或私自向用户提问 | 子 Agent 仅能读取启动时捕获的冻结快照，仅注册 6 个只读工具，不继承主对话历史 |
 | **5. 草稿写入校验前提与操作幂等** | `scheduler/drafts.py`、`scheduler/ledger.py` | 过期决策继续覆盖新草稿、重启重放重复修改、或存在未答提问时偷跑写入 | 写入事务必须校验 `mode == "repair"`、`expected_version`、基准 `library_version`、`seen`、非 `publishing` 且无待答问题/授权，并查 `ops` 幂等回执 |
 | **6. 发布阶段锁定且支持按回执续传** | `scheduler/inbox.py`、`scheduler/report.py`、`scheduler/runtime.py` | 发布中途被新引导打断导致部分书籍重复发布或报告失真 | 进入 `publishing` 后拒绝直接引导与队列提前发送（`409`）；中断重启后跳过已有逐书回执的书籍，不重新推理 |
 | **7. 修订版导出与发布必过 EPUBCheck 门禁** | `validation.py`、`workspace.py` | 损坏 EPUB 或新增合规警告的修订版流出 | 修订版发布/下载要求无 `FATAL`/`ERROR`、相对原书无新增 `WARNING`，发布时不得重引入父版本已消除的 `WARNING`；原书按上传字节直出 |
@@ -105,15 +105,11 @@ flowchart TD
 
 ## 文件级工作版本与受控修改
 
-- **原书保留与清单快照**：导入时原书按原始字节完整归档，同时将 ZIP 条目写入租户独立的 `disk-objectstore`。工作区、工具与编辑内核统一面向 `Snapshot`（PostgreSQL `book_versions.manifest` 用有序 JSONB 数组记录路径、对象摘要、未压缩长度和压缩方式）。版本与清单内容绑定，恢复旧版只切换当前指针。
-- **按需打包**：预览仅在内存中叠加变更，提交只写入变化对象；原书校验使用原始 ZIP，工作版本仅在执行 `check` 或导出/下载时才打包；资源差异直接对比清单摘要。
-- **容错导入**：书库先校验 ZIP 安全并要求至少含合法 `mimetype`、`META-INF/container.xml` 或 `.opf` 之一；包结构损坏时以 `container_only` 入库供源码诊断，而独立接口 `/api/epub/validate` 仍严格解析。
-- **五类受控修改**：
-  - **正文补丁**：仅处理可定位的 UTF-8 正文，拒绝签名、加密与不安全跨标签修改。
-  - **源码补丁**：按路径和行列单行替换，复用同一套版本检查、预览与提交入口，改后回读并验证包结构。
-  - **新增文件（`create`）**：在内存清单中与源码替换合并验证，确认后持久化。
-  - **移动文件（`move`）**：同一清单中更新路径并重写 XML/CSS 引用，未变内容复用原对象。
-  - **删除文件（`delete`）**：从候选清单移除路径，提交前检查保留文档引用与阅读顺序，不清除共享对象。
+XHTML 段落/Run 安全回写、五类修改合批边界、CAS 文件清单与 PostgreSQL 乐观锁并发，以及核心架构取舍（微型 ADR）详见 [EPUB 安全编辑内核、版本存储与关键设计取舍](/design/epub-and-storage)。
+
+- **原书保留与清单快照**：导入时原书按原始字节完整归档，同时拆条目写入租户 `disk-objectstore`；工作区与工具统一面向内存 `Snapshot`，版本与有序 JSONB 文件清单绑定，恢复旧版只切换指针。
+- **按需打包与容错导入**：工作版本仅在执行 `check` 或导出/下载时按需打包；书库支持 `ready` / `partial` / `container_only` 三态容错导入，独立接口 `/api/epub/validate` 仍严格解析。
+- **五类受控修改**：覆盖正文补丁、源码单行补丁、新增文件（`create`）、移动并重写引用（`move`）和无引用删除（`delete`），全部在内存完成结构与回读校验后再持久化。
 
 ::: info 后续计划
 对象压实与无引用对象自动回收尚未在生产中启用；目前仅在隔离测试库验证了离线回收流程。

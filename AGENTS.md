@@ -28,6 +28,7 @@ Local EPUB inspection and repair app — FastAPI + Python 3.12 backend (`backend
 
 Choose checks by changed area using CONTRIBUTING.md. Combine checks for mixed changes.
 - Prose: review links and examples. For docs/ run the docs build.
+- Architecture and invariants: when changing system invariants, run states, permission boundaries, DB migrations, or tool contracts, review and update `docs/architecture.md` and `docs/design/`.
 - Frontend: check, test, build, then run backend/smoke.py against the built UI.
 - Backend and prompts: run Ruff and relevant pytest modules. Run the full backend suite for shared changes.
 - Evaluation and cases: run the separate offline evaluation checks. Root pytest only collects backend/tests.

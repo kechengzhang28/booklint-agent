@@ -67,6 +67,7 @@ const config = withMermaid(
           items: [
             { text: "后端与项目架构", link: "/architecture" },
             { text: "Agent 调度与运行机制", link: "/design/agent-runtime" },
+            { text: "EPUB 内核与版本存储", link: "/design/epub-and-storage" },
             { text: "测试与回归", link: "/testing" },
           ],
         },
