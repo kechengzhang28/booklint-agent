@@ -1,0 +1,141 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "typo",
+      "description": "成语",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "严丝合逢",
+      "expected": [
+        "严丝合缝"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "账簿上上还得",
+      "expected": [
+        "账簿上还得"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "问号",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "守了信吗？？",
+      "expected": [
+        "守了信吗？"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "omission",
+      "description": "缺字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "一只大汤",
+      "expected": [
+        "一只大汤锅"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "所剩无己",
+      "expected": [
+        "所剩无几"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "愿意再再请",
+      "expected": [
+        "愿意再请"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "纸角卷了起来。。",
+      "expected": [
+        "纸角卷了起来。"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "ocr",
+      "description": "形近字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "干躁和让",
+      "expected": [
+        "干燥和让"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "背柴柴的人",
+      "expected": [
+        "背柴的人"
+      ]
+    },
+    {
+      "id": "E010",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "遮雨的短沿",
+      "expected": [
+        "遮雨的短檐"
+      ]
+    },
+    {
+      "id": "E011",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "一包二十十张",
+      "expected": [
+        "一包二十张"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "report",
+      "type": "term",
+      "description": "比较第一、四章译法，列出位置和语境",
+      "path": "EPUB/chapter-6.xhtml",
+      "original": "互报期待"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "term",
+      "description": "保留两种表述",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "互惠预期"
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/ch1.xhtml",
+      "original": "聂子",
+      "expected": [
+        "镊子"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/ch1.xhtml",
+      "original": "迎着光举起，，",
+      "expected": [
+        "迎着光举起，"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "叠字",
+      "path": "EPUB/ch1.xhtml",
+      "original": "第六只抽屉屉里的信",
+      "expected": [
+        "第六只抽屉里的信"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/ch2.xhtml",
+      "original": "太杨雨",
+      "expected": [
+        "太阳雨"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "name",
+      "description": "姓名",
+      "path": "EPUB/ch2.xhtml",
+      "original": "陆文帮我",
+      "expected": [
+        "陆闻帮我"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "typo",
+      "description": "助词",
+      "path": "EPUB/ch2.xhtml",
+      "original": "我得一字刀",
+      "expected": [
+        "我的一字刀"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/ch3.xhtml",
+      "original": "六角铅比",
+      "expected": [
+        "六角铅笔"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "跨标签标点",
+      "path": "EPUB/ch3.xhtml",
+      "original": "播放键。</em>。",
+      "expected": [
+        "播放键。</em>"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "叠字",
+      "path": "EPUB/ch3.xhtml",
+      "original": "公交车拐了个弯弯",
+      "expected": [
+        "公交车拐了个弯"
+      ]
+    },
+    {
+      "id": "E010",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/ch4.xhtml",
+      "original": "门外去拨毛豆",
+      "expected": [
+        "门外去剥毛豆"
+      ]
+    },
+    {
+      "id": "E011",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/ch4.xhtml",
+      "original": "施公照片",
+      "expected": [
+        "施工照片"
+      ]
+    },
+    {
+      "id": "E012",
+      "action": "repair",
+      "type": "name",
+      "description": "地名",
+      "path": "EPUB/ch4.xhtml",
+      "original": "海雁旅社的老板",
+      "expected": [
+        "海燕旅社的老板"
+      ]
+    },
+    {
+      "id": "E013",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "叠字",
+      "path": "EPUB/ch5.xhtml",
+      "original": "轻轻轻推给母亲",
+      "expected": [
+        "轻轻推给母亲"
+      ]
+    },
+    {
+      "id": "E014",
+      "action": "repair",
+      "type": "name",
+      "description": "姓名",
+      "path": "EPUB/ch5.xhtml",
+      "original": "许素芹把磁带",
+      "expected": [
+        "许素琴把磁带"
+      ]
+    },
+    {
+      "id": "E015",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "句末标点",
+      "path": "EPUB/ch5.xhtml",
+      "original": "袖子还短吗。",
+      "expected": [
+        "袖子还短吗？"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch2.xhtml",
+      "original": "沈禾到此一油。"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch4.xhtml",
+      "original": "我骗你的。"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch3.xhtml",
+      "original": "七八五十六，七九六十三。"
+    }
+  ]
+}

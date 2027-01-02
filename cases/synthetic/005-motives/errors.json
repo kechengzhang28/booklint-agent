@@ -1,0 +1,28 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "report",
+      "type": "term",
+      "description": "列出与道德动机的两处语境",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "伦理动机"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "term",
+      "description": "保留原文",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "道德动机"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "term",
+      "description": "区分异义",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "镜头动机"
+    }
+  ]
+}

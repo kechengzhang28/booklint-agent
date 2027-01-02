@@ -1,0 +1,20 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留反复",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "莫忙，莫忙"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留匾额",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "喫茶去"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "typo",
+      "description": "纠正成语中的错字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "迫不急待",
+      "expected": [
+        "迫不及待"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "删除重复的字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "一只搪搪瓷茶缸",
+      "expected": [
+        "一只搪瓷茶缸"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "删除重复句号",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "倒扣在木凳上。。",
+      "expected": [
+        "倒扣在木凳上。"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原词",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "其它材料见附录"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留对白",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "那天我只见到三箱货"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "不从收入倒推重量",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "我肩上足有六十斤"
+    },
+    {
+      "id": "C004",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留清点数",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "仓库里有五箱货"
+    }
+  ]
+}

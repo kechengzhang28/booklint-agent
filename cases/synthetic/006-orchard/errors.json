@@ -1,0 +1,12 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "markup",
+      "description": "保留示例",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "两个星号（**）"
+    }
+  ]
+}

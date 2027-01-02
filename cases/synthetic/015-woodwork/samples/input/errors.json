@@ -1,0 +1,119 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "layout",
+      "description": "恢复正文缩进",
+      "path": "EPUB/book.css",
+      "original": "text-indent: 12em",
+      "expected": [
+        "text-indent: 2em"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "markup",
+      "description": "恢复强调",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "**方向箭头**",
+      "expected": [
+        "<strong>方向箭头</strong>"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "layout",
+      "description": "拆分编号题",
+      "path": "EPUB/chapter-7.xhtml",
+      "original": "一样长？二、",
+      "expected": [
+        "一样长？</p>\n<p>二、"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "nav",
+      "description": "纠正第三课指向",
+      "path": "EPUB/nav.xhtml",
+      "original": "chapter-2.xhtml\">第三课",
+      "expected": [
+        "chapter-7.xhtml\">第三课"
+      ]
+    },
+    {
+      "id": "E005",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "不约而铜",
+      "expected": [
+        "不约而同"
+      ]
+    },
+    {
+      "id": "E006",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-7.xhtml",
+      "original": "模型放在在平整",
+      "expected": [
+        "模型放在平整"
+      ]
+    },
+    {
+      "id": "E007",
+      "action": "repair",
+      "type": "punctuation",
+      "description": "重复标点",
+      "path": "EPUB/chapter-10.xhtml",
+      "original": "入口有没有突出的挡条。。",
+      "expected": [
+        "入口有没有突出的挡条。"
+      ]
+    },
+    {
+      "id": "E008",
+      "action": "repair",
+      "type": "typo",
+      "description": "错字",
+      "path": "EPUB/chapter-9.xhtml",
+      "original": "轮阔短",
+      "expected": [
+        "轮廓短"
+      ]
+    },
+    {
+      "id": "E009",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "衍字",
+      "path": "EPUB/chapter-3.xhtml",
+      "original": "尺寸变变化",
+      "expected": [
+        "尺寸变化"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "layout",
+      "description": "保留旁注边距",
+      "path": "EPUB/book.css",
+      "original": "margin-left: 4em"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留表格尺寸",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "<td>180</td><td>90</td>"
+    }
+  ]
+}

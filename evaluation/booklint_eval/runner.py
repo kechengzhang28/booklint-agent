@@ -118,8 +118,6 @@ def snapshots(data, base=None):
                 continue
             path = base / "answers" / Path(*code.split(":")) / "errors.json"
         else:
-            if ":" not in code:
-                continue
             path = source(code).with_name("errors.json")
             if not path.exists():
                 continue

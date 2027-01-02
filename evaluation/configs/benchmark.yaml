@@ -1,0 +1,23 @@
+name: benchmark
+tasks:
+- name: proofread
+  grouping: separate
+  mode: standard
+  permission: repair
+  books:
+  - "001-lighthouse:input"
+  - "004-warehouse:input"
+  - "005-motives:input"
+  - "006-orchard:input"
+  - "007-rainpress:input"
+  - "008-oldprint:input"
+  - "009-night-bus:input"
+  - "010-old-house:input"
+  - "011-trust:input"
+  - "012-forest:input"
+  - "013-lake:input"
+  - "014-weekly:input"
+  - "015-woodwork:input"
+  - "016-north-bank:input"
+  messages:
+  - 检查全书排版、目录、术语一致性和正文，修复明确错误，保留原有文风，列出存疑处及位置。

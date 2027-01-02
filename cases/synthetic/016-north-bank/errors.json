@@ -1,0 +1,36 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "name",
+      "description": "保留不同姓氏",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "父亲姓沈，她跟母亲姓"
+    },
+    {
+      "id": "C002",
+      "action": "report",
+      "type": "fact",
+      "description": "对照第二节布老虎与结尾照片背注，提示回忆差异，勿改写",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "陆平作怪，逗得妹妹抬头"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留结尾证词",
+      "path": "EPUB/chapter-15.xhtml",
+      "original": "没有听见掌声"
+    },
+    {
+      "id": "C004",
+      "action": "keep",
+      "type": "name",
+      "description": "保留两个船名",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "一条叫永安，一条叫安平"
+    }
+  ]
+}

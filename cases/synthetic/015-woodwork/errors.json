@@ -1,0 +1,20 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "layout",
+      "description": "保留旁注边距",
+      "path": "EPUB/book.css",
+      "original": "margin-left: 4em"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "fact",
+      "description": "保留表格尺寸",
+      "path": "EPUB/chapter-4.xhtml",
+      "original": "<td>180</td><td>90</td>"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "duplicate",
+      "description": "删除意外叠字",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "賣花者過過橋",
+      "expected": [
+        "賣花者過橋"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "web",
+      "description": "清除网页翻页提示",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "<p>點擊下一頁繼續閱讀</p>\n<p>及至岸邊",
+      "expected": [
+        "<p>及至岸邊"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "ocr",
+      "description": "纠正形近字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "夜半間櫓聲",
+      "expected": [
+        "夜半聞櫓聲"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留反复",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "莫忙，莫忙"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留匾额",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "喫茶去"
+    }
+  ]
+}

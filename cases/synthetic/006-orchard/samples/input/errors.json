@@ -1,0 +1,56 @@
+{
+  "errors": [
+    {
+      "id": "E001",
+      "action": "repair",
+      "type": "markup",
+      "description": "恢复行内强调",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "**编号不能复用**",
+      "expected": [
+        "<strong>编号不能复用</strong>"
+      ]
+    },
+    {
+      "id": "E002",
+      "action": "repair",
+      "type": "layout",
+      "description": "分开两个编号问题",
+      "path": "EPUB/chapter-1.xhtml",
+      "original": "哪棵树最先落叶？（二）",
+      "expected": [
+        "哪棵树最先落叶？</p>\n<p>（二）"
+      ]
+    },
+    {
+      "id": "E003",
+      "action": "repair",
+      "type": "markup",
+      "description": "恢复第二讲的强调",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "**一号树**",
+      "expected": [
+        "<strong>一号树</strong>"
+      ]
+    },
+    {
+      "id": "E004",
+      "action": "repair",
+      "type": "omission",
+      "description": "补全缺字",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "隔壁班送来的照",
+      "expected": [
+        "隔壁班送来的照片"
+      ]
+    },
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "markup",
+      "description": "保留示例",
+      "path": "EPUB/chapter-2.xhtml",
+      "original": "两个星号（**）"
+    }
+  ]
+}

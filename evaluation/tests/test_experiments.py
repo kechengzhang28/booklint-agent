@@ -23,13 +23,101 @@ def pool(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "OUT", tmp_path)
 
 
-@pytest.mark.parametrize(("suite", "count"), [("full", 11), ("smoke", 2)])
+@pytest.mark.parametrize(
+    ("suite", "count"), [("full", 11), ("smoke", 2), ("benchmark", 14)]
+)
 def test_suites(suite, count):
     data = config.plan(suite)
     assert len(data["tasks"]) == count
     assert "capture" not in data["config"]
     assert data["config"]["execution"]["concurrency"] == 1
     assert all(set(t["books"]) <= data["hashes"].keys() for t in data["tasks"])
+
+
+def test_benchmark_covers_all_proofreading_books_once():
+    plan = config.plan("benchmark")
+    expected = sorted(
+        folder.name + ":input"
+        for folder in (books.CASES / "synthetic").glob("*/")
+        if (folder / "original.epub").is_file()
+        and folder.name not in {"002-station", "003-long"}
+    )
+    assert len(plan["config"]["tasks"]) == 1
+    assert sorted(task["books"] for task in plan["tasks"]) == [
+        [code] for code in expected
+    ]
+    for code in expected:
+        assert any(
+            item.action == "repair" for item in books.answers(config.source(code))
+        )
+
+
+def test_epub_hash_is_platform_independent(tmp_path, monkeypatch):
+    import runpy
+    import sys
+    from zipfile import ZipFile
+
+    write = runpy.run_path(str(books.CASES / "synthetic/build_shorts.py"))["write"]
+    fixture = config.source("004-warehouse")
+    with ZipFile(fixture) as archive:
+        files = {name: archive.read(name).decode() for name in archive.namelist()}
+    for platform in ("win32", "linux"):
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "platform", platform)
+            write(tmp_path / platform, files)
+    published = fixture.read_bytes()
+    assert (tmp_path / "win32").read_bytes() == published
+    assert (tmp_path / "linux").read_bytes() == published
+
+
+def test_synthetic_answer_keys():
+    for original in (books.CASES / "synthetic").glob("*/original.epub"):
+        assert books.metadata(original.parent)
+        for source in original.parent.rglob("*.epub"):
+            items = books.answers(source)
+            if not items:
+                assert (
+                    original.parent.name in {"002-station", "003-long"}
+                    and source == original
+                )
+                continue
+            for path, status in [(source, "unchanged"), (original, "restored")]:
+                results = match(source, path.read_bytes(), items)
+                assert len(results) == len(items)
+                for result in results:
+                    expected = status if result["action"] == "repair" else "preserved"
+                    assert result["status"] == expected, (
+                        source,
+                        result["id"],
+                        result["original"],
+                    )
+
+
+def test_protected_text_and_report_are_separate(tmp_path):
+    from zipfile import ZipFile
+
+    path = config.source("005-motives")
+    items = books.answers(path)
+    report = next(i for i in items if i.action == "report")
+    output = tmp_path / "output.epub"
+    with ZipFile(path) as before, ZipFile(output, "w") as after:
+        for name in before.namelist():
+            data = before.read(name)
+            if name == report.path:
+                data = data.replace(report.original.encode(), b"X")
+            after.writestr(name, data)
+    result = match(path, output.read_bytes(), [report], report.original)[0]
+    assert result["status"] == "changed"
+    assert result["report_review"] == report.original
+    assert result["summary_match"] is True
+    assert "005-motives" in runner.snapshots({"hashes": {"005-motives": None}})
+
+    removed = tmp_path / "removed.epub"
+    with ZipFile(path) as before, ZipFile(removed, "w") as after:
+        for name in before.namelist():
+            if name != report.path:
+                after.writestr(name, before.read(name))
+    assert match(path, removed.read_bytes(), [report])[0]["status"] == "changed"
 
 
 def test_cli(monkeypatch):
@@ -61,8 +149,8 @@ def evidence(path, data):
 
 
 def test_prepared_answers():
-    path = config.source("station:input")
-    clean = config.source("station").read_bytes()
+    path = config.source("002-station:input")
+    clean = config.source("002-station").read_bytes()
     data = path.read_bytes()
     assert len(changes(data, clean)) == 2
     assert len(evidence(path, data)) == 2
@@ -96,8 +184,8 @@ def test_resume(tmp_path):
 def test_changed_paragraphs():
     from booklint_eval.capture import losses
 
-    original = config.source("station").read_bytes()
-    damaged = config.source("station:input").read_bytes()
+    original = config.source("002-station").read_bytes()
+    damaged = config.source("002-station:input").read_bytes()
     delta = changes(original, damaged)
     assert any(
         row["path"].endswith("chapter-1.xhtml")
@@ -106,17 +194,17 @@ def test_changed_paragraphs():
 
 
 def test_read_prepared_variant(tmp_path, monkeypatch):
-    data = config.source("station:input").read_bytes()
-    folder = tmp_path / "real" / "station"
+    data = config.source("002-station:input").read_bytes()
+    folder = tmp_path / "real" / "002-station"
     folder.mkdir(parents=True)
     (folder / "original.epub").write_bytes(data)
     monkeypatch.setattr(books, "CASES", tmp_path)
     path = folder / "samples/demo/input.epub"
     path.parent.mkdir(parents=True)
-    assert config.source("station:demo") == path
+    assert config.source("002-station:demo") == path
     path.write_bytes(data)
-    plan = make_plan(tmp_path, "station:demo")
-    assert plan["hashes"]["station:demo"] == books.digest(data)
+    plan = make_plan(tmp_path, "002-station:demo")
+    assert plan["hashes"]["002-station:demo"] == books.digest(data)
     assert set(plan["models"]) == {"main", "subagent", "compression"}
     assert path.read_bytes() == data
 
@@ -179,7 +267,7 @@ def test_split_and_missing_fields():
 
 
 def test_descriptive_answer_and_validation(tmp_path, monkeypatch):
-    data = config.source("station:input").read_bytes()
+    data = config.source("002-station:input").read_bytes()
     monkeypatch.setattr(books, "CASES", tmp_path)
     folder = tmp_path / "real/book"
     sample = folder / "samples/typo"
@@ -192,7 +280,23 @@ def test_descriptive_answer_and_validation(tmp_path, monkeypatch):
     books.save(answer, {"errors": [entry]})
     assert evidence(path, data) == [dict(entry, status="unknown", summary_match=None)]
     assert make_plan(tmp_path, "book:typo")["hashes"]
-    for invalid in [[entry, entry], [dict(entry, confirmed=True)], [{"type": "typo"}]]:
+    for invalid in [
+        [entry, entry],
+        [dict(entry, confirmed=True)],
+        [{"type": "typo"}],
+        [dict(entry, action="keep")],
+        [
+            dict(
+                entry,
+                action="report",
+                path="a.xhtml",
+                original="x",
+                expected=["y"],
+            )
+        ],
+        [dict(entry, action="repair", path="a.xhtml", original="x")],
+        [dict(entry, action="repair", path="a.xhtml", original="x", expected=[])],
+    ]:
         books.save(answer, {"errors": invalid})
         with pytest.raises(ValueError):
             make_plan(tmp_path, "book:typo")
@@ -267,7 +371,7 @@ def test_api_only(tmp_path):
     assert "driver" not in plan["config"]
     runner.verify(plan)
     path = tmp_path / "browser.yaml"
-    path.write_text("scenario: A1\nbooks: [station]\ndriver: browser\n")
+    path.write_text("scenario: A1\nbooks: [002-station]\ndriver: browser\n")
     with pytest.raises(ValueError, match="driver"):
         config.plan(str(path))
 
@@ -284,7 +388,7 @@ def test_api_workflow(monkeypatch):
         path = request.url.path
         calls.append((request.method, path))
         if path == "/api/books":
-            assert request.content == config.source("station").read_bytes()
+            assert request.content == config.source("002-station").read_bytes()
             return httpx.Response(201, json={"book_id": "book"})
         if path == "/api/sessions":
             return httpx.Response(201, json={"id": "session"})
@@ -381,8 +485,8 @@ def test_replay_and_frozen_answers(tmp_path, monkeypatch):
     runner.rerun(folder.name, failed=True)
     selected = results[0]
     assert selected["original_indices"] == [0, 1, 2]
-    assert list(runner.snapshots(selected, folder)) == ["station:input"]
-    (folder / data["answers"]["station:input"]["path"]).write_text("{}")
+    assert list(runner.snapshots(selected, folder)) == ["002-station:input"]
+    (folder / data["answers"]["002-station:input"]["path"]).write_text("{}")
     with pytest.raises(ValueError, match="snapshot"):
         runner.snapshots(selected, folder)
 
@@ -441,7 +545,7 @@ def test_isolated_artifacts(tmp_path):
             return []
 
         def export(self, bid):
-            return config.source("station").read_bytes()
+            return config.source("002-station").read_bytes()
 
     for task in data["tasks"]:
         folder = tmp_path / task["name"]

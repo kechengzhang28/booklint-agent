@@ -72,10 +72,10 @@ uv sync --project evaluation --locked
 uv run --project evaluation --locked ruff check evaluation
 uv run --project evaluation --locked ruff format --check evaluation
 uv run --project evaluation --locked pytest evaluation/tests -q
-uv run --project evaluation --locked booklint-eval validate full
+uv run --project evaluation --locked booklint-eval validate benchmark
 ```
 
-pytest 覆盖 smoke 与 full 两套配置，CLI 使用 full 检查配置文件读取。以上实验检查不调用外部模型。仅在明确需要真实实验时使用 `run`。本地交接记录、私有书籍和实验输出不要提交。
+pytest 覆盖 smoke、full 和 benchmark。AI 能力评测统一用 benchmark 对 14 本书全量运行，功能测试仍按变更范围执行。以上实验检查不调用外部模型。仅在明确需要真实实验时使用 `run`。本地交接记录、私有书籍和实验输出不要提交。
 
 ### 文档
 

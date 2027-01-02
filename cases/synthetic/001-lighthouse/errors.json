@@ -1,0 +1,28 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch2.xhtml",
+      "original": "沈禾到此一油。"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch4.xhtml",
+      "original": "我骗你的。"
+    },
+    {
+      "id": "C003",
+      "action": "keep",
+      "type": "style",
+      "description": "保留原文",
+      "path": "EPUB/ch3.xhtml",
+      "original": "七八五十六，七九六十三。"
+    }
+  ]
+}

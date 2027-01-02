@@ -1,0 +1,20 @@
+{
+  "errors": [
+    {
+      "id": "C001",
+      "action": "keep",
+      "type": "style",
+      "description": "保留刊内分类广告",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "每月租金八十元，水费另计"
+    },
+    {
+      "id": "C002",
+      "action": "keep",
+      "type": "style",
+      "description": "保留本报启事",
+      "path": "EPUB/chapter-5.xhtml",
+      "original": "本报下周增出儿童画页"
+    }
+  ]
+}
