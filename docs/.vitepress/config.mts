@@ -9,6 +9,11 @@ const config = withMermaid(
     base: "/booklint-agent/",
     mermaid: {
       theme: "neutral",
+      layout: "elk",
+      elk: {
+        mergeEdges: false,
+        nodePlacementStrategy: "BRANDES_KOEPF",
+      },
       flowchart: {
         htmlLabels: true,
         useMaxWidth: true,
@@ -84,12 +89,12 @@ const config = withMermaid(
   }),
 );
 
-// pnpm keeps Mermaid's transitive packages out of the root node_modules; pre-bundle mermaid directly.
+// pnpm keeps Mermaid's transitive packages out of the root node_modules; pre-bundle direct deps.
 config.vite = {
   ...config.vite,
   optimizeDeps: {
     ...config.vite?.optimizeDeps,
-    include: ["mermaid"],
+    include: ["mermaid", "@mermaid-js/layout-elk"],
   },
 };
 
