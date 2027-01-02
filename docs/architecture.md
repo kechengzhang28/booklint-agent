@@ -99,7 +99,7 @@ flowchart TD
   LLM --> Preview --> Draft --> Publish --> BookDB
 ```
 
-- **后台调度与恢复**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。调度器按租户和模型池限制并发与单次调用时限（`request_timeout_seconds`，默认 `300` 秒，无任务总时限），用 LangChain 原生摘要压缩历史并持久化检查点与 SSE 事件（`agent_events`）；异常退出在租约到期后由调度器接管，连续三次过期或执行报错则暂停。
+- **后台调度与恢复**：`sessions.py` 写入 `agent_sessions` 与 `agent_runs` 后唤醒 `scheduler/runtime.py`。任务状态机、租约接管、中间件顺序、`autonomy` 三档差异、循环保护与前端 SSE 同步机制详见 [Agent 调度、生命周期与前后端同步](/design/agent-runtime)。
 - **主子协作与报告**：子任务仅读取冻结快照并返回范围、位置、证据与疑点；主 Agent 在当前工作副本核实并决定修改。`scheduler/findings.py` 维护存疑与未完成项，`scheduler/access.py` 跨版本汇总访问证据，`scheduler/report.py` 结合校验与发布结果生成最终报告与交付 ZIP。
 - **用量追踪**：`scheduler/usage.py` 将每次主 Agent、子 Agent 与压缩模型的调用独立写入 `agent_model_calls`，中断任务也能保留已知 Token 记录。
 

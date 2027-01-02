@@ -46,7 +46,8 @@ uv run --project evaluation --locked booklint-eval validate benchmark
 - [HTTP 接口](docs/reference/http-api.md) — 全部 API 路由、书库/会话接口与错误状态码
 - [书库工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式（含 `diff` 的 `source` 视图）
 - [模型工具适配层](docs/reference/agent-tools.md) — EPUB 适配层白名单、调度层工具、锚点解析与错误恢复
-- [后端与项目架构](docs/architecture.md) — 数据流、完整目录结构、模块职责与权限边界
+- [后端与项目架构](docs/architecture.md) — 系统鸟瞰、模块边界、硬不变量检查表与代码寻路入口
+- [Agent 调度与运行机制](docs/design/agent-runtime.md) — 任务状态机、中间件链、`autonomy` 差异、循环保护与 SSE 同步
 - [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、迁移清单（v1–v10）与冷备恢复
 - [测试与回归](docs/testing.md) — 本地测试、数据库验收、Docker E2E、组合回归与模型演练
 - [贡献指南](CONTRIBUTING.md) — 提交前检查、文档写作约定与开发规范
