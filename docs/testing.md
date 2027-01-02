@@ -129,7 +129,8 @@ uv run --project backend --locked --env-file .env python -m booklint.agent.probe
 ```
 
 - 退出码 `0` 表示通过，`1` 表示执行或校验失败，`2` 表示配置错误。
-- 支持 `openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。`openai-compatible` 必须显式提供 `base_url`；前四种需填写 `api_key_env`。
+- 支持 `chatgpt`、`openai`、`anthropic`、`google-genai`、`deepseek`、`ollama` 和 `openai-compatible`。`openai-compatible` 必须显式提供 `base_url`；`chatgpt` 使用本地 OAuth 授权，不配置 `api_key_env` 或 `base_url`；`openai`、`anthropic`、`google-genai` 和 `deepseek` 需填写 `api_key_env`。
+- 测试 `chatgpt` 模型时，若已按 Docker 步骤登录，可复用授权卷在容器内运行探针：`docker compose -f compose.yaml -f compose.chatgpt.yaml run --rm --no-deps app python -m booklint.agent.probe --model <id>`；若在宿主机直接运行，需先执行 `uv run --project backend --locked --env-file .env python -m booklint.agent.chatgpt_auth login`（默认读取 `~/.booklint/chatgpt`，可通过 `BOOKLINT_PLAN_DIR` 指定目录）。
 
 ### 2. 单书 Agent 开发演练
 

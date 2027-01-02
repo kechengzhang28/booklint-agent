@@ -155,7 +155,7 @@ pnpm --dir frontend dev
 | `EPUBCHECK_JAR` | 源码模式下指向官方 `epubcheck.jar` | Docker 内置 `5.4.0` |
 | `BOOKLINT_ROOT` | 持久化书库根目录，存放原书与租户 CAS 对象库 | Compose 为 `/data`；源码模式未设置 |
 | `BOOKLINT_CONFIG_DIR` | 模型配置目录（读取 `settings.toml` 和可选 `BOOKLINT.md`） | Compose 为 `/app/config`；源码模式为 `config` |
-| `BOOKLINT_EVAL_CAPTURE` | 本地实验追踪采集等级（由实验框架使用，如 `minimal`、`standard`、`full`） | 未设置 |
+| `BOOKLINT_EVAL_CAPTURE` | 本地实验追踪开关（设为 `enabled` 时启用，由实验框架自动设置） | 未设置 |
 | `DEEPSEEK_API_KEY` 等模型密钥 | Compose 预设转发 `DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`、`BOOKLINT_MODEL_KEY` | 空 |
 
 测试用环境变量（`TEST_DATABASE_URL`、`BOOKLINT_E2E_PORT`）见[测试与回归](/testing)。

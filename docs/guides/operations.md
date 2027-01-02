@@ -3,7 +3,7 @@
 升级至统一工作副本版本前，请先在旧版本完成或取消仍有未发布修改的任务。旧版仅保存批次日志，无法直接作为新的 CAS 草稿恢复。检测到旧日志时任务暂停并显示 `LegacyDraftError`，已发布的书籍版本不受影响。
 
 
-本页说明 Compose 部署下的持久化书库结构、数据库迁移清单（v1–v9）和冷备恢复流程。
+本页说明 Compose 部署下的持久化书库结构、数据库迁移清单（v1–v10）和冷备恢复流程。
 
 ## 持久化工作区结构
 
@@ -22,7 +22,7 @@ Compose 在 `db` 健康后先执行一次性 `migrate` 服务，再启动 `app`�
 
 每个应用进程的书库、会话、SSE 和调度器共享一个 Psycopg 连接池，按需建立连接，默认最多 8 个。借用等待上限为 10 秒。多进程部署按进程数累计，并为迁移和运维预留连接。每次业务事务用 `set_config` 设置事务级租户，连接归还前提交或回滚。应用停机时先停止调度，再关闭连接池。
 
-## 数据库迁移清单（v1–v9）
+## 数据库迁移清单（v1–v10）
 
 已有部署在保留两个数据卷的前提下，执行 `docker compose up -d --build --wait` 即可自动完成增量迁移。升级前建议先暂停写入并对数据库与 `/data` 卷做配套备份。
 
@@ -31,12 +31,13 @@ Compose 在 `db` 健康后先执行一次性 `migrate` 服务，再启动 `app`�
 | `1` | `storage/schema.sql` | 创建 `books`、`book_versions` 表与 RLS 策略 |
 | `2` | `migrate.py` 内联 | 为 `book_versions` 添加可空 `manifest` JSONB 列 |
 | `3` | `storage/sessions.sql` | 创建 `agent_sessions`、`agent_runs` 表与 RLS 策略 |
-| `4` | `storage/context.sql` | 为 `agent_runs` 添加 `compression_model_id`；创建 `book_notes`、`note_operations` 表 |
+| `4` | `storage/context.sql` | 为 `agent_runs` 添加 `compression_model_id`；创建 `book_notes`、`note_operations` 表（历史遗留表，当前 Agent 不再读写） |
 | `5` | `storage/interaction.sql` | 扩展 `agent_runs` 状态约束与交互字段；为 `agent_sessions` 添加 `event_cursor`；创建 `agent_events` 表 |
 | `6` | `storage/delegation.sql` | 为 `agent_runs` 添加 `subagent_model_id`；创建 `agent_limits`、`child_checkpoints` 表 |
 | `7` | `storage/scope.sql` | 为 `books` 添加 `author`、`language`（仅新入库时提取）；为 `agent_sessions` 添加 `selected`；允许 `agent_runs.book_id` 为空以支持多书或纯书目任务 |
 | `8` | `migrate.py` 内联 | 为 `agent_sessions` 添加 `pinned`；为 `agent_runs` 添加 `preferences` |
 | `9` | `storage/usage.sql` | 创建 `agent_model_calls` 表（逐次模型调用用量记录）与 RLS 策略 |
+| `10` | `migrate.py` 内联 | 移除 `agent_runs.book_id` 列（历史单书引用已在 v7 迁移至 `book_ids` 与 `sent_books`） |
 
 本地 `migrate` 同时将受限业务角色 `booklint_app` 配置为 `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`：
 
@@ -76,8 +77,8 @@ uv run --project backend --locked pytest -q backend/tests/storage_e2e.py
 
 | 操作 | 清除范围 | 仍然保留 |
 | --- | --- | --- |
-| 删除书籍 | 书库记录、版本清单、书籍便签和当前引用选择。未结束的任务引用书籍时拒绝删除 | 历史对话、报告、运行记录和其中可能出现的书籍片段。原书归档和 CAS 对象不会随数据库删除立即擦除 |
-| 删除会话 | 会话、任务、任务检查点、子任务检查点、事件、便签操作记录和逐调用用量 | 书籍、已发布版本和书籍便签 |
+| 删除书籍 | 书库记录、版本清单、历史书籍便签和当前引用选择。未结束的任务引用书籍时拒绝删除 | 历史对话、报告、运行记录和其中可能出现的书籍片段。原书归档和 CAS 对象不会随数据库删除立即擦除 |
+| 删除会话 | 会话、任务、任务检查点、子任务检查点、事件、历史便签操作记录和逐调用用量 | 书籍、已发布版本和历史书籍便签 |
 | 完成任务 | 清空主任务检查点 | 最终结果及逐调用用量随会话保留 |
 
 删除书籍后无法通过产品恢复。物理回收必须核对同租户全部存活版本的引用，保留共享对象。备份另行管理，本阶段不启用自动清理。
