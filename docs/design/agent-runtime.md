@@ -37,7 +37,8 @@ flowchart TD
 | --- | --- | --- |
 | **租约认领与续租** | 调度器以 `FOR UPDATE SKIP LOCKED` 认领任务，分配 `45` 秒租约（`LEASE_SECONDS`）并将 `attempts + 1`；执行期间每 `15` 秒心跳续租（`HEARTBEAT`）。 | 所有检查点保存、事件发送与状态更新均通过 `_owned()` 校验 `lease` 与过期时间；失租即抛出 `LostLeaseError` 立即中止本地协程，防止脑裂双写。 |
 | **异常退出的自动接管** | 进程崩溃后，其他调度循环在租约过期后重新认领；若 `attempts >= 3`（`MAX_ATTEMPTS`）则不再重试，直接标为 `paused`（`error = "restart_limit"`）。 | 正常停机时会调用 `release()` 归还 `queued` 并扣回 `attempts - 1`，不消耗重试次数。 |
-| **挂起与重入队** | 每次模型调用前（`before_model`）与图结束后（`after_graph`）核对 `questions`、`access_request`、`instructions` 和 `book_ids`；存在未答阻塞提问或待确认授权则释放租约进入 `waiting`，有未读引导或授权变化则带 `reopen = true` 返回 `queued`。 | 处于 `paused` 的任务收到提问答复**不会**自动唤醒；只有手动 `resume` 后才会恢复（若仍有阻塞提问则转入 `waiting`）。 |
+| **模型调用前检查（`before_model`）** | 每次模型调用前核对 `access_request`、`book_ids` 与阻塞提问（`wait = true`）：无阻塞项时直接返回 `instructions`，由 `context_policy` 注入本次模型调用（**不会重入队**）；命中任一项时以 `reopen = false` 释放租约挂起（存在待确认授权或未答提问进入 `waiting`，仅 `book_ids` 变化返回 `queued`）。 | 处于 `paused` 的任务收到提问答复**不会**自动唤醒；只有手动 `resume` 后才会恢复（若仍有阻塞提问则转入 `waiting`）。 |
+| **图结束后复核（`after_graph`）** | 图产出答复后、进入发布前再次核对：存在待确认授权或**任意**未答提问（包括 `wait = false` 的非阻塞提问）则以 `reopen = true` 进入 `waiting`；存在未读引导（`len(instructions) != seen`）或 `book_ids` 变化则以 `reopen = true` 返回 `queued`。 | `reopen = true` 会让调度器下次认领时从检查点末尾继续推理，避免遗漏图执行末期到达的新指令或未答提问。 |
 | **进入 `publishing` 锁定** | 图生成最终回复且确认无未读指令与未答问题后，事务写入 `checkpoint.publication` 并推送 `publishing: true`。 | 一旦进入 `publishing`，运行中引导与队列提前发送均返回 `409`；若发布中途进程重启，调度器跳过模型推理，按逐书 `deliveries` 回执继续完成剩余书籍。 |
 | **取消连带影响** | 取消已启动任务会清空未发布草稿引用与检查点、取消仍在运行的子任务，并将同会话内尚未启动的后续排队任务标为 `paused`（`error = "predecessor_cancelled"`）。 | 已发布的正式版本不受取消影响。 |
 
