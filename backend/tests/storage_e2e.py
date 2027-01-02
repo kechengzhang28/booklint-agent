@@ -3,6 +3,7 @@
 from toolchain_e2e import (
     CASE,
     commit,
+    ensure_images,
     isolated_stack,
     request,
     source_change,
@@ -25,7 +26,7 @@ def backup(compose):
 
 
 def restore(compose, dump, books):
-    compose("build", "app", "migrate")
+    ensure_images(compose)
     compose("up", "-d", "--wait", "db")
     compose(
         *DB,
