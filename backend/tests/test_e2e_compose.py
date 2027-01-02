@@ -1,8 +1,6 @@
 """Unit tests for Docker Compose image reuse helpers in toolchain_e2e."""
 
-import io
-import json
-import threading
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,10 +8,12 @@ import pytest
 import toolchain_e2e
 
 
-def record_subprocess(monkeypatch):
+def record_subprocess(monkeypatch, *, workers=None):
     calls: list[list[str]] = []
 
     def fake_run(cmd, **_kwargs):
+        if workers and ("stop" in cmd or "down" in cmd):
+            assert workers[-1].poll() == 0, cmd
         calls.append(list(cmd))
         stdout = "127.0.0.1:18080\n" if "port" in cmd else ""
         return SimpleNamespace(stdout=stdout)
@@ -128,157 +128,55 @@ def test_prebuilt_image_mode_keeps_override_for_external_stack(
     assert "--rmi" not in compose_calls[4]
 
 
-class FakeWorkerProcess:
-    def __init__(
-        self, responses: list[toolchain_e2e.WorkerResponse], events: list[str]
-    ):
-        self.events = events
-        self.written: list[str] = []
-        self._responses = [json.dumps(item) + "\n" for item in responses]
-        self._closed = False
-        self.stdin = _RecordingStdin(self.written, self._on_close)
-        self.stdout = io.StringIO("".join(self._responses))
-        self.stderr = io.StringIO("")
-
-    def _on_close(self) -> None:
-        self._closed = True
-        self.events.append("worker_close")
-
-    def poll(self):
-        return 0 if self._closed else None
-
-    def wait(self, timeout=None):
-        self.events.append("worker_wait")
-        return 0
-
-    def terminate(self):
-        self._closed = True
-        self.events.append("worker_terminate")
-
-
-class _RecordingStdin:
-    def __init__(self, sink: list[str], on_close):
-        self._sink = sink
-        self._on_close = on_close
-
-    def write(self, data: str) -> int:
-        self._sink.append(data)
-        return len(data)
-
-    def flush(self) -> None:
-        pass
-
-    def close(self) -> None:
-        self._on_close()
-
-
-def test_persistent_worker_reused_and_closed_before_stop_and_down(
-    monkeypatch, tmp_path_factory
-):
+def test_worker_reuse_and_shutdown(monkeypatch, tmp_path_factory):
+    # Exercise real pipe buffering and process shutdown without starting Docker.
+    script = """
+import json, sys
+for count, line in enumerate(sys.stdin, 1):
+    sys.stderr.write("x" * 262144)
+    print(json.dumps({"result": [count, json.loads(line)]}), flush=True)
+"""
     monkeypatch.delenv(toolchain_e2e.E2E_IMAGE_ENV, raising=False)
-    events: list[str] = []
-    procs: list[FakeWorkerProcess] = []
-    popen_cmds: list[list[str]] = []
+    processes = []
+    calls = record_subprocess(monkeypatch, workers=processes)
+    popen = toolchain_e2e.subprocess.Popen
 
-    def fake_run(cmd, **_kwargs):
-        events.append("run:" + " ".join(cmd[-2:]))
-        stdout = "127.0.0.1:18080\n" if "port" in cmd else ""
-        return SimpleNamespace(stdout=stdout)
-
-    def fake_popen(cmd, **_kwargs):
-        popen_cmds.append(list(cmd))
-        events.append("worker_start")
-        responses = (
-            [{"result": {"ok": 1}}, {"result": {"ok": 2}}]
-            if len(procs) == 0
-            else [{"result": {"ok": 3}}]
-        )
-        proc = FakeWorkerProcess(responses, events)
-        procs.append(proc)
+    def start(cmd, **kwargs):
+        assert cmd[-7:-1] == ["exec", "-T", "app", "python", "-u", "-c"]
+        proc = popen([sys.executable, "-c", script], **kwargs)
+        processes.append(proc)
         return proc
 
-    monkeypatch.setattr(toolchain_e2e.subprocess, "run", fake_run)
-    monkeypatch.setattr(toolchain_e2e.subprocess, "Popen", fake_popen)
-
+    monkeypatch.setattr(toolchain_e2e.subprocess, "Popen", start)
     with toolchain_e2e.isolated_stack(tmp_path_factory) as compose:
         stack = toolchain_e2e.start_stack(compose)
-        assert toolchain_e2e.internal(stack.book("book-a"), "inspect", {}) == {"ok": 1}
-        assert toolchain_e2e.internal(
-            stack.book("book-b"), "search", {"query": "x"}
-        ) == {"ok": 2}
-        assert len(procs) == 1
+        for count, key in enumerate(("a", "b"), 1):
+            params = {"query": key}
+            assert toolchain_e2e.internal(stack.book(key), "search", params) == [
+                count,
+                [key, "search", params],
+            ]
         compose("stop", "app")
-        # A subsequent call after stop spawns a fresh worker, closed before teardown.
-        assert toolchain_e2e.internal(stack.book("book-c"), "check", {}) == {"ok": 3}
-
-    assert len(procs) == 2
-    for cmd in popen_cmds:
-        assert cmd[-7:-1] == ["exec", "-T", "app", "python", "-u", "-c"]
-    assert [json.loads(line) for line in procs[0].written] == [
-        ["book-a", "inspect", {}],
-        ["book-b", "search", {"query": "x"}],
-    ]
-    assert [json.loads(line) for line in procs[1].written] == [
-        ["book-c", "check", {}],
-    ]
-    stop_idx = events.index("run:stop app")
-    assert events.index("worker_close") < stop_idx
-    down_idx = next(i for i, item in enumerate(events) if "rmi local" in item)
-    last_close_idx = len(events) - 1 - events[::-1].index("worker_close")
-    assert last_close_idx < down_idx
+        assert compose.internal("c", "check", {})["result"][0] == 1
+    assert len(processes) == 2
+    assert calls[-2][-2:] == ["stop", "app"]
+    assert "down" in calls[-1]
 
 
-class _BlockingStdout:
-    def __init__(self, release: threading.Event):
-        self._release = release
-        self.closed = False
-
-    def readline(self) -> str:
-        self._release.wait(timeout=2)
-        return ""
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _StallingWorkerProcess:
-    def __init__(self, events: list[str]):
-        self.events = events
-        self._release = threading.Event()
-        self._closed = False
-        self.stdin = _RecordingStdin([], lambda: events.append("stdin_close"))
-        self.stdout = _BlockingStdout(self._release)
-        self.stderr = io.StringIO("")
-
-    def poll(self):
-        return -15 if self._closed else None
-
-    def wait(self, timeout=None):
-        self.events.append("worker_wait")
-        return -15
-
-    def terminate(self):
-        self._closed = True
-        self.events.append("worker_terminate")
-        self._release.set()
-
-
-def test_persistent_worker_times_out_and_terminates_stalled_call(monkeypatch, tmp_path):
-    events: list[str] = []
-    proc = _StallingWorkerProcess(events)
-    monkeypatch.setattr(toolchain_e2e.subprocess, "Popen", lambda *a, **kw: proc)
-
+def test_worker_timeout(tmp_path):
     worker = toolchain_e2e.WorkspaceWorker(
-        lambda: ["docker", "compose", "exec", "-T", "app", "python"],
+        lambda: [sys.executable, "-c", "import time; time.sleep(5)"],
         cwd=tmp_path,
-        env={},
-        timeout=0.05,
+        env=None,
+        timeout=0.2,
     )
-    with pytest.raises(TimeoutError, match="timed out"):
-        worker.call("book-stalled", "check", {})
-
-    assert "worker_terminate" in events
-    assert "stdin_close" in events
-    assert "worker_wait" in events
-    assert proc.stdout.closed
-    assert proc.stderr.closed
+    proc = worker._ensure_process()
+    try:
+        with pytest.raises(TimeoutError, match="timed out"):
+            worker.call("book", "check", {})
+        assert worker._proc is None
+        # A natural exit after sleep returns zero even if the watchdog fired.
+        assert proc.returncode not in (None, 0)
+        assert proc.stdin.closed and proc.stdout.closed
+    finally:
+        worker.close()

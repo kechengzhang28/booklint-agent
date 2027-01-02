@@ -3,21 +3,41 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Each push checks only its own diff. Only supersede runs of the same PR.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - id: select
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: python3 .github/ci_scope.py | tee -a "$GITHUB_OUTPUT"
+
   checks:
+    needs: scope
+    if: needs.scope.outputs.jobs != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:17
+        image: ${{ contains(needs.scope.outputs.jobs, 'backend') && 'postgres:17' || '' }}
         env:
           POSTGRES_PASSWORD: temporary_ci
         ports:
@@ -25,6 +45,7 @@ jobs:
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 5s --health-retries 10
     steps:
       - name: Prepare isolated non-superuser for RLS tests
+        if: contains(needs.scope.outputs.jobs, 'backend')
         env:
           PGPASSWORD: temporary_ci
         run: |
@@ -32,39 +53,52 @@ jobs:
 
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: contains(needs.scope.outputs.jobs, 'frontend') || contains(needs.scope.outputs.jobs, 'docs')
         with:
           node-version: 24
       - uses: pnpm/action-setup@v4
+        if: contains(needs.scope.outputs.jobs, 'frontend') || contains(needs.scope.outputs.jobs, 'docs')
         with:
           version: 11.25.0
+      - name: Build documentation
+        if: contains(needs.scope.outputs.jobs, 'docs')
+        run: |
+          pnpm --dir docs install --frozen-lockfile
+          pnpm --dir docs build
       - uses: astral-sh/setup-uv@v6
+        if: needs.scope.outputs.jobs != 'docs'
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: |
+      - name: Check frontend and serve the built UI
+        if: contains(needs.scope.outputs.jobs, 'frontend')
+        run: |
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend check
           pnpm --dir frontend test
           pnpm --dir frontend build
-      - name: Check evaluation package and public suites offline
+          uv run --project backend --locked python backend/smoke.py
+      - name: Check evaluation package and public suite offline
+        if: contains(needs.scope.outputs.jobs, 'evaluation')
         run: |
           uv sync --project evaluation --locked
           uv run --project evaluation --locked ruff check evaluation
           uv run --project evaluation --locked ruff format --check evaluation
           uv run --project evaluation --locked pytest evaluation/tests -q
           cp config/settings.example.toml config/settings.toml
-          uv run --project evaluation --locked booklint-eval validate smoke
           uv run --project evaluation --locked booklint-eval validate full
           rm config/settings.toml
       - working-directory: backend
+        if: contains(needs.scope.outputs.jobs, 'backend')
         run: |
           uv sync --locked
           uv run ruff check
           uv run ruff format --check
           TEST_DATABASE_URL=postgresql://tester:temporary_test@localhost/postgres uv run pytest -q
-          uv run python smoke.py
 
   docker-e2e:
+    needs: scope
+    if: contains(needs.scope.outputs.jobs, 'docker')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -84,7 +118,16 @@ jobs:
           tags: ${{ env.BOOKLINT_E2E_IMAGE }}
           cache-from: type=gha,scope=docker-e2e
           cache-to: type=gha,mode=max,scope=docker-e2e,ignore-error=true
-      - name: Run lighthouse toolchain against isolated Compose services
-        run: uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py
-      - name: Restore database and complete book volume into a fresh Compose project
-        run: uv run --project backend --locked pytest -q backend/tests/storage_e2e.py
+      - name: Full Docker regression
+        if: contains(needs.scope.outputs.jobs, 'full')
+        run: uv run --project backend --locked pytest -q backend/tests/toolchain_e2e.py backend/tests/storage_e2e.py
+      - name: Representative EPUB regression
+        if: "!contains(needs.scope.outputs.jobs, 'full')"
+        run: |
+          uv run --project backend --locked pytest -q \
+            backend/tests/toolchain_e2e.py::test_lighthouse \
+            backend/tests/toolchain_e2e.py::test_mixed_container_damage \
+            backend/tests/toolchain_e2e.py::test_export_rejects_broken_link
+      - name: Cold restore
+        if: contains(needs.scope.outputs.jobs, 'storage') && !contains(needs.scope.outputs.jobs, 'full')
+        run: uv run --project backend --locked pytest -q backend/tests/storage_e2e.py::test_cold_restore

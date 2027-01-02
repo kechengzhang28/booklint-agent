@@ -26,15 +26,14 @@ Local EPUB inspection and repair app — FastAPI + Python 3.12 backend (`backend
 
 ## Verification
 
-Run before declaring a task done (see `CONTRIBUTING.md`):
-1. `pnpm --dir frontend check`
-2. `pnpm --dir frontend test`
-3. `pnpm --dir frontend build`
-4. `uv run --project backend ruff check`
-5. `uv run --project backend ruff format --check`
-6. `uv run --project backend pytest -q`
-7. `uv run --project backend python backend/smoke.py`
-8. Run the offline evaluation checks in `CONTRIBUTING.md` separately. Root pytest defaults to `backend/tests` only.
+Choose checks by changed area using CONTRIBUTING.md. Combine checks for mixed changes.
+- Prose: review links and examples. For docs/ run the docs build.
+- Frontend: check, test, build, then run backend/smoke.py against the built UI.
+- Backend and prompts: run Ruff and relevant pytest modules. Run the full backend suite for shared changes.
+- Evaluation and cases: run the separate offline evaluation checks. Root pytest only collects backend/tests.
+- EPUB, storage and deployment: exercise affected integration paths. CI runs the Docker suites described in docs/testing.md.
+
+Report checks run and any skips. Run the full CI workflow before release. Never start paid model experiments without explicit authorization.
 
 ## Issue workflow
 
