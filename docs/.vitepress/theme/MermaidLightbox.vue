@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vitepress";
+
+const route = useRoute();
+const dialogRef = ref<HTMLDialogElement | null>(null);
+const closeBtnRef = ref<HTMLButtonElement | null>(null);
 
 const open = ref(false);
 const svgHtml = ref("");
@@ -12,6 +17,8 @@ let dragStartX = 0;
 let dragStartY = 0;
 let originX = 0;
 let originY = 0;
+let previousFocus: HTMLElement | null = null;
+let observer: MutationObserver | null = null;
 
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 4;
@@ -30,11 +37,13 @@ function zoom(delta: number) {
   scale.value = clampScale(scale.value + delta);
 }
 
-function close() {
-  open.value = false;
-  dragging.value = false;
-  svgHtml.value = "";
-  document.body.style.overflow = "";
+function enhanceDiagrams() {
+  const containers = document.querySelectorAll<HTMLElement>(".vp-doc .mermaid");
+  for (const el of containers) {
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    if (!el.hasAttribute("aria-label")) el.setAttribute("aria-label", "查看大图");
+  }
 }
 
 function prepareSvg(source: SVGSVGElement): string {
@@ -51,22 +60,70 @@ function prepareSvg(source: SVGSVGElement): string {
   return clone.outerHTML;
 }
 
+async function openFromContainer(container: Element) {
+  const svg = container.querySelector("svg");
+  if (!svg) return;
+  previousFocus =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : container instanceof HTMLElement
+        ? container
+        : null;
+  svgHtml.value = prepareSvg(svg);
+  resetView();
+  open.value = true;
+  document.body.style.overflow = "hidden";
+  await nextTick();
+  const dialog = dialogRef.value;
+  if (dialog && !dialog.open) {
+    dialog.showModal();
+  }
+  closeBtnRef.value?.focus();
+}
+
+function close() {
+  if (!open.value) return;
+  const dialog = dialogRef.value;
+  if (dialog?.open) {
+    dialog.close();
+  }
+  open.value = false;
+  dragging.value = false;
+  svgHtml.value = "";
+  document.body.style.overflow = "";
+  const target = previousFocus;
+  previousFocus = null;
+  if (target?.isConnected) {
+    target.focus();
+  }
+}
+
+function onDialogClick(event: MouseEvent) {
+  if (event.target === dialogRef.value) {
+    close();
+  }
+}
+
 function onDocumentClick(event: MouseEvent) {
   if (open.value) return;
   const target = event.target as Element | null;
   const container = target?.closest(".vp-doc .mermaid");
   if (!container) return;
-  const svg = container.querySelector("svg");
-  if (!svg) return;
-  svgHtml.value = prepareSvg(svg);
-  resetView();
-  open.value = true;
-  document.body.style.overflow = "hidden";
+  void openFromContainer(container);
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (!open.value) return;
+  if (!open.value) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target as Element | null;
+    const container = target?.closest(".vp-doc .mermaid");
+    if (!container) return;
+    event.preventDefault();
+    void openFromContainer(container);
+    return;
+  }
   if (event.key === "Escape") {
+    event.preventDefault();
     close();
   } else if (event.key === "+" || event.key === "=") {
     zoom(0.25);
@@ -104,27 +161,43 @@ function onPointerUp(event: PointerEvent) {
   (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
 }
 
+watch(
+  () => route.path,
+  async () => {
+    await nextTick();
+    enhanceDiagrams();
+  },
+);
+
 onMounted(() => {
+  enhanceDiagrams();
+  observer = new MutationObserver(() => enhanceDiagrams());
+  observer.observe(document.body, { childList: true, subtree: true });
   document.addEventListener("click", onDocumentClick);
   document.addEventListener("keydown", onKeydown);
 });
 
 onUnmounted(() => {
+  observer?.disconnect();
+  observer = null;
   document.removeEventListener("click", onDocumentClick);
   document.removeEventListener("keydown", onKeydown);
+  if (dialogRef.value?.open) {
+    dialogRef.value.close();
+  }
   document.body.style.overflow = "";
 });
 </script>
 
 <template>
   <Teleport to="body">
-    <div
+    <dialog
       v-if="open"
-      class="mermaid-lightbox-backdrop"
-      role="dialog"
-      aria-modal="true"
+      ref="dialogRef"
+      class="mermaid-lightbox-dialog"
       aria-label="架构图全屏预览"
-      @click.self="close"
+      @click="onDialogClick"
+      @cancel.prevent="close"
     >
       <div class="mermaid-lightbox-panel">
         <div class="mermaid-lightbox-toolbar">
@@ -141,6 +214,7 @@ onUnmounted(() => {
               重置
             </button>
             <button
+              ref="closeBtnRef"
               type="button"
               class="mermaid-lightbox-btn mermaid-lightbox-close"
               @click="close"
@@ -167,19 +241,22 @@ onUnmounted(() => {
           />
         </div>
       </div>
-    </div>
+    </dialog>
   </Teleport>
 </template>
 
 <style scoped>
-.mermaid-lightbox-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
+.mermaid-lightbox-dialog {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+
+.mermaid-lightbox-dialog::backdrop {
   background: rgba(15, 23, 42, 0.72);
   backdrop-filter: blur(4px);
 }
@@ -237,9 +314,12 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.mermaid-lightbox-btn:hover {
+.mermaid-lightbox-btn:hover,
+.mermaid-lightbox-btn:focus-visible {
   border-color: var(--vp-c-brand-1);
   color: var(--vp-c-brand-1);
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 1px;
 }
 
 .mermaid-lightbox-close {

@@ -10,9 +10,15 @@
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.vp-doc .mermaid:hover {
+.vp-doc .mermaid:hover,
+.vp-doc .mermaid:focus-visible {
   border-color: var(--vp-c-brand-1);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+
+.vp-doc .mermaid:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
 }
 
 .vp-doc .mermaid::after {
@@ -26,7 +32,8 @@
   pointer-events: none;
 }
 
-.vp-doc .mermaid:hover::after {
+.vp-doc .mermaid:hover::after,
+.vp-doc .mermaid:focus-visible::after {
   color: var(--vp-c-brand-1);
 }
 
