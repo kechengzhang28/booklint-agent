@@ -8,34 +8,9 @@ const closeBtnRef = ref<HTMLButtonElement | null>(null);
 
 const open = ref(false);
 const svgHtml = ref("");
-const scale = ref(1);
-const offsetX = ref(0);
-const offsetY = ref(0);
-const dragging = ref(false);
 
-let dragStartX = 0;
-let dragStartY = 0;
-let originX = 0;
-let originY = 0;
 let previousFocus: HTMLElement | null = null;
 let observer: MutationObserver | null = null;
-
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 4;
-
-function clampScale(value: number): number {
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(value * 100) / 100));
-}
-
-function resetView() {
-  scale.value = 1;
-  offsetX.value = 0;
-  offsetY.value = 0;
-}
-
-function zoom(delta: number) {
-  scale.value = clampScale(scale.value + delta);
-}
 
 function enhanceDiagrams() {
   const containers = document.querySelectorAll<HTMLElement>(".vp-doc .mermaid");
@@ -70,7 +45,6 @@ async function openFromContainer(container: Element) {
         ? container
         : null;
   svgHtml.value = prepareSvg(svg);
-  resetView();
   open.value = true;
   document.body.style.overflow = "hidden";
   await nextTick();
@@ -88,7 +62,6 @@ function close() {
     dialog.close();
   }
   open.value = false;
-  dragging.value = false;
   svgHtml.value = "";
   document.body.style.overflow = "";
   const target = previousFocus;
@@ -113,52 +86,19 @@ function onDocumentClick(event: MouseEvent) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (!open.value) {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    const target = event.target as Element | null;
-    const container = target?.closest(".vp-doc .mermaid");
-    if (!container) return;
-    event.preventDefault();
-    void openFromContainer(container);
+  if (open.value) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
     return;
   }
-  if (event.key === "Escape") {
-    event.preventDefault();
-    close();
-  } else if (event.key === "+" || event.key === "=") {
-    zoom(0.25);
-  } else if (event.key === "-") {
-    zoom(-0.25);
-  } else if (event.key === "0") {
-    resetView();
-  }
-}
-
-function onWheel(event: WheelEvent) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target as Element | null;
+  const container = target?.closest(".vp-doc .mermaid");
+  if (!container) return;
   event.preventDefault();
-  zoom(event.deltaY < 0 ? 0.15 : -0.15);
-}
-
-function onPointerDown(event: PointerEvent) {
-  if (event.button !== 0) return;
-  dragging.value = true;
-  dragStartX = event.clientX;
-  dragStartY = event.clientY;
-  originX = offsetX.value;
-  originY = offsetY.value;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-}
-
-function onPointerMove(event: PointerEvent) {
-  if (!dragging.value) return;
-  offsetX.value = originX + (event.clientX - dragStartX);
-  offsetY.value = originY + (event.clientY - dragStartY);
-}
-
-function onPointerUp(event: PointerEvent) {
-  if (!dragging.value) return;
-  dragging.value = false;
-  (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+  void openFromContainer(container);
 }
 
 watch(
@@ -195,51 +135,23 @@ onUnmounted(() => {
       v-if="open"
       ref="dialogRef"
       class="mermaid-lightbox-dialog"
-      aria-label="架构图全屏预览"
+      aria-label="架构图预览"
       @click="onDialogClick"
       @cancel.prevent="close"
     >
       <div class="mermaid-lightbox-panel">
         <div class="mermaid-lightbox-toolbar">
-          <span class="mermaid-lightbox-hint">滚轮缩放 · 拖拽平移 · Esc 关闭</span>
-          <div class="mermaid-lightbox-actions">
-            <button type="button" class="mermaid-lightbox-btn" @click="zoom(-0.25)">
-              −
-            </button>
-            <span class="mermaid-lightbox-zoom">{{ Math.round(scale * 100) }}%</span>
-            <button type="button" class="mermaid-lightbox-btn" @click="zoom(0.25)">
-              +
-            </button>
-            <button type="button" class="mermaid-lightbox-btn" @click="resetView">
-              重置
-            </button>
-            <button
-              ref="closeBtnRef"
-              type="button"
-              class="mermaid-lightbox-btn mermaid-lightbox-close"
-              @click="close"
-            >
-              关闭
-            </button>
-          </div>
+          <span class="mermaid-lightbox-hint">按 Esc 或点击空白处关闭</span>
+          <button
+            ref="closeBtnRef"
+            type="button"
+            class="mermaid-lightbox-btn"
+            @click="close"
+          >
+            关闭
+          </button>
         </div>
-        <div
-          class="mermaid-lightbox-stage"
-          :class="{ 'is-dragging': dragging }"
-          @wheel="onWheel"
-          @pointerdown="onPointerDown"
-          @pointermove="onPointerMove"
-          @pointerup="onPointerUp"
-          @pointercancel="onPointerUp"
-        >
-          <div
-            class="mermaid-lightbox-canvas"
-            :style="{
-              transform: `translate(${offsetX}px, ${offsetY}px) scale(${scale})`,
-            }"
-            v-html="svgHtml"
-          />
-        </div>
+        <div class="mermaid-lightbox-stage" v-html="svgHtml" />
       </div>
     </dialog>
   </Teleport>
@@ -289,22 +201,8 @@ onUnmounted(() => {
   color: var(--vp-c-text-2);
 }
 
-.mermaid-lightbox-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mermaid-lightbox-zoom {
-  min-width: 48px;
-  text-align: center;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: var(--vp-c-text-1);
-}
-
 .mermaid-lightbox-btn {
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--vp-c-divider);
   border-radius: 6px;
   background: var(--vp-c-bg);
@@ -322,37 +220,17 @@ onUnmounted(() => {
   outline-offset: 1px;
 }
 
-.mermaid-lightbox-close {
-  margin-left: 4px;
-}
-
 .mermaid-lightbox-stage {
-  position: relative;
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  cursor: grab;
-  user-select: none;
-  touch-action: none;
   padding: 24px;
+  overflow: auto;
 }
 
-.mermaid-lightbox-stage.is-dragging {
-  cursor: grabbing;
-}
-
-.mermaid-lightbox-canvas {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transform-origin: center center;
-}
-
-.mermaid-lightbox-canvas :deep(svg) {
+.mermaid-lightbox-stage :deep(svg) {
   width: 100%;
   height: 100%;
   object-fit: contain;
