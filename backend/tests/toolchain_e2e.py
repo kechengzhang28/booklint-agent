@@ -4,12 +4,14 @@ import json
 import os
 import secrets
 import subprocess
+import threading
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from typing import Any, TypedDict
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -23,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases" / "synthetic" / "001-lighthouse"
 INPUT = CASE / "samples" / "input" / "input.epub"
 E2E_IMAGE_ENV = "BOOKLINT_E2E_IMAGE"
+WORKER_CALL_TIMEOUT_SECONDS = 600
 WORKER_STOP_TIMEOUT_SECONDS = 15
 WORKER_KILL_TIMEOUT_SECONDS = 5
 WORKER_SCRIPT = (Path(__file__).with_name("fixtures") / "workspace_call.py").read_text(
@@ -30,13 +33,27 @@ WORKER_SCRIPT = (Path(__file__).with_name("fixtures") / "workspace_call.py").rea
 )
 
 
+class WorkerResponse(TypedDict, total=False):
+    result: Any
+    error: str
+    detail: str
+
+
 class WorkspaceWorker:
     """Reuse one docker exec Python process and DB pool per isolated Compose stack."""
 
-    def __init__(self, command_factory: Callable[[], list[str]], *, cwd: Path, env):
+    def __init__(
+        self,
+        command_factory: Callable[[], list[str]],
+        *,
+        cwd: Path,
+        env,
+        timeout: float = WORKER_CALL_TIMEOUT_SECONDS,
+    ):
         self._command_factory = command_factory
         self._cwd = cwd
         self._env = env
+        self._timeout = timeout
         self._proc: subprocess.Popen[str] | None = None
 
     def _ensure_process(self) -> subprocess.Popen[str]:
@@ -54,12 +71,30 @@ class WorkspaceWorker:
             )
         return self._proc
 
-    def call(self, key: str, name: str, params: dict) -> dict:
+    def call(self, key: str, name: str, params: dict[str, Any]) -> WorkerResponse:
         proc = self._ensure_process()
         assert proc.stdin is not None and proc.stdout is not None
-        proc.stdin.write(json.dumps([key, name, params]) + "\n")
-        proc.stdin.flush()
-        line = proc.stdout.readline()
+        timed_out = threading.Event()
+
+        def on_timeout() -> None:
+            timed_out.set()
+            with suppress(OSError):
+                proc.terminate()
+
+        watchdog = threading.Timer(self._timeout, on_timeout)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            proc.stdin.write(json.dumps([key, name, params]) + "\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+        finally:
+            watchdog.cancel()
+        if timed_out.is_set():
+            self.close()
+            raise TimeoutError(
+                f"workspace worker timed out after {self._timeout}s calling {name}"
+            )
         if not line:
             stderr = proc.stderr.read() if proc.stderr is not None else ""
             code = proc.poll()

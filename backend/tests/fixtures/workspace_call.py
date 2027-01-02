@@ -2,6 +2,7 @@
 
 import json
 import sys
+from typing import Any, TypedDict
 
 from lxml.etree import XMLSyntaxError
 
@@ -9,6 +10,12 @@ from booklint.library import create_workspace, current_tenant
 from booklint.storage import VersionConflictError
 from booklint.tools import TOOLS, run_tool
 from booklint.tools.revisions import Batch, BookContext, commit_edits
+
+
+class WorkerResponse(TypedDict, total=False):
+    result: Any
+    error: str
+    detail: str
 
 
 def main():
@@ -23,6 +30,7 @@ def main():
                 continue
             key, name, params = json.loads(raw)
             book = BookContext(space, tenant, key)
+            payload: WorkerResponse
             try:
                 if name == "commit":
                     result = commit_edits(book, Batch.model_validate(params))

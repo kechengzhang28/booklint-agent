@@ -2,9 +2,11 @@
 
 import io
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import toolchain_e2e
 
 
@@ -127,7 +129,9 @@ def test_prebuilt_image_mode_keeps_override_for_external_stack(
 
 
 class FakeWorkerProcess:
-    def __init__(self, responses: list[dict], events: list[str]):
+    def __init__(
+        self, responses: list[toolchain_e2e.WorkerResponse], events: list[str]
+    ):
         self.events = events
         self.written: list[str] = []
         self._responses = [json.dumps(item) + "\n" for item in responses]
@@ -222,3 +226,59 @@ def test_persistent_worker_reused_and_closed_before_stop_and_down(
     down_idx = next(i for i, item in enumerate(events) if "rmi local" in item)
     last_close_idx = len(events) - 1 - events[::-1].index("worker_close")
     assert last_close_idx < down_idx
+
+
+class _BlockingStdout:
+    def __init__(self, release: threading.Event):
+        self._release = release
+        self.closed = False
+
+    def readline(self) -> str:
+        self._release.wait(timeout=2)
+        return ""
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _StallingWorkerProcess:
+    def __init__(self, events: list[str]):
+        self.events = events
+        self._release = threading.Event()
+        self._closed = False
+        self.stdin = _RecordingStdin([], lambda: events.append("stdin_close"))
+        self.stdout = _BlockingStdout(self._release)
+        self.stderr = io.StringIO("")
+
+    def poll(self):
+        return -15 if self._closed else None
+
+    def wait(self, timeout=None):
+        self.events.append("worker_wait")
+        return -15
+
+    def terminate(self):
+        self._closed = True
+        self.events.append("worker_terminate")
+        self._release.set()
+
+
+def test_persistent_worker_times_out_and_terminates_stalled_call(monkeypatch, tmp_path):
+    events: list[str] = []
+    proc = _StallingWorkerProcess(events)
+    monkeypatch.setattr(toolchain_e2e.subprocess, "Popen", lambda *a, **kw: proc)
+
+    worker = toolchain_e2e.WorkspaceWorker(
+        lambda: ["docker", "compose", "exec", "-T", "app", "python"],
+        cwd=tmp_path,
+        env={},
+        timeout=0.05,
+    )
+    with pytest.raises(TimeoutError, match="timed out"):
+        worker.call("book-stalled", "check", {})
+
+    assert "worker_terminate" in events
+    assert "stdin_close" in events
+    assert "worker_wait" in events
+    assert proc.stdout.closed
+    assert proc.stderr.closed
