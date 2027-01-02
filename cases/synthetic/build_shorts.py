@@ -60,8 +60,11 @@ def publication(slug, title, chapters, *, css="", lang="zh-CN"):
 def write(path, files):
     with ZipFile(path, "w") as book:
         for name, text in files.items():
+            info = ZipInfo(name)
+            # Match the published archives even when building on Unix.
+            info.create_system = 0
             book.writestr(
-                ZipInfo(name),
+                info,
                 text,
                 compress_type=0 if name == "mimetype" else ZIP_DEFLATED,
             )

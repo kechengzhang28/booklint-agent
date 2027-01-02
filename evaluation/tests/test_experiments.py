@@ -52,6 +52,19 @@ def test_benchmark_covers_all_proofreading_books_once():
         )
 
 
+def test_epub_hash_is_platform_independent(tmp_path, monkeypatch):
+    import runpy
+    import sys
+
+    write = runpy.run_path(str(books.CASES / "synthetic/build_shorts.py"))["write"]
+    files = {"mimetype": "application/epub+zip", "chapter.xhtml": "<p>正文</p>"}
+    for platform in ("win32", "linux"):
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "platform", platform)
+            write(tmp_path / platform, files)
+    assert (tmp_path / "win32").read_bytes() == (tmp_path / "linux").read_bytes()
+
+
 def test_synthetic_answer_keys():
     for original in (books.CASES / "synthetic").glob("*/original.epub"):
         for source in original.parent.rglob("*.epub"):
