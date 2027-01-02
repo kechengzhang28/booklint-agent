@@ -13,12 +13,17 @@ def checks(path):
         (".github/ISSUE_TEMPLATE/", ".github/PULL_REQUEST_TEMPLATE.md")
     ):
         return set()
+    if path in {
+        "frontend/package.json",
+        "frontend/pnpm-lock.yaml",
+        "evaluation/pyproject.toml",
+    }:
+        return ALL
+    if path == "config/settings.example.toml":
+        return {"backend", "evaluation"}
     if path.startswith("frontend/"):
         return {"frontend"}
-    if (
-        path.startswith(("evaluation/", "config/"))
-        and path != "evaluation/pyproject.toml"
-    ):
+    if path.startswith(("evaluation/", "config/")):
         return {"evaluation"}
     if path.startswith(
         ("backend/src/booklint/agent/", "backend/src/booklint/scheduler/")

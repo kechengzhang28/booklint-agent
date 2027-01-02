@@ -168,5 +168,12 @@ def test_worker_timeout(tmp_path):
         env=None,
         timeout=0.2,
     )
-    with pytest.raises(TimeoutError, match="timed out"):
-        worker.call("book", "check", {})
+    proc = worker._ensure_process()
+    try:
+        with pytest.raises(TimeoutError, match="timed out"):
+            worker.call("book", "check", {})
+        assert worker._proc is None
+        assert proc.returncode is not None
+        assert proc.stdin.closed and proc.stdout.closed
+    finally:
+        worker.close()
