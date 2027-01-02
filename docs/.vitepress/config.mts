@@ -1,66 +1,69 @@
 import { defineConfig } from "vitepress";
+import { withMermaid } from "vitepress-plugin-mermaid";
 
-export default defineConfig({
-  lang: "zh-CN",
-  title: "booklint-agent",
-  description: "本地 EPUB 检查与修复应用文档",
-  base: "/booklint-agent/",
-  themeConfig: {
-    search: {
-      provider: "local",
+export default withMermaid(
+  defineConfig({
+    lang: "zh-CN",
+    title: "booklint-agent",
+    description: "本地 EPUB 检查与修复应用文档",
+    base: "/booklint-agent/",
+    themeConfig: {
+      search: {
+        provider: "local",
+      },
+      nav: [
+        { text: "快速开始", link: "/getting-started" },
+        { text: "接口与工具", link: "/reference/tools" },
+        { text: "架构", link: "/architecture" },
+        { text: "测试", link: "/testing" },
+      ],
+      sidebar: [
+        {
+          text: "入门",
+          items: [
+            { text: "快速开始", link: "/getting-started" },
+            { text: "核心概念", link: "/concepts" },
+          ],
+        },
+        {
+          text: "使用指南",
+          items: [
+            { text: "端到端修复流程", link: "/guides/repair-workflow" },
+            { text: "运维、备份与恢复", link: "/guides/operations" },
+          ],
+        },
+        {
+          text: "参考手册",
+          items: [
+            { text: "HTTP 接口", link: "/reference/http-api" },
+            { text: "书库工具", link: "/reference/tools" },
+            { text: "模型工具适配层", link: "/reference/agent-tools" },
+          ],
+        },
+        {
+          text: "架构与测试",
+          items: [
+            { text: "后端与项目架构", link: "/architecture" },
+            { text: "测试与回归", link: "/testing" },
+          ],
+        },
+      ],
+      socialLinks: [
+        {
+          icon: "github",
+          link: "https://github.com/kechengzhang28/booklint-agent",
+        },
+      ],
+      outline: {
+        label: "本页目录",
+      },
+      docFooter: {
+        prev: "上一页",
+        next: "下一页",
+      },
+      lastUpdated: {
+        text: "最后更新",
+      },
     },
-    nav: [
-      { text: "快速开始", link: "/getting-started" },
-      { text: "接口与工具", link: "/reference/tools" },
-      { text: "架构", link: "/architecture" },
-      { text: "测试", link: "/testing" },
-    ],
-    sidebar: [
-      {
-        text: "入门",
-        items: [
-          { text: "快速开始", link: "/getting-started" },
-          { text: "核心概念", link: "/concepts" },
-        ],
-      },
-      {
-        text: "使用指南",
-        items: [
-          { text: "端到端修复流程", link: "/guides/repair-workflow" },
-          { text: "运维、备份与恢复", link: "/guides/operations" },
-        ],
-      },
-      {
-        text: "参考手册",
-        items: [
-          { text: "HTTP 接口", link: "/reference/http-api" },
-          { text: "书库工具", link: "/reference/tools" },
-          { text: "模型工具适配层", link: "/reference/agent-tools" },
-        ],
-      },
-      {
-        text: "架构与测试",
-        items: [
-          { text: "后端与项目架构", link: "/architecture" },
-          { text: "测试与回归", link: "/testing" },
-        ],
-      },
-    ],
-    socialLinks: [
-      {
-        icon: "github",
-        link: "https://github.com/kechengzhang28/booklint-agent",
-      },
-    ],
-    outline: {
-      label: "本页目录",
-    },
-    docFooter: {
-      prev: "上一页",
-      next: "下一页",
-    },
-    lastUpdated: {
-      text: "最后更新",
-    },
-  },
-});
+  }),
+);
