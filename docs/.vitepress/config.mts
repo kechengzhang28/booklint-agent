@@ -1,7 +1,7 @@
 import { defineConfig } from "vitepress";
 import { withMermaid } from "vitepress-plugin-mermaid";
 
-export default withMermaid(
+const config = withMermaid(
   defineConfig({
     lang: "zh-CN",
     title: "booklint-agent",
@@ -67,3 +67,14 @@ export default withMermaid(
     },
   }),
 );
+
+// pnpm keeps Mermaid's transitive packages out of the root node_modules; pre-bundle mermaid directly.
+config.vite = {
+  ...config.vite,
+  optimizeDeps: {
+    ...config.vite?.optimizeDeps,
+    include: ["mermaid"],
+  },
+};
+
+export default config;
