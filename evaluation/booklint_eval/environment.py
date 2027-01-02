@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 import time
@@ -27,9 +28,16 @@ def identifier_for(folder):
 def compose(folder, *args):
     if not re.fullmatch("[0-9a-f]{16}", identifier_for(folder)):
         raise ValueError("invalid project")
-    return docker(
-        "compose", "-f", "compose.yaml", "-p", "ble-" + identifier_for(folder), *args
-    )
+    files = ["-f", "compose.yaml"]
+    manifest = folder / "manifest.json"
+    if manifest.exists() and any(
+        m["provider"] == "chatgpt"
+        for m in json.loads(manifest.read_text(encoding="utf8"))
+        .get("models", {})
+        .values()
+    ):
+        files.extend(["-f", "compose.chatgpt.yaml"])
+    return docker("compose", *files, "-p", "ble-" + identifier_for(folder), *args)
 
 
 def prepare(folder):

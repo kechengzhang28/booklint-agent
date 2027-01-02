@@ -55,6 +55,12 @@ tasks:
 
 `rerun <目录名>` 在新目录执行原清单，附加 `--failed` 只复跑 failed、timeout 和 interrupted。输入哈希与答案快照固定，代码和部署模型按当前环境解析。无自动重试。
 
+## ChatGPT 订阅与缓存诊断
+
+按[本地订阅配置](../docs/getting-started.md)完成登录。仅当实验清单中有 `chatgpt` 模型时，评测容器才会挂载外部授权卷。只在主 Agent 使用订阅时，请在实验的 `models` 中分别指定 `main`、`subagent` 和 `compression`，避免后两者默认跟随主模型。
+
+`trace.jsonl` 的 `model.prefix` 事件按同一客户端的 `run` 分组，`request` 从 1 开始。对比最终请求中 `input` 的前后条目数（`previous`、`current`）和开头连续一致的条目数（`common`）。`options_unchanged` 表示工具定义等其他请求参数是否与前次一致，首轮为空。这些计数无法证明服务端命中缓存，实际命中量见 `model.usage`。该诊断不写入正文、哈希值或认证信息，已有完整评测轨迹仍须保密。
+
 ## 本地数据
 
 实验目录包含 manifest.json、state.json、results.jsonl 以及可选的 answers/。每次运行在 runs/ 下保存 progress.json、events.jsonl（业务事件及对话快照）、trace.jsonl（消息字典、调用与用量）和 books/ 下的逐书结果。可用 `booklint.agent.local_trace.records(path)` 顺序还原追踪。仅在字节变化时另存 output.epub。文本命中只是核对线索，最终质量由人工判断。
