@@ -55,18 +55,24 @@ def test_benchmark_covers_all_proofreading_books_once():
 def test_epub_hash_is_platform_independent(tmp_path, monkeypatch):
     import runpy
     import sys
+    from zipfile import ZipFile
 
     write = runpy.run_path(str(books.CASES / "synthetic/build_shorts.py"))["write"]
-    files = {"mimetype": "application/epub+zip", "chapter.xhtml": "<p>正文</p>"}
+    fixture = config.source("004-warehouse")
+    with ZipFile(fixture) as archive:
+        files = {name: archive.read(name).decode() for name in archive.namelist()}
     for platform in ("win32", "linux"):
         with monkeypatch.context() as patch:
             patch.setattr(sys, "platform", platform)
             write(tmp_path / platform, files)
-    assert (tmp_path / "win32").read_bytes() == (tmp_path / "linux").read_bytes()
+    published = fixture.read_bytes()
+    assert (tmp_path / "win32").read_bytes() == published
+    assert (tmp_path / "linux").read_bytes() == published
 
 
 def test_synthetic_answer_keys():
     for original in (books.CASES / "synthetic").glob("*/original.epub"):
+        assert books.metadata(original.parent)
         for source in original.parent.rglob("*.epub"):
             items = books.answers(source)
             if not items:
@@ -105,6 +111,13 @@ def test_protected_text_and_report_are_separate(tmp_path):
     assert result["report_review"] == report.original
     assert result["summary_match"] is True
     assert "005-motives" in runner.snapshots({"hashes": {"005-motives": None}})
+
+    removed = tmp_path / "removed.epub"
+    with ZipFile(path) as before, ZipFile(removed, "w") as after:
+        for name in before.namelist():
+            if name != report.path:
+                after.writestr(name, before.read(name))
+    assert match(path, removed.read_bytes(), [report])[0]["status"] == "changed"
 
 
 def test_cli(monkeypatch):
@@ -267,7 +280,23 @@ def test_descriptive_answer_and_validation(tmp_path, monkeypatch):
     books.save(answer, {"errors": [entry]})
     assert evidence(path, data) == [dict(entry, status="unknown", summary_match=None)]
     assert make_plan(tmp_path, "book:typo")["hashes"]
-    for invalid in [[entry, entry], [dict(entry, confirmed=True)], [{"type": "typo"}]]:
+    for invalid in [
+        [entry, entry],
+        [dict(entry, confirmed=True)],
+        [{"type": "typo"}],
+        [dict(entry, action="keep")],
+        [
+            dict(
+                entry,
+                action="report",
+                path="a.xhtml",
+                original="x",
+                expected=["y"],
+            )
+        ],
+        [dict(entry, action="repair", path="a.xhtml", original="x")],
+        [dict(entry, action="repair", path="a.xhtml", original="x", expected=[])],
+    ]:
         books.save(answer, {"errors": invalid})
         with pytest.raises(ValueError):
             make_plan(tmp_path, "book:typo")

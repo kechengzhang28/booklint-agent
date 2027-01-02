@@ -75,7 +75,7 @@ docker compose -f compose.yaml -f compose.chatgpt.yaml up -d --build
 
 在「书籍管理」导入 `cases/synthetic/002-station/samples/input/input.epub`，选中它并发起对话。选择「仅检查」并发送「帮我检查目录链接」。需要修复时切换为「允许修复」，再要求修复失效链接。完成后查看修改、下载或恢复版本。
 
-仓库内两套公开样书的用途：
+两套常用入门样书的用途（完整 16 本合成书库见仓库 `cases/synthetic/README.md`）：
 
 - `cases/synthetic/002-station/samples/input/input.epub`：极简双章合成书，含断链和重复字，适合快速验证对话与实验套件。
 - `cases/synthetic/001-lighthouse/samples/input/input.epub`：带封面与 15 处植入问题的《灯塔来信》，适合走通[端到端修复流程](./guides/repair-workflow.md)与工具链测试。

@@ -82,8 +82,8 @@ jobs:
         if: contains(needs.scope.outputs.jobs, 'evaluation')
         run: |
           uv sync --project evaluation --locked
-          uv run --project evaluation --locked ruff check evaluation
-          uv run --project evaluation --locked ruff format --check evaluation
+          uv run --project evaluation --locked ruff check evaluation cases/synthetic
+          uv run --project evaluation --locked ruff format --check evaluation cases/synthetic
           uv run --project evaluation --locked pytest evaluation/tests -q
           cp config/settings.example.toml config/settings.toml
           uv run --project evaluation --locked booklint-eval validate benchmark

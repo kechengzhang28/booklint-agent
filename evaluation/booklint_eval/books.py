@@ -71,12 +71,18 @@ class Answer(BaseModel):
     action: Literal["repair", "keep", "report"] | None = None
 
     @model_validator(mode="after")
-    def protected_anchor(self):
+    def action_fields(self):
         if self.action in ("keep", "report") and (
             not self.path or not self.original or self.expected is not None
         ):
             raise ValueError(
                 "Protected entries require path and original without replacements"
+            )
+        if self.action == "repair" and (
+            not self.path or not self.original or not self.expected
+        ):
+            raise ValueError(
+                "Repair entries require path, original, and at least one replacement"
             )
         return self
 

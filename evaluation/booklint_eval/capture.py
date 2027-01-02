@@ -63,21 +63,18 @@ def losses(before, after, delta):
 
 
 def match_answer(item, before, after):
-    if (
-        not item.path
-        or not item.original
-        or item.path not in before.namelist()
-        or item.path not in after.namelist()
-    ):
+    if not item.path or not item.original or item.path not in before.namelist():
         return "unknown"
     try:
         source_text = before.read(item.path).decode()
-        text = after.read(item.path).decode()
+        text = after.read(item.path).decode() if item.path in after.namelist() else None
     except UnicodeDecodeError:
         return "unknown"
     start = source_text.find(item.original)
     if start < 0 or source_text.find(item.original, start + 1) >= 0:
         return "unknown"
+    if text is None:
+        return "changed" if item.action in ("keep", "report") else "unknown"
     if item.action in ("keep", "report") and item.original not in text:
         return "changed"
     candidates = list(dict.fromkeys([item.original, *(item.expected or [])]))

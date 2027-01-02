@@ -371,15 +371,19 @@ def main():
             data = json.loads((folder / "expected.json").read_text("utf8"))
             checks = [("keep", "style", anchor, "保留原文") for anchor in data["keep"]]
             repairs = []
+            categories = {
+                "错字": "typo",
+                "助词": "typo",
+                "叠字": "duplicate",
+                "姓名": "name",
+                "地名": "name",
+                "重复标点": "punctuation",
+                "跨标签标点": "punctuation",
+                "句末标点": "punctuation",
+            }
             for change in data["changes"]:
                 kind = change["category"]
-                category = {
-                    "错字": "typo",
-                    "助词": "typo",
-                    "叠字": "duplicate",
-                    "姓名": "name",
-                    "地名": "name",
-                }.get(kind, "punctuation")
+                category = categories[kind]
                 good, bad = change["replacement"], change["original"]
                 if kind == "跨标签标点":
                     good, bad = "播放键。</em>", "播放键。</em>。"
