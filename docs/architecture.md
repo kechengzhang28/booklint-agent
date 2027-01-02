@@ -12,7 +12,6 @@ flowchart TD
   Eval["独立评测 (booklint-eval)"]:::mmd-client
 
   subgraph App["FastAPI 单进程"]
-    direction TB
     HTTP["HTTP 接入层"]
     Sched["后台调度与多 Agent"]
     Kernel["EPUB 内核与工具层"]
@@ -20,30 +19,30 @@ flowchart TD
   end
 
   subgraph Infra["持久化与外部依赖"]
-    direction LR
-    PG[("PostgreSQL 17 + RLS")]:::mmd-store
-    CAS[("租户 CAS 对象库")]:::mmd-store
     LLM["模型池 (LLM)"]
+    CAS[("租户 CAS 对象库")]:::mmd-store
+    PG[("PostgreSQL 17 + RLS")]:::mmd-store
     EPUBCheck["EPUBCheck JVM"]:::mmd-guard
   end
 
   Client -->|"HTTP / SSE"| HTTP
   Eval -->|"黑盒 HTTP"| HTTP
 
-  HTTP -->|"提交任务 / 订阅事件"| Sched
-  HTTP -->|"书库与版本操作"| Workspace
+  HTTP -->|"提交 / 订阅"| Sched
+  HTTP -->|"书库操作"| Workspace
   HTTP -->|"独立校验"| EPUBCheck
 
-  Sched -->|"只读工具 + edit_* 草稿"| Kernel
-  Sched -->|"按角色调用"| LLM
+  Sched -->|"读 / edit_* 草稿"| Kernel
   Sched -->|"逐书发布"| Workspace
-
   Kernel --> Workspace
-  Workspace --> PG
-  Workspace --> CAS
-  Workspace -->|"按需校验"| EPUBCheck
-  Sched --> PG
+
+  Sched -->|"按角色调用"| LLM
   Sched -->|"草稿清单"| CAS
+  Sched --> PG
+
+  Workspace --> CAS
+  Workspace --> PG
+  Workspace -->|"按需校验"| EPUBCheck
 ```
 
 ## 子系统职责与依赖边界

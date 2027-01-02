@@ -12,7 +12,7 @@ const config = withMermaid(
       layout: "elk",
       elk: {
         mergeEdges: false,
-        nodePlacementStrategy: "BRANDES_KOEPF",
+        nodePlacementStrategy: "NETWORK_SIMPLEX",
       },
       flowchart: {
         htmlLabels: true,
