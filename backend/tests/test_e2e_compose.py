@@ -1,0 +1,124 @@
+"""Unit tests for Docker Compose image reuse helpers in toolchain_e2e."""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import toolchain_e2e
+
+
+def record_subprocess(monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(list(cmd))
+        stdout = "127.0.0.1:18080\n" if "port" in cmd else ""
+        return SimpleNamespace(stdout=stdout)
+
+    monkeypatch.setattr(toolchain_e2e.subprocess, "run", fake_run)
+    return calls
+
+
+def compose_files(cmd: list[str]) -> list[str]:
+    return [cmd[idx + 1] for idx, token in enumerate(cmd) if token == "-f"]
+
+
+def test_default_local_mode_builds_and_removes_local_images(
+    monkeypatch, tmp_path_factory
+):
+    monkeypatch.delenv(toolchain_e2e.E2E_IMAGE_ENV, raising=False)
+    calls = record_subprocess(monkeypatch)
+
+    with toolchain_e2e.isolated_stack(tmp_path_factory) as compose:
+        toolchain_e2e.ensure_images(compose)
+        stack = toolchain_e2e.start_stack(compose)
+        assert stack.address == "http://127.0.0.1:18080/api/books"
+
+    assert all(cmd[:3] != ["docker", "image", "inspect"] for cmd in calls)
+    for cmd in calls:
+        assert compose_files(cmd) == [str(toolchain_e2e.ROOT / "compose.yaml")]
+
+    assert calls[0][-3:] == ["build", "app", "migrate"]
+    assert calls[1][-6:] == ["up", "--build", "-d", "--wait", "--wait-timeout", "120"]
+    assert calls[2][-3:] == ["port", "app", "8000"]
+    assert calls[3][-4:] == ["down", "--volumes", "--rmi", "local"]
+
+
+def test_prebuilt_image_mode_reuses_image_and_skips_rmi(monkeypatch, tmp_path_factory):
+    image = "booklint-ci:e2e"
+    monkeypatch.setenv(toolchain_e2e.E2E_IMAGE_ENV, image)
+    calls = record_subprocess(monkeypatch)
+
+    with toolchain_e2e.isolated_stack(tmp_path_factory) as compose:
+        toolchain_e2e.ensure_images(compose)
+        toolchain_e2e.start_stack(compose)
+
+    assert calls[0] == ["docker", "image", "inspect", image]
+    compose_calls = calls[1:]
+    assert len(compose_calls) == 3
+
+    files = compose_files(compose_calls[0])
+    assert len(files) == 2
+    assert files[0] == str(toolchain_e2e.ROOT / "compose.yaml")
+    override = Path(files[1])
+    assert override.name == "image.override.yaml"
+    assert override.read_text(encoding="utf8") == (
+        'services:\n  migrate:\n    image: "booklint-ci:e2e"\n'
+        '  app:\n    image: "booklint-ci:e2e"\n'
+    )
+
+    for cmd in compose_calls:
+        assert compose_files(cmd) == files
+
+    assert compose_calls[0][-6:] == [
+        "up",
+        "--no-build",
+        "-d",
+        "--wait",
+        "--wait-timeout",
+        "120",
+    ]
+    assert compose_calls[1][-3:] == ["port", "app", "8000"]
+    assert compose_calls[2][-2:] == ["down", "--volumes"]
+    assert "--rmi" not in compose_calls[2]
+
+
+def test_prebuilt_image_mode_keeps_override_for_external_stack(
+    monkeypatch, tmp_path_factory
+):
+    image = "booklint-ci:e2e"
+    monkeypatch.setenv(toolchain_e2e.E2E_IMAGE_ENV, image)
+    calls = record_subprocess(monkeypatch)
+
+    with toolchain_e2e.isolated_stack(tmp_path_factory, external=True) as compose:
+        toolchain_e2e.start_stack(compose)
+
+    assert calls[0] == ["docker", "image", "inspect", image]
+    compose_calls = calls[1:]
+    override_path = compose_files(compose_calls[0])[1]
+
+    assert compose_files(compose_calls[0]) == [
+        str(toolchain_e2e.ROOT / "compose.yaml"),
+        override_path,
+    ]
+    assert compose_files(compose_calls[1]) == [
+        str(toolchain_e2e.ROOT / "compose.yaml"),
+        override_path,
+    ]
+    assert compose_files(compose_calls[2]) == [
+        str(toolchain_e2e.ROOT / "compose.external.yaml"),
+        override_path,
+    ]
+    assert compose_calls[2][-6:] == [
+        "up",
+        "--no-build",
+        "-d",
+        "--wait",
+        "--wait-timeout",
+        "120",
+    ]
+    assert compose_files(compose_calls[4]) == [
+        str(toolchain_e2e.ROOT / "compose.yaml"),
+        override_path,
+    ]
+    assert compose_calls[4][-2:] == ["down", "--volumes"]
+    assert "--rmi" not in compose_calls[4]

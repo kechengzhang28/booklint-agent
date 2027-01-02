@@ -22,25 +22,66 @@ from lxml import etree
 ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases" / "synthetic" / "001-lighthouse"
 INPUT = CASE / "samples" / "input" / "input.epub"
+E2E_IMAGE_ENV = "BOOKLINT_E2E_IMAGE"
+
+
+def prebuilt_image() -> str | None:
+    return os.environ.get(E2E_IMAGE_ENV, "").strip() or None
+
+
+def write_image_override(directory: Path, image: str) -> Path:
+    override_file = directory / "image.override.yaml"
+    quoted = json.dumps(image)
+    override_file.write_text(
+        f"services:\n  migrate:\n    image: {quoted}\n  app:\n    image: {quoted}\n",
+        encoding="utf8",
+    )
+    return override_file
+
+
+def verify_prebuilt_image(image: str) -> None:
+    # Fail fast instead of falling back to a registry pull when the image tag is wrong.
+    subprocess.run(
+        ["docker", "image", "inspect", image],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=30,
+    )
+
+
+def ensure_images(compose: Callable) -> None:
+    # CI prebuilds and loads the shared image once via Buildx; local runs build on demand.
+    if prebuilt_image() is None:
+        compose("build", "app", "migrate")
 
 
 @contextmanager
 def isolated_stack(tmp_path_factory, *, external=False):
     # Never inherit the developer's project, credentials, host port or data volumes.
-    env_file = tmp_path_factory.mktemp("compose") / "empty.env"
+    compose_dir = tmp_path_factory.mktemp("compose")
+    env_file = compose_dir / "empty.env"
     env_file.touch()
+    image = prebuilt_image()
+    override_file = None
+    if image is not None:
+        verify_prebuilt_image(image)
+        override_file = write_image_override(compose_dir, image)
     manifest = "compose.yaml"
     project = "booklint-e2e-" + uuid4().hex[:12]
 
     def compose(*args, capture=False, binary=False, payload=None):
+        files = ["-f", str(ROOT / manifest)]
+        if override_file is not None:
+            files.extend(["-f", str(override_file)])
         return subprocess.run(
             [
                 "docker",
                 "compose",
                 "--env-file",
                 str(env_file),
-                "-f",
-                str(ROOT / manifest),
+                *files,
                 "-p",
                 project,
                 *args,
@@ -86,7 +127,11 @@ def isolated_stack(tmp_path_factory, *, external=False):
         yield compose
     finally:
         manifest = "compose.yaml"
-        compose("down", "--volumes", "--rmi", "local")
+        if override_file is not None:
+            # Preserve the shared prebuilt image for subsequent stacks such as storage_e2e.py.
+            compose("down", "--volumes")
+        else:
+            compose("down", "--volumes", "--rmi", "local")
 
 
 @dataclass(frozen=True)
@@ -99,7 +144,9 @@ class Stack:
 
 
 def start_stack(compose):
-    compose("up", "--build", "-d", "--wait", "--wait-timeout", "120")
+    # Fail fast instead of silently triggering a cold Compose build when a prebuilt image is set.
+    build_flag = "--no-build" if prebuilt_image() else "--build"
+    compose("up", build_flag, "-d", "--wait", "--wait-timeout", "120")
     address = compose("port", "app", "8000", capture=True).strip()
     assert address.startswith("127.0.0.1:")
     return Stack(f"http://{address}/api/books", compose)
