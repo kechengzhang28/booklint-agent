@@ -165,7 +165,7 @@ for count, line in enumerate(sys.stdin, 1):
 
 def test_worker_timeout(tmp_path):
     worker = toolchain_e2e.WorkspaceWorker(
-        lambda: [sys.executable, "-c", "import time; time.sleep(60)"],
+        lambda: [sys.executable, "-c", "import time; time.sleep(5)"],
         cwd=tmp_path,
         env=None,
         timeout=0.2,
@@ -175,7 +175,8 @@ def test_worker_timeout(tmp_path):
         with pytest.raises(TimeoutError, match="timed out"):
             worker.call("book", "check", {})
         assert worker._proc is None
-        assert proc.returncode is not None
+        # A natural exit after sleep returns zero even if the watchdog fired.
+        assert proc.returncode not in (None, 0)
         assert proc.stdin.closed and proc.stdout.closed
     finally:
         worker.close()
