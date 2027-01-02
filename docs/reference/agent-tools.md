@@ -27,7 +27,7 @@
 
 #### 编辑工具（仅主 Agent 修复模式）
 
-成功即写入任务草稿，下一次编辑使用返回的 `version`。底层预览接口仅供内部调用。
+在 `booklint.tools.agent` 底层白名单中，以下 5 项注册为只读预览工具 `preview_*`（`preview_text`、`preview_source`、`preview_create`、`preview_move`、`preview_delete`），不直接写入；由 `booklint.agent.review` 在主 Agent 修复模式下动态暴露为下表的 `edit_*`，成功即写入任务草稿，下一次编辑使用返回的 `version`。
 
 统一接收 `expected_version` 和同类操作数组 `changes`（每项无需指定 `op`）：
 

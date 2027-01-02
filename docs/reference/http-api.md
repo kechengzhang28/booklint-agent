@@ -34,7 +34,7 @@
 | `GET` | `/api/books` | 按 `offset` 分页列出当前租户书目，每页 `30` 本，返回 `items` 和 `next_offset`。条目包含 `book_id`、`title`、`author`、`language`、`created_at`、`last_used`、`current_version`、`size_bytes`（原书字节数） |
 | `POST` | `/api/books` | 导入 EPUB 原书字节。`Content-Type` 必须为 `application/epub+zip` 或 `application/octet-stream`（否则 `415`），单文件上限 `64 MiB`（超限 `413`）。返回 `book_id`、`title`、`original_version`、`current_version`；同租户重复导入原书返回已有记录 |
 | `POST` | `/api/books/export` | 批量导出。请求体 `{"book_ids":["…"]}`（`1`–`500` 个），去重后单书返回 EPUB、多书返回 `books.zip`，打包上限 `256 MiB`（超限返回 `413`） |
-| `POST` | `/api/books/delete` | 批量删除。请求体同上，在事务内移除书籍、版本、便签并清理会话默认引用；部分书籍不存在返回 `404`，存在引用该书的活动任务时整批返回 `409`。历史对话和已记录证据保留，底层对象需另行回收 |
+| `POST` | `/api/books/delete` | 批量删除。请求体同上，在事务内移除书籍、版本、历史便签并清理会话默认引用；部分书籍不存在返回 `404`，存在引用该书的活动任务时整批返回 `409`。历史对话和已记录证据保留，底层对象需另行回收 |
 
 ### 单书与版本操作
 
@@ -90,7 +90,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 | `GET` | `/` | 列出会话，支持 `?query=` 搜索（取前 `256` 字符），置顶项优先 |
 | `GET` | `/{key}` | 获取会话历史及任务详情（`history`）；不存在返回 `404` |
 | `PATCH` | `/{key}` | 可分别更新 `title` 和 `pinned`（`boolean`），返回更新后的 `id`、`title`、`pinned` |
-| `DELETE` | `/{key}` | 删除会话、任务、检查点与调用明细，返回 `204`；保留已保存的书籍版本和便签 |
+| `DELETE` | `/{key}` | 删除会话、任务、检查点与调用明细，返回 `204`；保留已保存的书籍版本和历史便签 |
 | `GET` | `/{key}/snapshot` | 返回同一时点的 `runs`、`cursor`（含 `subtasks`、`decisions`、`questions`、`instructions`、`seen`、`plan` 与 `result`） |
 | `GET` | `/{key}/events` | 独立 SSE 事件流，参数 `after`（默认 `0`）；重连时优先使用 `Last-Event-ID` 请求头 |
 | `PUT` | `/{key}/references` | 保存会话默认引用，请求体 `{"book_ids":["<book_id>"]}`，返回 `{"selected":["<book_id>"]}`；不扩大已发送任务的访问范围 |
@@ -136,7 +136,7 @@ curl -sS -X POST http://127.0.0.1:18080/api/sessions/<session_id>/runs \
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/api/sessions/settings/delegation` | 返回当前租户共享的 `max_children`（默认 `3`）和可用模型 ID 列表 `models` |
+| `GET` | `/api/sessions/settings/delegation` | 返回当前租户共享的 `max_children`（默认 `3`）、可用模型 ID 列表 `models` 及其中使用 ChatGPT 订阅的模型 ID 列表 `chatgpt_models` |
 | `PUT` | `/api/sessions/settings/delegation` | 提交 `{"max_children":3}` 更新子任务并发上限（允许 `0`–`8` 的整数；`0` 禁用新委派） |
 | `GET` | `/api/sessions/usage` | 默认返回最近 `32` 天内创建且有用量的任务（含中断任务）。传 `?session_id=<UUID>` 时仅返回指定会话的全部任务及逐次 `model_calls` |
 

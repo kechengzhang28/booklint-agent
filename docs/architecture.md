@@ -54,11 +54,13 @@ booklint-agent/
 │   │   ├── library.py           # 书库列表、导入、单书、版本与下载路由
 │   │   ├── shelf.py             # 封面读取、批量导出与事务性批量删除路由
 │   │   ├── sessions.py          # 会话、任务、引导、SSE 事件流、多书引用与用量路由
-│   │   ├── migrate.py           # 一次性 SQL 迁移（v1–v9）与受限角色授权
+│   │   ├── migrate.py           # 一次性 SQL 迁移（v1–v10）与受限角色授权
 │   │   ├── patch.py             # 原版坐标批量补丁引擎与全书回读校验
 │   │   ├── validation.py        # EPUBCheck 子进程封装与导出守卫
 │   │   ├── workspace.py         # BookWorkspace 工作副本服务（协调存储与补丁）
 │   │   ├── agent/               # 模型接入与主子 Agent 共用能力
+│   │   │   ├── chatgpt.py       # ChatGPT 订阅流式 Responses API 适配
+│   │   │   ├── chatgpt_auth.py  # 本地单用户 ChatGPT OAuth 授权与令牌刷新
 │   │   │   ├── models.py        # settings.toml 解析、模型池与单次调用时限（request_timeout_seconds）
 │   │   │   ├── context.py       # 任务状态与 LangChain 原生摘要消息封装
 │   │   │   ├── guard.py         # 重复调用检测与 NoProgressError 循环保护
@@ -74,7 +76,6 @@ booklint-agent/
 │   │   │   ├── inbox.py         # 运行中引导、提问挂起/唤醒与 SSE 事件日志
 │   │   │   ├── policy.py        # 单次任务的上下文与自主模式策略
 │   │   │   ├── task_tools.py    # 计划与 ask_user 工具
-
 │   │   │   ├── scope.py         # 书目搜索与用户确认引用授权
 │   │   │   ├── team.py          # 子任务监督器与并发控制
 │   │   │   ├── worker.py        # 冻结快照的只读子 Agent LangGraph
@@ -113,7 +114,7 @@ booklint-agent/
 │   │       ├── postgres.py      # psycopg 仓储与乐观锁版本更新
 │   │       ├── schema.sql       # v1：books / book_versions 与 RLS
 │   │       ├── sessions.sql     # v3：agent_sessions / agent_runs
-│   │       ├── context.sql      # v4：book_notes / note_operations
+│   │       ├── context.sql      # v4：book_notes / note_operations（历史遗留表，当前 Agent 不再读写）
 │   │       ├── interaction.sql  # v5：agent_events 与运行中交互字段
 │   │       ├── delegation.sql   # v6：agent_limits / child_checkpoints
 │   │       ├── scope.sql        # v7：多书引用与书目元数据字段

@@ -48,7 +48,7 @@ uv run --project evaluation --locked booklint-eval validate full
 - [书库工具](docs/reference/tools.md) — 7 个工具的参数说明与使用方式（含 `diff` 的 `source` 视图）
 - [模型工具适配层](docs/reference/agent-tools.md) — EPUB 适配层白名单、调度层工具、锚点解析与错误恢复
 - [后端与项目架构](docs/architecture.md) — 数据流、完整目录结构、模块职责与权限边界
-- [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、迁移清单（v1–v9）与冷备恢复
+- [运维、备份与恢复](docs/guides/operations.md) — 持久化结构、迁移清单（v1–v10）与冷备恢复
 - [测试与回归](docs/testing.md) — 本地测试、数据库验收、Docker E2E、组合回归与模型演练
 - [贡献指南](CONTRIBUTING.md) — 提交前检查、文档写作约定与开发规范
 - [AGENTS.md](AGENTS.md) — 仓库编码约定与自动化检查清单
