@@ -8,42 +8,34 @@
 
 ```mermaid
 flowchart TD
-  Client["浏览器前端 (React 19)"]
-  Eval["独立评测 (booklint-eval)"]
+  Client["浏览器前端 (React 19)<br/>HTTP / SSE"]:::mmd-client
+  Eval["独立评测 (booklint-eval)<br/>黑盒 HTTP"]:::mmd-client
 
   subgraph App["FastAPI 单进程"]
-    direction TB
-    HTTP["HTTP 接入层"]
-    Sched["后台调度与多 Agent"]
-    Kernel["EPUB 内核与工具层"]
-    Workspace["工作区与校验守卫"]
+    HTTP["HTTP 接入层<br/>app.py · library.py · shelf.py · sessions.py"]
+    Agent["后台调度与多 Agent<br/>scheduler/* · agent/* · tools/agent.py"]
+    Engine["EPUB 内核、工作区与守卫<br/>epub/* · patch.py · workspace.py · validation.py"]:::mmd-guard
+
+    HTTP --> Agent
+    HTTP --> Engine
+    Agent -->|"工具 / 草稿 / 发布"| Engine
   end
 
   subgraph Infra["持久化与外部依赖"]
-    direction LR
-    PG[("PostgreSQL 17 + RLS")]
-    CAS[("租户 CAS 对象库")]
     LLM["模型池 (LLM)"]
-    EPUBCheck["EPUBCheck JVM"]
+    PG[("PostgreSQL 17 + RLS")]:::mmd-store
+    CAS[("租户 CAS 对象库")]:::mmd-store
+    EPUBCheck["EPUBCheck JVM"]:::mmd-guard
   end
 
-  Client -->|"HTTP / SSE"| HTTP
-  Eval -->|"黑盒 HTTP"| HTTP
+  Client --> HTTP
+  Eval -.-> HTTP
 
-  HTTP -->|"提交任务 / 订阅事件"| Sched
-  HTTP -->|"书库与版本操作"| Workspace
-  HTTP -->|"独立校验"| EPUBCheck
-
-  Sched -->|"只读工具 + edit_* 草稿"| Kernel
-  Sched -->|"按角色调用"| LLM
-  Sched -->|"逐书发布"| Workspace
-
-  Kernel --> Workspace
-  Workspace --> PG
-  Workspace --> CAS
-  Workspace -->|"按需校验"| EPUBCheck
-  Sched --> PG
-  Sched -->|"草稿清单"| CAS
+  Agent --> LLM
+  Agent --> PG
+  Engine --> PG
+  Engine --> CAS
+  Engine --> EPUBCheck
 ```
 
 ## 子系统职责与依赖边界
@@ -98,11 +90,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  LLM["主 Agent（修复模式）<br/>调用 5 类 edit_* 工具（正文 / 源码 / 增删移）"]
+  LLM["主 Agent（修复模式）<br/>调用 5 类 edit_* 工具（正文 / 源码 / 增删移）"]:::mmd-client
   Preview["1. 内存预览层（tools/agent.py）<br/>原文锚点解析 · 结构与冲突校验"]
   Draft["2. 任务私有草稿层（scheduler/drafts.py）<br/>校验版本 / seen / 提问 · 写 CAS 清单与 ops 回执"]
-  Publish["3. 宿主发布层（scheduler/report.py + validation.py）<br/>锁定 publishing · EPUBCheck 门禁 · 乐观锁落盘"]
-  BookDB[("正式书库版本（books + book_versions）<br/>每本书至多新增 1 个版本")]
+  Publish["3. 宿主发布层（scheduler/report.py + validation.py）<br/>锁定 publishing · EPUBCheck 门禁 · 乐观锁落盘"]:::mmd-guard
+  BookDB[("正式书库版本（books + book_versions）<br/>每本书至多新增 1 个版本")]:::mmd-store
 
   LLM --> Preview --> Draft --> Publish --> BookDB
 ```

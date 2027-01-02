@@ -1,9 +1,41 @@
+:root {
+  --mmd-node-bg: #ffffff;
+  --mmd-node-border: #cbd5e1;
+  --mmd-node-shadow: rgba(15, 23, 42, 0.06);
+  --mmd-cluster-bg: rgba(241, 245, 249, 0.72);
+  --mmd-cluster-border: #cbd5e1;
+  --mmd-edge: #64748b;
+  --mmd-edge-label-bg: #f8fafc;
+  --mmd-client-bg: #eff6ff;
+  --mmd-client-border: #93c5fd;
+  --mmd-guard-bg: #fffbeb;
+  --mmd-guard-border: #fbbf24;
+  --mmd-store-bg: #f0fdfa;
+  --mmd-store-border: #5eead4;
+}
+
+.dark {
+  --mmd-node-bg: #1e222b;
+  --mmd-node-border: #3b4252;
+  --mmd-node-shadow: rgba(0, 0, 0, 0.28);
+  --mmd-cluster-bg: rgba(30, 35, 48, 0.56);
+  --mmd-cluster-border: #434c5e;
+  --mmd-edge: #94a3b8;
+  --mmd-edge-label-bg: #1b1f28;
+  --mmd-client-bg: rgba(30, 58, 138, 0.35);
+  --mmd-client-border: #3b82f6;
+  --mmd-guard-bg: rgba(120, 53, 15, 0.32);
+  --mmd-guard-border: #d97706;
+  --mmd-store-bg: rgba(19, 78, 74, 0.34);
+  --mmd-store-border: #14b8a6;
+}
+
 .vp-doc .mermaid {
   position: relative;
   margin: 1.25rem 0;
   padding: 1.25rem 1rem 1.75rem;
   border: 1px solid var(--vp-c-divider);
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: var(--vp-c-bg-soft);
   overflow-x: auto;
   cursor: zoom-in;
@@ -13,7 +45,7 @@
 .vp-doc .mermaid:hover,
 .vp-doc .mermaid:focus-visible {
   border-color: var(--vp-c-brand-1);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
 }
 
 .vp-doc .mermaid:focus-visible {
@@ -24,8 +56,8 @@
 .vp-doc .mermaid::after {
   content: "点击查看大图";
   position: absolute;
-  right: 0.75rem;
-  bottom: 0.4rem;
+  right: 0.85rem;
+  bottom: 0.45rem;
   font-size: 12px;
   line-height: 1;
   color: var(--vp-c-text-3);
@@ -41,4 +73,115 @@
   display: block;
   margin: 0 auto;
   height: auto;
+}
+
+/* Unified modern styling for both inline diagrams and modal preview */
+.vp-doc .mermaid svg,
+.mermaid-lightbox-stage svg {
+  font-family: var(--vp-font-family-base) !important;
+}
+
+.vp-doc .mermaid svg .cluster rect,
+.mermaid-lightbox-stage svg .cluster rect {
+  fill: var(--mmd-cluster-bg) !important;
+  stroke: var(--mmd-cluster-border) !important;
+  stroke-width: 1.25px !important;
+  stroke-dasharray: 5 4;
+  rx: 12px;
+  ry: 12px;
+}
+
+.vp-doc .mermaid svg .cluster-label .nodeLabel,
+.mermaid-lightbox-stage svg .cluster-label .nodeLabel {
+  color: var(--vp-c-text-2) !important;
+  fill: var(--vp-c-text-2) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+.vp-doc .mermaid svg .node rect,
+.vp-doc .mermaid svg .node polygon,
+.vp-doc .mermaid svg .node path,
+.mermaid-lightbox-stage svg .node rect,
+.mermaid-lightbox-stage svg .node polygon,
+.mermaid-lightbox-stage svg .node path {
+  fill: var(--mmd-node-bg) !important;
+  stroke: var(--mmd-node-border) !important;
+  stroke-width: 1.25px !important;
+  filter: drop-shadow(0 1px 2px var(--mmd-node-shadow));
+}
+
+.vp-doc .mermaid svg .node rect,
+.mermaid-lightbox-stage svg .node rect {
+  rx: 8px;
+  ry: 8px;
+}
+
+.vp-doc .mermaid svg .node .nodeLabel,
+.mermaid-lightbox-stage svg .node .nodeLabel {
+  color: var(--vp-c-text-1) !important;
+  fill: var(--vp-c-text-1) !important;
+  font-size: 13.5px !important;
+  line-height: 1.4 !important;
+}
+
+.vp-doc .mermaid svg foreignObject,
+.mermaid-lightbox-stage svg foreignObject {
+  overflow: visible;
+}
+
+.vp-doc .mermaid svg .node.mmd-client rect,
+.vp-doc .mermaid svg .node.mmd-client path,
+.mermaid-lightbox-stage svg .node.mmd-client rect,
+.mermaid-lightbox-stage svg .node.mmd-client path {
+  fill: var(--mmd-client-bg) !important;
+  stroke: var(--mmd-client-border) !important;
+}
+
+.vp-doc .mermaid svg .node.mmd-guard rect,
+.vp-doc .mermaid svg .node.mmd-guard path,
+.mermaid-lightbox-stage svg .node.mmd-guard rect,
+.mermaid-lightbox-stage svg .node.mmd-guard path {
+  fill: var(--mmd-guard-bg) !important;
+  stroke: var(--mmd-guard-border) !important;
+}
+
+.vp-doc .mermaid svg .node.mmd-store rect,
+.vp-doc .mermaid svg .node.mmd-store path,
+.mermaid-lightbox-stage svg .node.mmd-store rect,
+.mermaid-lightbox-stage svg .node.mmd-store path {
+  fill: var(--mmd-store-bg) !important;
+  stroke: var(--mmd-store-border) !important;
+}
+
+.vp-doc .mermaid svg .flowchart-link,
+.mermaid-lightbox-stage svg .flowchart-link {
+  stroke: var(--mmd-edge) !important;
+  stroke-width: 1.35px !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vp-doc .mermaid svg .marker,
+.mermaid-lightbox-stage svg .marker {
+  fill: var(--mmd-edge) !important;
+  stroke: none !important;
+}
+
+.vp-doc .mermaid svg .edgeLabel,
+.vp-doc .mermaid svg .edgeLabel .labelBkg,
+.mermaid-lightbox-stage svg .edgeLabel,
+.mermaid-lightbox-stage svg .edgeLabel .labelBkg {
+  background-color: var(--mmd-edge-label-bg) !important;
+  color: var(--vp-c-text-2) !important;
+  font-size: 12px !important;
+  border-radius: 4px;
+}
+
+.vp-doc .mermaid svg .edgeLabel p,
+.mermaid-lightbox-stage svg .edgeLabel p {
+  background-color: var(--mmd-edge-label-bg) !important;
+  color: var(--vp-c-text-2) !important;
+  padding: 1px 6px;
+  border-radius: 4px;
 }

@@ -8,14 +8,24 @@ const config = withMermaid(
     description: "本地 EPUB 检查与修复应用文档",
     base: "/booklint-agent/",
     mermaid: {
+      theme: "neutral",
+      layout: "elk",
+      elk: {
+        mergeEdges: false,
+        nodePlacementStrategy: "NETWORK_SIMPLEX",
+      },
       flowchart: {
         htmlLabels: true,
         useMaxWidth: true,
         wrappingWidth: 420,
-        curve: "basis",
-        nodeSpacing: 36,
-        rankSpacing: 44,
-        padding: 14,
+        curve: "rounded",
+        subGraphTitleMargin: {
+          top: 10,
+          bottom: 14,
+        },
+        nodeSpacing: 56,
+        rankSpacing: 52,
+        padding: 20,
       },
     },
     themeConfig: {
@@ -79,12 +89,12 @@ const config = withMermaid(
   }),
 );
 
-// pnpm keeps Mermaid's transitive packages out of the root node_modules; pre-bundle mermaid directly.
+// pnpm keeps Mermaid's transitive packages out of the root node_modules; pre-bundle direct deps.
 config.vite = {
   ...config.vite,
   optimizeDeps: {
     ...config.vite?.optimizeDeps,
-    include: ["mermaid"],
+    include: ["mermaid", "@mermaid-js/layout-elk"],
   },
 };
 
