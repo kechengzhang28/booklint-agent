@@ -21,7 +21,7 @@ MAX_TOKEN_LENGTH = 160
 MAX_RATE_LIMIT_ITEMS = 8
 HTTP_STATUS_MIN = 100
 HTTP_STATUS_MAX = 599
-SAFE_TOKEN = re.compile(r"^[A-Za-z0-9._:/-]{1,160}$")
+SAFE_TOKEN = re.compile(r"^[A-Za-z0-9._:/-]+$")
 DURATION_RE = re.compile(r"^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$")
 DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
 DURATION_UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
@@ -148,6 +148,8 @@ def _finite_non_negative(value: object) -> float | None:
 
 def _parse_duration(value: object) -> float | None:
     if isinstance(value, dict):
+        if "seconds" not in value and "nanos" not in value:
+            return None
         seconds = _finite_non_negative(value.get("seconds", 0))
         nanos = _finite_non_negative(value.get("nanos", 0))
         if seconds is None or nanos is None:
@@ -212,6 +214,8 @@ def _iter_exception_chain(error: BaseException) -> list[BaseException]:
 
 
 def _error_payload(raw: object) -> dict[str, object] | None:
+    if isinstance(raw, list) and len(raw) == 1:
+        raw = raw[0]
     if not isinstance(raw, dict):
         return None
     nested = raw.get("error")
@@ -395,7 +399,11 @@ def extract_model_error(
     )
     diag = ModelErrorDiagnostics(error_type=type(error).__name__, cause_type=cause_type)
     for exc in _iter_exception_chain(error):
-        _extract_exception_fields(exc, diag, now=timestamp)
+        try:
+            _extract_exception_fields(exc, diag, now=timestamp)
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            # Diagnostic extraction must never mask the upstream model exception.
+            continue
     return diag.to_record()
 
 

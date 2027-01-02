@@ -309,3 +309,33 @@ def test_error_without_status_code_records_only_safe_class_name(monkeypatch, tmp
     assert rows[0]["run"] == str(run_id)
     assert rows[0]["data"] == {"error_type": "RuntimeError"}
     assert rows[1]["data"] == {"error_type": "GoogleRateLimitError"}
+
+
+def test_empty_retry_delay_dict_and_streaming_error_list():
+    response = httpx.Response(
+        503,
+        json=[
+            {
+                "error": {
+                    "code": 503,
+                    "status": "UNAVAILABLE",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                            "retryDelay": {},
+                        }
+                    ],
+                }
+            }
+        ],
+    )
+    error = httpx.HTTPStatusError(
+        "503",
+        request=httpx.Request("POST", "https://example.test/v1beta/stream"),
+        response=response,
+    )
+    assert local_trace.extract_model_error(error) == {
+        "error_type": "HTTPStatusError",
+        "http_status": 503,
+        "provider_code": "UNAVAILABLE",
+    }
