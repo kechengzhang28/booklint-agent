@@ -1,5 +1,7 @@
 """Unit tests for Docker Compose image reuse helpers in toolchain_e2e."""
 
+import io
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -122,3 +124,101 @@ def test_prebuilt_image_mode_keeps_override_for_external_stack(
     ]
     assert compose_calls[4][-2:] == ["down", "--volumes"]
     assert "--rmi" not in compose_calls[4]
+
+
+class FakeWorkerProcess:
+    def __init__(self, responses: list[dict], events: list[str]):
+        self.events = events
+        self.written: list[str] = []
+        self._responses = [json.dumps(item) + "\n" for item in responses]
+        self._closed = False
+        self.stdin = _RecordingStdin(self.written, self._on_close)
+        self.stdout = io.StringIO("".join(self._responses))
+        self.stderr = io.StringIO("")
+
+    def _on_close(self) -> None:
+        self._closed = True
+        self.events.append("worker_close")
+
+    def poll(self):
+        return 0 if self._closed else None
+
+    def wait(self, timeout=None):
+        self.events.append("worker_wait")
+        return 0
+
+    def terminate(self):
+        self._closed = True
+        self.events.append("worker_terminate")
+
+
+class _RecordingStdin:
+    def __init__(self, sink: list[str], on_close):
+        self._sink = sink
+        self._on_close = on_close
+
+    def write(self, data: str) -> int:
+        self._sink.append(data)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self._on_close()
+
+
+def test_persistent_worker_reused_and_closed_before_stop_and_down(
+    monkeypatch, tmp_path_factory
+):
+    monkeypatch.delenv(toolchain_e2e.E2E_IMAGE_ENV, raising=False)
+    events: list[str] = []
+    procs: list[FakeWorkerProcess] = []
+    popen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        events.append("run:" + " ".join(cmd[-2:]))
+        stdout = "127.0.0.1:18080\n" if "port" in cmd else ""
+        return SimpleNamespace(stdout=stdout)
+
+    def fake_popen(cmd, **_kwargs):
+        popen_cmds.append(list(cmd))
+        events.append("worker_start")
+        responses = (
+            [{"result": {"ok": 1}}, {"result": {"ok": 2}}]
+            if len(procs) == 0
+            else [{"result": {"ok": 3}}]
+        )
+        proc = FakeWorkerProcess(responses, events)
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(toolchain_e2e.subprocess, "run", fake_run)
+    monkeypatch.setattr(toolchain_e2e.subprocess, "Popen", fake_popen)
+
+    with toolchain_e2e.isolated_stack(tmp_path_factory) as compose:
+        stack = toolchain_e2e.start_stack(compose)
+        assert toolchain_e2e.internal(stack.book("book-a"), "inspect", {}) == {"ok": 1}
+        assert toolchain_e2e.internal(
+            stack.book("book-b"), "search", {"query": "x"}
+        ) == {"ok": 2}
+        assert len(procs) == 1
+        compose("stop", "app")
+        # A subsequent call after stop spawns a fresh worker, closed before teardown.
+        assert toolchain_e2e.internal(stack.book("book-c"), "check", {}) == {"ok": 3}
+
+    assert len(procs) == 2
+    for cmd in popen_cmds:
+        assert cmd[-7:-1] == ["exec", "-T", "app", "python", "-u", "-c"]
+    assert [json.loads(line) for line in procs[0].written] == [
+        ["book-a", "inspect", {}],
+        ["book-b", "search", {"query": "x"}],
+    ]
+    assert [json.loads(line) for line in procs[1].written] == [
+        ["book-c", "check", {}],
+    ]
+    stop_idx = events.index("run:stop app")
+    assert events.index("worker_close") < stop_idx
+    down_idx = next(i for i, item in enumerate(events) if "rmi local" in item)
+    last_close_idx = len(events) - 1 - events[::-1].index("worker_close")
+    assert last_close_idx < down_idx

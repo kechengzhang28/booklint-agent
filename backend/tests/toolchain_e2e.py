@@ -5,7 +5,7 @@ import os
 import secrets
 import subprocess
 from collections.abc import Callable
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
@@ -23,6 +23,66 @@ ROOT = Path(__file__).resolve().parents[2]
 CASE = ROOT / "cases" / "synthetic" / "001-lighthouse"
 INPUT = CASE / "samples" / "input" / "input.epub"
 E2E_IMAGE_ENV = "BOOKLINT_E2E_IMAGE"
+WORKER_STOP_TIMEOUT_SECONDS = 15
+WORKER_KILL_TIMEOUT_SECONDS = 5
+WORKER_SCRIPT = (Path(__file__).with_name("fixtures") / "workspace_call.py").read_text(
+    encoding="utf8"
+)
+
+
+class WorkspaceWorker:
+    """Reuse one docker exec Python process and DB pool per isolated Compose stack."""
+
+    def __init__(self, command_factory: Callable[[], list[str]], *, cwd: Path, env):
+        self._command_factory = command_factory
+        self._cwd = cwd
+        self._env = env
+        self._proc: subprocess.Popen[str] | None = None
+
+    def _ensure_process(self) -> subprocess.Popen[str]:
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = subprocess.Popen(
+                self._command_factory(),
+                cwd=self._cwd,
+                env=self._env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf8",
+                bufsize=1,
+            )
+        return self._proc
+
+    def call(self, key: str, name: str, params: dict) -> dict:
+        proc = self._ensure_process()
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(json.dumps([key, name, params]) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            stderr = proc.stderr.read() if proc.stderr is not None else ""
+            code = proc.poll()
+            self.close()
+            raise RuntimeError(f"workspace worker exited ({code}): {stderr.strip()}")
+        return json.loads(line)
+
+    def close(self) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        self._proc = None
+        if proc.stdin is not None:
+            with suppress(OSError):
+                proc.stdin.close()
+        try:
+            proc.wait(timeout=WORKER_STOP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.wait(timeout=WORKER_KILL_TIMEOUT_SECONDS)
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
 
 
 def prebuilt_image() -> str | None:
@@ -71,21 +131,47 @@ def isolated_stack(tmp_path_factory, *, external=False):
     manifest = "compose.yaml"
     project = "booklint-e2e-" + uuid4().hex[:12]
 
-    def compose(*args, capture=False, binary=False, payload=None):
+    def compose_prefix() -> list[str]:
         files = ["-f", str(ROOT / manifest)]
         if override_file is not None:
             files.extend(["-f", str(override_file)])
+        return [
+            "docker",
+            "compose",
+            "--env-file",
+            str(env_file),
+            *files,
+            "-p",
+            project,
+        ]
+
+    env = {
+        **os.environ,
+        "BOOKLINT_PORT": "0",
+        "POSTGRES_PASSWORD": secrets.token_hex(24),
+        "BOOKLINT_DB_PASSWORD": secrets.token_hex(24),
+    }
+    worker = WorkspaceWorker(
+        lambda: [
+            *compose_prefix(),
+            "exec",
+            "-T",
+            "app",
+            "python",
+            "-u",
+            "-c",
+            WORKER_SCRIPT,
+        ],
+        cwd=ROOT,
+        env=env,
+    )
+
+    def compose(*args, capture=False, binary=False, payload=None):
+        if args and args[0] in {"stop", "down"}:
+            # Close the worker before stopping app or tearing down the stack so no DB sessions linger.
+            worker.close()
         return subprocess.run(
-            [
-                "docker",
-                "compose",
-                "--env-file",
-                str(env_file),
-                *files,
-                "-p",
-                project,
-                *args,
-            ],
+            [*compose_prefix(), *args],
             cwd=ROOT,
             env=env,
             check=True,
@@ -95,12 +181,7 @@ def isolated_stack(tmp_path_factory, *, external=False):
             timeout=600,
         ).stdout
 
-    env = {
-        **os.environ,
-        "BOOKLINT_PORT": "0",
-        "POSTGRES_PASSWORD": secrets.token_hex(24),
-        "BOOKLINT_DB_PASSWORD": secrets.token_hex(24),
-    }
+    compose.internal = worker.call
     try:
         if external:
             # Only the fixture owns the server. Run the application stack without a db service.
@@ -126,6 +207,7 @@ def isolated_stack(tmp_path_factory, *, external=False):
             manifest = "compose.external.yaml"
         yield compose
     finally:
+        worker.close()
         manifest = "compose.yaml"
         if override_file is not None:
             # Preserve the shared prebuilt image for subsequent stacks such as storage_e2e.py.
@@ -198,20 +280,7 @@ def commit(url, batch, expected=None):
 
 
 def internal(url, name, params, expected=None):
-    source = Path(__file__).with_name("fixtures") / "workspace_call.py"
-    payload = json.dumps([url.address.rsplit("/", 1)[1], name, params]).encode()
-    output = url.compose(
-        "exec",
-        "-T",
-        "app",
-        "python",
-        "-c",
-        source.read_text(encoding="utf8"),
-        capture=True,
-        binary=True,
-        payload=payload,
-    )
-    answer = json.loads(output)
+    answer = url.compose.internal(url.address.rsplit("/", 1)[1], name, params)
     if expected == "invalid":
         assert answer.get("error") in {
             "ValueError",
